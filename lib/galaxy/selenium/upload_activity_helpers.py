@@ -200,7 +200,7 @@ class _UploadStaging:
         return self.driver_wrapper.components
 
     def stage_local_file(self, test_path: str, metadata: UploadMetadata | None = None) -> LocalUploadItem:
-        file_input = self.driver_wrapper.wait_for_selector("#local-file-input")
+        file_input = self.components.upload_activity.local_file_input.wait_for_present()
         self.driver_wrapper.set_file_input(file_input, test_path)
         return self._create_item(LocalUploadItem, metadata)
 
