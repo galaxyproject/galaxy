@@ -1,4 +1,6 @@
 import ipaddress
+import os
+import tempfile
 from typing import Callable
 
 import pytest
@@ -16,7 +18,6 @@ from galaxy.util.unittest_utils.local_hosts import (
 from ._util import (
     configured_file_sources,
     list_dir,
-    realize_to_temp_file,
     write_from,
 )
 
@@ -56,7 +57,14 @@ def _list_recursively(file_sources: ConfiguredFileSources, root: str):
 
 
 def _download(file_sources: ConfiguredFileSources, root: str):
-    return realize_to_temp_file(file_sources, f"{root}/experiments/1/7")
+    # The plugin removes the target of a download that fails, which a NamedTemporaryFile does not survive on
+    # Python 3.10 and 3.11: it raises FileNotFoundError when it is closed.
+    file_source_path = file_sources.get_file_source_path(f"{root}/experiments/1/7")
+    with tempfile.TemporaryDirectory() as directory:
+        target = os.path.join(directory, "download")
+        file_source_path.file_source.realize_to(file_source_path.path, target)
+        with open(target) as fh:
+            return fh.read()
 
 
 def _upload(file_sources: ConfiguredFileSources, root: str):
