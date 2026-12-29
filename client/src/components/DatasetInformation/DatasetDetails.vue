@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { BAlert } from "bootstrap-vue";
-import purify from "dompurify";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 
@@ -9,6 +8,7 @@ import { fetchDatasetDetails } from "@/api/datasets";
 import type { JobDetails } from "@/api/jobs";
 import { useConfig } from "@/composables/config";
 import { useUserStore } from "@/stores/userStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 import { errorMessageAsString } from "@/utils/simple-error";
 import { stateIsTerminal } from "@/utils/utils";
 
@@ -41,13 +41,7 @@ const dataset = ref<HDADetailed | null>(null);
 const jobLoadingError = ref<string | null>(null);
 const datasetLoadingError = ref<string | null>(null);
 
-// A peek is an HTML table, so it keeps its markup but not styles, scripts or form controls.
-const sanitizedPeek = computed(() =>
-    purify.sanitize(dataset.value?.peek ?? "", {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
-    }),
-);
+const sanitizedPeek = computed(() => sanitizePeek(dataset.value?.peek));
 
 async function getDatasetDetails() {
     loading.value = true;

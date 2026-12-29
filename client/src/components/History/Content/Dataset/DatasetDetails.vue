@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { BLink } from "bootstrap-vue";
-import purify from "dompurify";
 import { computed } from "vue";
 
 import { hasDetails } from "@/api";
 import { STATES } from "@/components/History/Content/model/states";
 import { useDatasetStore } from "@/stores/datasetStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 import type { ItemUrls } from ".";
 
@@ -34,13 +34,7 @@ const emit = defineEmits<{
 const result = computed(() => datasetStore.getDataset(props.id));
 const isLoading = computed(() => datasetStore.isLoadingDataset(props.id));
 
-// A peek is an HTML table, so it keeps its markup but not styles, scripts or form controls.
-const sanitizedPeek = computed(() =>
-    purify.sanitize(result.value && hasDetails(result.value) ? (result.value.peek ?? "") : "", {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
-    }),
-);
+const sanitizedPeek = computed(() => sanitizePeek(result.value && hasDetails(result.value) ? result.value.peek : null));
 
 const stateText = computed(() => result.value && STATES[result.value.state] && STATES[result.value.state].text);
 

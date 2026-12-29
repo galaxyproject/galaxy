@@ -142,10 +142,10 @@ import mod_import_dataset from "components/Libraries/LibraryFolder/TopToolbar/im
 import { DatatypesProvider, DbKeyProvider } from "components/providers";
 import SingleItemSelector from "components/SingleItemSelector";
 import { Toast } from "composables/toast";
-import purify from "dompurify";
 import { mapState } from "pinia";
 
 import { useUserStore } from "@/stores/userStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 library.add(faUsers, faRedo, faBook, faDownload, faPencilAlt, faTimes, faSave);
 
@@ -199,11 +199,7 @@ export default {
             return false;
         },
         sanitizedPeek() {
-            // A peek is an HTML table, so it keeps its markup but not styles, scripts or form controls.
-            return purify.sanitize(this.dataset.peek, {
-                USE_PROFILES: { html: true },
-                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
-            });
+            return sanitizePeek(this.dataset.peek);
         },
     },
     async created() {
