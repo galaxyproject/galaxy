@@ -42,6 +42,7 @@ from galaxy.model import (
     PostJobAction,
     Workflow,
     WorkflowInvocationStep,
+    WorkflowOutput,
     WorkflowStep,
     WorkflowStepConnection,
 )
@@ -920,11 +921,26 @@ class SubWorkflowModule(WorkflowModule):
         subworkflow_invoker.invoke()
         subworkflow = subworkflow_invoker.workflow
         subworkflow_progress = subworkflow_invoker.progress
+        jobs_left_to_schedule = subworkflow_progress.maximum_jobs_to_schedule_or_none
+        if (
+            subworkflow_invoker.has_unscheduled_steps
+            and jobs_left_to_schedule is not None
+            and jobs_left_to_schedule <= 0
+        ):
+            # The subworkflow stopped at the job limit of this scheduling iteration, so it has steps
+            # it did not reach and that have no outputs yet. Like a tool step that stops at the limit
+            # this step becomes ready, and the next iteration invokes the subworkflow again from
+            # here. The scheduler leaves the subworkflow invocation alone until then, because only
+            # this step knows how the subworkflow is mapped over and whether it is skipped.
+            return False
+        if invocation_step.state == WorkflowInvocationStep.states.READY:
+            # The subworkflow got past the limit. If it is still delayed for another reason, the
+            # scheduler schedules it on its own again, as it does for a subworkflow that never
+            # stopped at the limit.
+            invocation_step.state = WorkflowInvocationStep.states.NEW
         outputs = {}
         for workflow_output in subworkflow.workflow_outputs:
-            workflow_output_label = (
-                workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
-            )
+            workflow_output_label = self._subworkflow_output_label(workflow_output)
             try:
                 replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
             except KeyError:
@@ -939,6 +955,21 @@ class SubWorkflowModule(WorkflowModule):
             outputs[workflow_output_label] = replacement
         progress.set_step_outputs(invocation_step, outputs)
         return None
+
+    def recover_mapping(self, invocation_step: WorkflowInvocationStep, progress: "WorkflowProgress"):
+        super().recover_mapping(invocation_step, progress)
+        # The invocation step only stores datasets and collections. The subworkflow invocation
+        # holds the other outputs of the subworkflow, such as a parameter it passes on.
+        outputs = progress.outputs[invocation_step.workflow_step_id]
+        subworkflow_invocation = progress.workflow_invocation.get_subworkflow_invocation_for_step(
+            invocation_step.workflow_step
+        )
+        for output_value in subworkflow_invocation.output_values:
+            outputs.setdefault(self._subworkflow_output_label(output_value.workflow_output), output_value.value)
+
+    @staticmethod
+    def _subworkflow_output_label(workflow_output: WorkflowOutput) -> str:
+        return workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
 
     def get_runtime_state(self):
         state = DefaultToolState()

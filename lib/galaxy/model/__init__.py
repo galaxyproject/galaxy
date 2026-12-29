@@ -9860,6 +9860,33 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         )
         return session.execute(stmt).scalar_one_or_none()
 
+    def state_of_parent_resuming_scheduling(self) -> Optional[str]:
+        """Return the state of the parent invocation, if its subworkflow step stopped this invocation at the job limit.
+
+        The parent's subworkflow step is ready then, and invokes this subworkflow invocation again in
+        the parent's next scheduling iteration. Return None for any other invocation.
+        """
+        session = required_object_session(self)
+        association = WorkflowInvocationToSubworkflowInvocationAssociation
+        parent = aliased(WorkflowInvocation)
+        stmt = (
+            select(parent.state)
+            .join(association, association.workflow_invocation_id == parent.id)
+            .join(
+                WorkflowInvocationStep,
+                and_(
+                    WorkflowInvocationStep.workflow_invocation_id == association.workflow_invocation_id,
+                    WorkflowInvocationStep.workflow_step_id == association.workflow_step_id,
+                ),
+            )
+            .where(
+                association.subworkflow_invocation_id == self.id,
+                WorkflowInvocationStep.state == WorkflowInvocationStep.states.READY,
+            )
+            .limit(1)
+        )
+        return session.scalar(stmt)
+
     def create_subworkflow_invocation_for_step(self, step):
         assert step.type == "subworkflow"
         subworkflow_invocation = WorkflowInvocation()

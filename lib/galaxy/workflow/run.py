@@ -198,6 +198,8 @@ class WorkflowInvoker:
                 replacement_dict=workflow_run_config.replacement_dict,
             )
         self.progress = progress
+        # Whether the last call of invoke left steps that another scheduling iteration has to visit.
+        self.has_unscheduled_steps = False
 
     def invoke(self) -> dict[int, Any]:
         workflow_invocation = self.workflow_invocation
@@ -316,7 +318,8 @@ class WorkflowInvoker:
             if not step_delayed:
                 log.debug(f"Workflow step {step.id} of invocation {workflow_invocation.id} invoked {step_timer}")
 
-        if delayed_steps or max_jobs_per_iteration_reached:
+        self.has_unscheduled_steps = delayed_steps or max_jobs_per_iteration_reached
+        if self.has_unscheduled_steps:
             state = model.WorkflowInvocation.states.READY
         else:
             state = model.WorkflowInvocation.states.SCHEDULED
@@ -410,6 +413,7 @@ class WorkflowProgress:
         replacement_dict: Optional[dict[str, str]] = None,
         subworkflow_collection_info=None,
         when_values=None,
+        parent_progress: Optional["WorkflowProgress"] = None,
     ) -> None:
         self.outputs: dict[int, Any] = {}
         self.module_injector = module_injector
@@ -417,7 +421,12 @@ class WorkflowProgress:
         self.inputs_by_step_id = inputs_by_step_id
         self.param_map = param_map
         self.jobs_per_scheduling_iteration = jobs_per_scheduling_iteration
-        self.jobs_scheduled_this_iteration = 0
+        # A subworkflow is scheduled as part of the scheduling iteration of its parent, so it
+        # starts from the jobs that iteration has created and adds its own to the parent's count.
+        self.parent_progress = parent_progress
+        self.jobs_scheduled_this_iteration: int = (
+            parent_progress.jobs_scheduled_this_iteration if parent_progress else 0
+        )
         self.copy_inputs_to_history = copy_inputs_to_history
         self.use_cached_job = use_cached_job
         self.replacement_dict = replacement_dict or {}
@@ -435,6 +444,8 @@ class WorkflowProgress:
 
     def record_executed_job_count(self, job_count: int) -> None:
         self.jobs_scheduled_this_iteration += job_count
+        if self.parent_progress:
+            self.parent_progress.record_executed_job_count(job_count)
 
     def remaining_steps(
         self,
@@ -825,10 +836,12 @@ class WorkflowProgress:
             subworkflow_inputs,
             self.module_injector,
             param_map=param_map,
+            jobs_per_scheduling_iteration=self.jobs_per_scheduling_iteration,
             use_cached_job=self.use_cached_job,
             replacement_dict=self.replacement_dict,
             subworkflow_collection_info=subworkflow_collection_info,
             when_values=when_values,
+            parent_progress=self,
         )
 
     def raw_to_galaxy(self, value: dict):

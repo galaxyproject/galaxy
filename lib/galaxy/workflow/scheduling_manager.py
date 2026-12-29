@@ -468,6 +468,17 @@ class WorkflowRequestMonitor(Monitors):
                     self.update_time_tracking_dict.pop(invocation_id, None)
                     return False
 
+                parent_state = workflow_invocation.state_of_parent_resuming_scheduling()
+                if parent_state is not None:
+                    # A subworkflow invocation that stopped at the job limit is invoked again by
+                    # its parent. Only the parent knows how the subworkflow is mapped over and
+                    # whether it is skipped, so it is not scheduled on its own.
+                    if parent_state == model.WorkflowInvocation.states.FAILED:
+                        # The parent is not going to invoke it again.
+                        workflow_invocation.fail()
+                        session.commit()
+                    return False
+
                 # This ensures we're only ever working on the 'first' active
                 # workflow invocation in a given history, to force sequential
                 # activation.

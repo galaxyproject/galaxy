@@ -234,6 +234,181 @@ steps:
             (step,) = (step for step in invocation["steps"] if step["workflow_step_label"] == "filtered")
             assert step["state"] == "scheduled", step
 
+    def test_mapped_steps_in_subworkflow_limited(self):
+        # The steps of a subworkflow count against the limit of the scheduling iteration that runs
+        # the subworkflow step, see https://github.com/galaxyproject/galaxy/issues/25585.
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  input_collection:
+    type: collection
+    collection_type: list
+outputs:
+  outer_output:
+    outputSource: nested/inner_output
+steps:
+  nested:
+    in:
+      inner_input: input_collection
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_input:
+          type: collection
+          collection_type: list
+      outputs:
+        inner_output:
+          outputSource: second_cat/out_file1
+      steps:
+        first_cat:
+          tool_id: cat1
+          in:
+            input1: inner_input
+        second_cat:
+          tool_id: cat1
+          in:
+            input1: first_cat/out_file1
+""")
+        with self.dataset_populator.test_history() as history_id:
+            hdca = self._create_list(history_id)
+
+            jobs_created_per_execution = []
+            execute = ToolModule.execute
+
+            def count_created_jobs(module, trans, progress, invocation_step, **kwargs):
+                jobs_before = progress.jobs_scheduled_this_iteration
+                try:
+                    return execute(module, trans, progress, invocation_step, **kwargs)
+                finally:
+                    jobs_created_per_execution.append(progress.jobs_scheduled_this_iteration - jobs_before)
+
+            with patch.object(ToolModule, "execute", count_created_jobs):
+                invocation_id = self.workflow_populator.invoke_workflow_and_wait(
+                    workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": hdca["id"]}}
+                ).json()["id"]
+                self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+            assert sum(jobs_created_per_execution) == 6, jobs_created_per_execution
+            assert max(jobs_created_per_execution) == 1, jobs_created_per_execution
+            # The parent only completes if the subworkflow invocation does.
+            self.workflow_populator.wait_for_invocation_and_completion(invocation_id)
+            invocation = self.workflow_populator.get_invocation(invocation_id)
+            output_hdca = self.dataset_populator.get_history_collection_details(
+                history_id, content_id=invocation["output_collections"]["outer_output"]["id"]
+            )
+            assert output_hdca["element_count"] == 3, output_hdca
+
+    def test_mapped_step_in_skipped_subworkflow_limited(self):
+        # Only the scheduling iteration of the parent knows that the subworkflow is skipped, so
+        # the jobs left over by the limit must not be created by scheduling the subworkflow alone.
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  should_run:
+    type: boolean
+  input_collection:
+    type: collection
+    collection_type: list
+steps:
+  nested:
+    in:
+      inner_input: input_collection
+      should_run: should_run
+    when: $(inputs.should_run)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_input:
+          type: collection
+          collection_type: list
+        should_run:
+          type: boolean
+      steps:
+        cat:
+          tool_id: cat1
+          in:
+            input1: inner_input
+""")
+        with self.dataset_populator.test_history() as history_id:
+            hdca = self._create_list(history_id)
+            invocation_id = self.workflow_populator.invoke_workflow_and_wait(
+                workflow_id, history_id=history_id, inputs={"0": False, "1": {"src": "hdca", "id": hdca["id"]}}
+            ).json()["id"]
+            invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+            (nested_step,) = (step for step in invocation["steps"] if step["workflow_step_label"] == "nested")
+            subworkflow_invocation_id = nested_step["subworkflow_invocation_id"]
+            self.workflow_populator.wait_for_invocation_and_jobs(
+                history_id=history_id, workflow_id=workflow_id, invocation_id=subworkflow_invocation_id
+            )
+            subworkflow_invocation = self.workflow_populator.get_invocation(
+                subworkflow_invocation_id, step_details=True
+            )
+            (cat_step,) = (step for step in subworkflow_invocation["steps"] if step["workflow_step_label"] == "cat")
+            assert [job["state"] for job in cat_step["jobs"]] == ["skipped"] * 3, cat_step["jobs"]
+
+    def test_parameter_passed_between_subworkflows_limited(self):
+        # The first subworkflow uses up the limit, so the second one runs in a later iteration,
+        # which has to recover the text the first one passes on. Only datasets and collections are
+        # stored on the invocation step of the first subworkflow.
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  text_input: text
+  data_input: data
+steps:
+  first:
+    in:
+      inner_text: text_input
+      inner_data: data_input
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_text: text
+        inner_data: data
+      outputs:
+        text_out:
+          outputSource: inner_text
+        data_out:
+          outputSource: cat/out_file1
+      steps:
+        cat:
+          tool_id: cat1
+          in:
+            input1: inner_data
+  second:
+    in:
+      inner_text: first/text_out
+      inner_data: first/data_out
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_text: text
+        inner_data: data
+      steps:
+        cat:
+          tool_id: cat1
+          in:
+            input1: inner_data
+""")
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, content="a\n", wait=True)
+            invocation_id = self.workflow_populator.invoke_workflow_and_wait(
+                workflow_id, history_id=history_id, inputs={"0": "some text", "1": {"src": "hda", "id": hda["id"]}}
+            ).json()["id"]
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            self.workflow_populator.wait_for_invocation_and_completion(invocation_id)
+            invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+            (second_step,) = (step for step in invocation["steps"] if step["workflow_step_label"] == "second")
+            second_invocation = self.workflow_populator.get_invocation(second_step["subworkflow_invocation_id"])
+            assert second_invocation["input_step_parameters"]["inner_text"]["parameter_value"] == "some text"
+
+    def _create_list(self, history_id: str) -> dict:
+        hdca = self.dataset_collection_populator.create_list_in_history(
+            history_id, contents=["a\n", "b\n", "c\n"], wait=True
+        ).json()["output_collections"][0]
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        return hdca
+
     def test_cached_mapped_step_reordered_input_not_marked_copied(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow(CAT_LIST_WORKFLOW)
         with self.dataset_populator.test_history() as history_id:
