@@ -48,6 +48,7 @@ from rocrate.rocrate import ROCrate
 from sqlalchemy import select
 from sqlalchemy.orm import (
     joinedload,
+    load_only,
     selectinload,
     undefer,
 )
@@ -108,6 +109,7 @@ from galaxy.schema.schema import ModelStoreFormat
 from galaxy.schema.states import DatasetState
 from galaxy.security.idencoding import IdEncodingHelper
 from galaxy.util import (
+    chunk_iterable,
     FILENAME_VALID_CHARS,
     in_directory,
     safe_makedirs,
@@ -2180,21 +2182,20 @@ def _load_jobs_for_export(jobs: Iterable[model.Job]) -> None:
         return
     sa_session = get_object_session(persisted[0])
     Job = model.Job
-    stmt = (
-        select(Job)
-        .where(Job.id.in_([job.id for job in persisted]))
-        .options(
-            selectinload(Job.parameters),
-            selectinload(Job.input_datasets),
-            selectinload(Job.output_datasets),
-            selectinload(Job.input_dataset_collections),
-            selectinload(Job.input_dataset_collection_elements),
-            selectinload(Job.output_dataset_collection_instances),
-            selectinload(Job.output_dataset_collections),
-            selectinload(Job.implicit_collection_jobs_association),
-        )
+    options = (
+        load_only(Job.id),
+        selectinload(Job.parameters),
+        selectinload(Job.input_datasets),
+        selectinload(Job.output_datasets),
+        selectinload(Job.input_dataset_collections),
+        selectinload(Job.input_dataset_collection_elements),
+        selectinload(Job.output_dataset_collection_instances),
+        selectinload(Job.output_dataset_collections),
+        selectinload(Job.implicit_collection_jobs_association),
     )
-    sa_session.scalars(stmt).all()
+    for chunk in chunk_iterable(persisted):
+        stmt = select(Job).where(Job.id.in_([job.id for job in chunk])).options(*options)
+        sa_session.scalars(stmt).all()
 
 
 class ModelExportStore(metaclass=abc.ABCMeta):
