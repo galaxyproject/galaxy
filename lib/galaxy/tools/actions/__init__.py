@@ -88,6 +88,7 @@ from galaxy.tools.parameters.wrapped import (
 )
 from galaxy.util import ExecutionTimer
 from galaxy.util.template import fill_template
+from galaxy.util.tool_version import short_tool_id
 from galaxy.workflow.scheduling_dependencies import (
     dataset_dependencies,
     input_readiness_dependencies,
@@ -921,11 +922,7 @@ class DefaultToolAction(ToolAction):
         if not old_job:
             # I don't think that can really happen
             raise RequestParameterInvalidException("rerun_remap_job_id parameter is invalid")
-        old_tool = trans.app.toolbox.get_tool(old_job.tool_id, exact=False)
-        new_tool = trans.app.toolbox.get_tool(current_job.tool_id, exact=False)
-        if old_tool and new_tool and old_tool.old_id != new_tool.old_id:
-            # If we currently only have the old or new tool installed we'll find the other tool anyway with `exact=False`.
-            # If we don't have the tool at all we'll fail anyway, no need to worry here.
+        if short_tool_id(old_job.tool_id or "") != short_tool_id(current_job.tool_id or ""):
             raise RequestParameterInvalidException(
                 f"Old tool id ({old_job.tool_id}) does not match rerun tool id ({current_job.tool_id})"
             )
