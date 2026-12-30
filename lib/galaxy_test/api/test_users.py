@@ -27,6 +27,7 @@ TEST_USER_EMAIL = "user_for_users_index_test@bx.psu.edu"
 TEST_USER_EMAIL_INDEX_DELETED = "user_for_users_index_deleted_test@bx.psu.edu"
 TEST_USER_EMAIL_DELETE = "user_for_delete_test@bx.psu.edu"
 TEST_USER_EMAIL_DELETE_CANCEL_JOBS = "user_for_delete_cancel_jobs_test@bx.psu.edu"
+TEST_USER_EMAIL_DELETE_SESSION = "user_for_delete_session_test@bx.psu.edu"
 TEST_USER_EMAIL_PURGE = "user_for_purge_test@bx.psu.edu"
 TEST_USER_EMAIL_UNDELETE = "user_for_undelete_test@bx.psu.edu"
 TEST_USER_EMAIL_SHOW = "user_for_show_test@bx.psu.edu"
@@ -329,6 +330,32 @@ class TestUsersApi(ApiTestCase):
         self._post(f"users/deleted/{user['id']}/undelete", admin=True)
         undeleted_user = self._get(f"users/{user['id']}", admin=True).json()
         assert undeleted_user["deleted"] is False, undeleted_user
+
+    @requires_admin
+    @requires_new_user
+    def test_delete_user_revokes_browser_session(self):
+        with self._browser_session(TEST_USER_EMAIL_DELETE_SESSION) as session:
+            current_user = session.get(self._api_url("users/current"))
+            self._assert_status_code_is(current_user, 200)
+            user_id = current_user.json()["id"]
+            create_response = session.post(self._api_url("histories"), json={"name": "before deletion"})
+            self._assert_status_code_is(create_response, 200)
+            history_id = create_response.json()["id"]
+
+            self._assert_status_code_is_ok(self._delete(f"users/{user_id}", admin=True))
+            self._assert_session_is_anonymous(session, history_id)
+
+            # Undeleting the user must not make the old session work again.
+            self._assert_status_code_is_ok(self._post(f"users/deleted/{user_id}/undelete", admin=True))
+            self._assert_session_is_anonymous(session, history_id)
+
+    def _assert_session_is_anonymous(self, session, history_id):
+        histories = session.get(self._api_url("histories"))
+        self._assert_status_code_is(histories, 200)
+        assert history_id not in [history["id"] for history in histories.json()]
+        current_user = session.get(self._api_url("users/current"))
+        self._assert_status_code_is(current_user, 200)
+        assert "id" not in current_user.json(), current_user.json()
 
     @requires_admin
     @requires_new_user

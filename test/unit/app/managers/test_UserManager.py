@@ -217,6 +217,68 @@ class TestUserManager(BaseTestCase):
         )
         assert message == "Invalid or expired password reset token, please request a new one."
 
+    def test_change_password_refuses_token_of_deleted_user(self):
+        user2 = self.user_manager.create(**user2_data)
+        reset_user, prt = self.user_manager.get_reset_token(self.trans, user2.email)
+        # Set the flag directly, as for a user deleted before deletion expired reset tokens.
+        user2.deleted = True
+        self.trans.sa_session.commit()
+        user, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert user is None
+        assert message == "Invalid or expired password reset token, please request a new one."
+        assert check_password(default_password, user2.password)
+
+    def _valid_session(self, user):
+        galaxy_session = model.GalaxySession(user=user, is_valid=True)
+        self.trans.sa_session.add(galaxy_session)
+        self.trans.sa_session.commit()
+        return galaxy_session
+
+    def test_delete_revokes_sessions_and_reset_tokens(self):
+        self.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user3 = self.user_manager.create(**user3_data)
+        user2_session = self._valid_session(user2)
+        user3_session = self._valid_session(user3)
+        _, user2_token = self.user_manager.get_reset_token(self.trans, user2.email)
+        _, user3_token = self.user_manager.get_reset_token(self.trans, user3.email)
+
+        self.user_manager.delete(user2)
+
+        self.trans.sa_session.expire_all()
+        assert user2_session.is_valid is False
+        assert user2_token.expiration_time <= now()
+        assert user3_session.is_valid is True
+        assert user3_token.expiration_time > now()
+
+    def test_undelete_revokes_sessions_and_reset_tokens(self):
+        self.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user2_session = self._valid_session(user2)
+        _, user2_token = self.user_manager.get_reset_token(self.trans, user2.email)
+        # Set the flag directly, as for a user deleted before deletion revoked their sessions.
+        user2.deleted = True
+        self.trans.sa_session.commit()
+
+        self.user_manager.undelete(user2)
+
+        self.trans.sa_session.expire_all()
+        assert user2.deleted is False
+        assert user2_session.is_valid is False
+        assert user2_token.expiration_time <= now()
+
+    def test_undelete_of_active_user_keeps_sessions(self):
+        self.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user2_session = self._valid_session(user2)
+
+        self.user_manager.undelete(user2)
+
+        self.trans.sa_session.expire_all()
+        assert user2_session.is_valid is True
+
     def test_set_password_invalidates_sessions_of_a_caller_without_one(self):
         user = self.user_manager.create(**user2_data)
         session = model.GalaxySession(user=user, is_valid=True)
