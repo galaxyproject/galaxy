@@ -301,6 +301,9 @@ class LDAP(AuthProvider):
             log.exception("LDAP authenticate: initialize exception")
             return False
         try:
+            if not bind_password:
+                # Servers may accept a bind without a password as an anonymous session
+                raise RuntimeError("LDAP authenticate: empty password")
             conn.simple_bind_s(bind_user, bind_password)
             try:
                 whoami = conn.whoami_s()
@@ -308,7 +311,7 @@ class LDAP(AuthProvider):
                 # The "Who am I?" extended operation is not supported by this LDAP server
                 pass
             else:
-                if whoami is None:
+                if not whoami:
                     raise RuntimeError("LDAP authenticate: anonymous bind")
                 if not options["redact_username_in_logs"]:
                     log.debug("LDAP authenticate: whoami is %s", whoami)
@@ -445,12 +448,15 @@ class LDAP3(LDAP):
         Do the actual authentication by binding as the user to check their credentials
         """
         try:
+            bind_password = _get_subs(options, "bind-password", params)
+            if not bind_password:
+                raise RuntimeError("LDAP3 authenticate: empty password")
             # Initialise server object
             self.get_server(options, params)
             conn = ldap3.Connection(
                 self.server,
                 user=_get_bind_user(options, params),
-                password=_get_subs(options, "bind-password", params),
+                password=bind_password,
                 auto_bind=self.auto_bind,
             )
             # Use StartTLS if LDAP connection is not over TLS
@@ -464,7 +470,7 @@ class LDAP3(LDAP):
                 # The "Who am I?" extended operation is not supported by this LDAP server
                 pass
             else:
-                if whoami is None:
+                if not whoami:
                     raise RuntimeError("LDAP3 authenticate: anonymous bind")
                 if not options["redact_username_in_logs"]:
                     log.debug("LDAP3 authenticate: whoami is %s", whoami)
