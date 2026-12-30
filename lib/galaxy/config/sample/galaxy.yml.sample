@@ -2191,8 +2191,14 @@ galaxy:
   # statsd_host to be set and queue_metrics_interval greater than 0.
   #enable_sse_connection_metrics: false
 
-  # Add an option to the library upload form which allows administrators
-  # to upload a directory of files.
+  # Directory on the Galaxy server from which files can be imported.
+  # Administrators can import its contents into data libraries through
+  # the library upload form. Every user can also browse it as the
+  # "Library Import Directory" file source (the ``gximport`` scheme) and
+  # import its files into their own histories; on a server that does not
+  # require login, anonymous sessions can do the same. Only point this
+  # at a directory whose entire contents are safe to make available to
+  # all users.
   #library_import_dir: null
 
   # Add an option to the library upload form which allows authorized
