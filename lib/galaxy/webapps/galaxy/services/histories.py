@@ -44,6 +44,7 @@ from galaxy.managers.histories import (
     HistorySerializer,
 )
 from galaxy.managers.history_graph import HistoryGraphManager
+from galaxy.managers.model_stores import ModelStoreManager
 from galaxy.managers.users import UserManager
 from galaxy.managers.workflow_extraction_summary import build_extraction_summary
 from galaxy.model import (
@@ -144,9 +145,11 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         filters: HistoryFilters,
         short_term_storage_allocator: ShortTermStorageAllocator,
         notification_service: NotificationService,
+        model_store_manager: ModelStoreManager,
     ):
         super().__init__(security)
         self.manager = manager
+        self.model_store_manager = model_store_manager
         self.user_manager = user_manager
         self.serializer = serializer
         self.deserializer = deserializer
@@ -472,6 +475,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             export_association_id=export_association.id,
             **payload.model_dump(),
         )
+        # Recorded before the task starts, so the export is listed for the user who asked for it.
+        self.model_store_manager.set_history_export_request_metadata(request)
         result = prepare_history_download.delay(request=request, task_user_id=getattr(trans.user, "id", None))
         task_summary = async_task_summary(result)
         export_association.task_uuid = task_summary.id
@@ -489,6 +494,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             export_association_id=export_association.id,
             **payload.model_dump(),
         )
+        # Recorded before the task starts, so the export is listed for the user who asked for it.
+        self.model_store_manager.set_history_export_request_metadata(request)
         result = write_history_to.delay(request=request, task_user_id=getattr(trans.user, "id", None))
         task_summary = async_task_summary(result)
         export_association.task_uuid = task_summary.id
@@ -682,7 +689,7 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         if payload is None:
             payload = ExportHistoryArchivePayload()
         history = self.manager.get_accessible(history_id, trans.user, current_history=trans.history)
-        jeha = history.latest_export
+        jeha = self.history_export_manager.latest_export(trans, history)
         exporting_to_uri = payload.directory_uri
         # always just issue a new export when exporting to a URI.
         up_to_date = not payload.force and not exporting_to_uri and (jeha and jeha.up_to_date)
