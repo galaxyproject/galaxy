@@ -87,7 +87,7 @@ class ToolRecommendationModel:
     def predict(self, sample: np.ndarray) -> np.ndarray:
         """Return a score between 0 and 1 for each tool, given a sequence of tool indices padded with zeros."""
         # sigmoid, in a form that cannot overflow
-        return 0.5 * (1 + np.tanh(self.logits(sample) / 2))
+        return np.asarray(0.5 * (1 + np.tanh(self.logits(sample) / 2)))
 
     def logits(self, sample: np.ndarray) -> np.ndarray:
         tool_indices = np.asarray(sample, dtype=np.int64)
