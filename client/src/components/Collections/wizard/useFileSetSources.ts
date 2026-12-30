@@ -6,6 +6,7 @@ import type { ListUriResponse, RemoteDirectory, RemoteFile } from "./types";
 
 export function useFileSetSources(isBusy: Ref<boolean>) {
     const pasteData = ref<string[][]>([] as string[][]);
+    const pasteText = ref<string>("");
     const tabularDatasetContents = ref<string[][]>([] as string[][]);
     const uris = ref<RemoteFile[]>([]);
 
@@ -29,12 +30,14 @@ export function useFileSetSources(isBusy: Ref<boolean>) {
         tabularDatasetContents.value = contents;
     }
 
-    function setPasteTable(newValue: string[][]) {
+    function setPasteTable(newValue: string[][], text: string) {
         pasteData.value = newValue;
+        pasteText.value = text;
     }
 
     return {
         pasteData,
+        pasteText,
         tabularDatasetContents,
         uris,
         setRemoteFilesFolder,
