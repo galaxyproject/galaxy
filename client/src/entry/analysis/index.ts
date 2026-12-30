@@ -6,6 +6,7 @@ import { createApp } from "vue";
 
 import { installPendingRequestsInterceptor } from "@/api/pendingRequests";
 import { installStaleCacheRetryInterceptor } from "@/api/staleCacheRetry";
+import { disableXsrfCookieLookup } from "@/api/xsrfCookie";
 import { initGalaxyInstance } from "@/app";
 import { initSentry } from "@/app/addons/sentry";
 import { initWebhooks } from "@/app/addons/webhooks";
@@ -24,6 +25,7 @@ const pinia = createPinia();
 // clobber the authenticated cookie.
 installPendingRequestsInterceptor();
 installStaleCacheRetryInterceptor();
+disableXsrfCookieLookup();
 
 onDomReady(async () => {
     // Create Galaxy object
