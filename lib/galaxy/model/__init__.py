@@ -3895,6 +3895,26 @@ class UserNotificationAssociation(Base, RepresentById):
         self.notification = notification
 
 
+class UserNotificationChannelStatus(Base, RepresentById):
+    """The latest outcome of sending a notification to one recipient through one channel."""
+
+    __tablename__ = "user_notification_channel_status"
+    __table_args__ = (
+        # Named explicitly: the conventional name is longer than PostgreSQL allows.
+        UniqueConstraint(
+            "user_notification_association_id", "channel", name="user_notification_channel_status_unique_channel"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_notification_association_id: Mapped[int] = mapped_column(
+        ForeignKey("user_notification_association.id", ondelete="CASCADE")
+    )
+    channel: Mapped[str] = mapped_column(String(32))  # Name of the channel plugin, e.g. "email"
+    status: Mapped[str] = mapped_column(String(16))  # A NotificationChannelOutcome
+    update_time: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+
 def is_hda(d):
     return isinstance(d, HistoryDatasetAssociation)
 

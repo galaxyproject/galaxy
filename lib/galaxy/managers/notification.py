@@ -53,6 +53,7 @@ from galaxy.model import (
     User,
     UserGroupAssociation,
     UserNotificationAssociation,
+    UserNotificationChannelStatus,
     UserRoleAssociation,
 )
 from galaxy.model.scoped_session import galaxy_scoped_session
@@ -67,6 +68,7 @@ from galaxy.schema.notifications import (
     NewSharedItemNotificationContent,
     NotificationBroadcastUpdateRequest,
     NotificationCategorySettings,
+    NotificationChannelOutcome,
     NotificationChannelSettings,
     NotificationCreateData,
     NotificationCreatedResponse,
@@ -123,7 +125,12 @@ class NotificationChannelPlugin(Protocol):
     def __init__(self, config: GalaxyAppConfiguration):
         self.config = config
 
-    def send(self, notification: Notification, user: User):
+    def send(self, notification: Notification, user: User) -> NotificationChannelOutcome | None:
+        """Send the notification to the user and return the outcome.
+
+        Return ``None`` if the channel has no outcome to track. Exceptions are
+        recorded by the caller as ``failed``.
+        """
         raise NotImplementedError
 
 
@@ -480,29 +487,75 @@ class NotificationManager:
         return self.sa_session.execute(stmt).scalars().all()
 
     def _dispatch_notification_to_users(self, notification: Notification):
-        users = self._get_associated_users(notification)
         category = cast(PersonalNotificationCategory, notification.category)
-        for user in users:
+        for association_id, user_id, user in self._get_associated_users(notification):
             try:
                 if self._is_user_subscribed_to_notification(user, notification):
                     settings = self._get_user_category_settings(user, category)
-                    self._send_via_channels(notification, user, settings.channels)
+                    outcomes = self._send_via_channels(notification, user, settings.channels)
+                    self._record_channel_outcomes(association_id, outcomes)
             except Exception as e:
-                log.error(f"Error sending notification to user {user.id}. Reason: {util.unicodify(e)}")
+                self.sa_session.rollback()
+                log.error(f"Error sending notification to user {user_id}. Reason: {util.unicodify(e)}")
                 continue
 
-    def _get_associated_users(self, notification: Notification):
+    def _record_channel_outcomes(self, association_id: int, outcomes: dict[str, NotificationChannelOutcome]) -> None:
+        """Store what each channel did for one recipient, replacing the outcomes of an earlier dispatch.
+
+        Commits right away, so that a crash while dispatching to many recipients
+        doesn't lose the outcomes of the messages already sent.
+        """
+        if not outcomes:
+            return
+        stmt = select(UserNotificationChannelStatus).where(
+            UserNotificationChannelStatus.user_notification_association_id == association_id
+        )
+        recorded = {status.channel: status for status in self.sa_session.scalars(stmt)}
+        for channel, outcome in outcomes.items():
+            status = recorded.get(channel)
+            if status is None:
+                status = UserNotificationChannelStatus(user_notification_association_id=association_id, channel=channel)
+                self.sa_session.add(status)
+            status.status = outcome.value
+            status.update_time = self._now
+        self.sa_session.commit()
+
+    def get_channel_outcome(
+        self, notification_id: int, user_id: int, channel: str
+    ) -> NotificationChannelOutcome | None:
+        """What the channel did with the notification for this user.
+
+        ``None`` means that nothing was recorded: the notification has not been
+        dispatched to the user yet, or the channel doesn't track outcomes.
+        """
         stmt = (
-            select(User)
+            select(UserNotificationChannelStatus.status)
             .join(
                 UserNotificationAssociation,
+                UserNotificationAssociation.id == UserNotificationChannelStatus.user_notification_association_id,
+            )
+            .where(
+                UserNotificationAssociation.notification_id == notification_id,
+                UserNotificationAssociation.user_id == user_id,
+                UserNotificationChannelStatus.channel == channel,
+            )
+        )
+        status = self.sa_session.scalar(stmt)
+        return NotificationChannelOutcome(status) if status else None
+
+    def _get_associated_users(self, notification: Notification):
+        """The recipients of the notification, as (association id, user id, user) rows."""
+        stmt = (
+            select(UserNotificationAssociation.id, UserNotificationAssociation.user_id, User)
+            .join(
+                User,
                 UserNotificationAssociation.user_id == User.id,
             )
             .where(
                 UserNotificationAssociation.notification_id == notification.id,
             )
         )
-        return self.sa_session.execute(stmt).scalars().all()
+        return self.sa_session.execute(stmt).all()
 
     def _is_user_subscribed_to_notification(self, user: User, notification: Notification) -> bool:
         if self._is_urgent(notification):
@@ -512,17 +565,27 @@ class NotificationManager:
         category_settings = self._get_user_category_settings(user, category)
         return self._is_subscribed_to_category(category_settings)
 
-    def _send_via_channels(self, notification: Notification, user: User, channel_settings: NotificationChannelSettings):
+    def _send_via_channels(
+        self, notification: Notification, user: User, channel_settings: NotificationChannelSettings
+    ) -> dict[str, NotificationChannelOutcome]:
+        """Send the notification through each channel and return the outcomes, by channel name."""
+        outcomes: dict[str, NotificationChannelOutcome] = {}
         for channel, plugin in self.channel_plugins.items():
             user_opted_out = getattr(channel_settings, channel, False) is False
             if user_opted_out and not self._is_urgent(notification):
-                continue  # Skip sending to opted-out users unless it's an urgent notification
+                # Skip sending to opted-out users unless it's an urgent notification
+                outcomes[channel] = NotificationChannelOutcome.skipped
+                continue
             try:
-                plugin.send(notification, user)
+                outcome = plugin.send(notification, user)
             except Exception as e:
+                outcome = NotificationChannelOutcome.failed
                 log.error(
                     f"Error sending notification to user {user.id} via channel '{channel}'. Reason: {util.unicodify(e)}"
                 )
+            if outcome is not None:
+                outcomes[channel] = outcome
+        return outcomes
 
     def _is_subscribed_to_category(self, category_settings: NotificationCategorySettings) -> bool:
         return category_settings.enabled
@@ -717,11 +780,22 @@ class NotificationManager:
 
     def cleanup_expired_notifications(self) -> CleanupResultSummary:
         """
-        Permanently removes from the database all notifications (and user associations) that have expired.
+        Permanently removes from the database all notifications that have expired, with
+        their user associations and channel statuses.
         """
         notification_has_expired = Notification.expiration_time <= self._now
 
         expired_notifications_stmt = select(Notification.id).where(notification_has_expired)
+        # SQLite doesn't enforce the foreign key's ON DELETE CASCADE by default, so delete the statuses explicitly.
+        expired_associations_stmt = select(UserNotificationAssociation.id).where(
+            UserNotificationAssociation.notification_id.in_(expired_notifications_stmt)
+        )
+        self.sa_session.execute(
+            delete(UserNotificationChannelStatus).where(
+                UserNotificationChannelStatus.user_notification_association_id.in_(expired_associations_stmt)
+            ),
+            execution_options={"synchronize_session": False},
+        )
         delete_stmt = delete(UserNotificationAssociation).where(
             UserNotificationAssociation.notification_id.in_(expired_notifications_stmt)
         )
@@ -913,8 +987,8 @@ class RecursiveCTEStrategy(NotificationRecipientResolverStrategy):
 
 
 class NoOpNotificationChannelPlugin(NotificationChannelPlugin):
-    def send(self, notification: Notification, user: User):
-        pass
+    def send(self, notification: Notification, user: User) -> None:
+        return None
 
 
 class TemplateFormats(StrEnum):
@@ -1172,12 +1246,19 @@ class EmailNotificationChannelPlugin(NotificationChannelPlugin):
         PersonalNotificationCategory.tool_installation_request: ToolInstallationRequestEmailNotificationTemplateBuilder,
     }
 
-    def send(self, notification: Notification, user: User, timeout: float | None = None):
+    def send(self, notification: Notification, user: User, timeout: float | None = None) -> NotificationChannelOutcome:
+        if not self.config.smtp_server:
+            # util.send_mail only logs an error in this case, which would look like a sent email.
+            log.warning("Not sending notification %s by email: no SMTP server is configured.", notification.id)
+            return NotificationChannelOutcome.skipped
+        if not user.email:
+            log.warning("Not sending notification %s by email: user %s has no address.", notification.id, user.id)
+            return NotificationChannelOutcome.skipped
         category = cast(PersonalNotificationCategory, notification.category)
         email_template_builder = self.email_templates_by_category.get(category)
         if email_template_builder is None:
             log.warning(f"No email template found for notification category '{notification.category}'.")
-            return
+            return NotificationChannelOutcome.skipped
         template_builder = email_template_builder(self.config, notification, user)
         subject = template_builder.get_subject()
         text_body = template_builder.get_body(TemplateFormats.TXT)
@@ -1191,3 +1272,4 @@ class EmailNotificationChannelPlugin(NotificationChannelPlugin):
             html=html_body,
             **({"timeout": timeout} if timeout is not None else {}),
         )
+        return NotificationChannelOutcome.sent
