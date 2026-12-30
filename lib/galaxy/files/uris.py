@@ -246,12 +246,19 @@ class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
     """A urllib redirect handler that runs validate_non_local on each redirect target before following it.
 
     A redirect to another host, or to another scheme or port other than the upgrade from http to https, is
-    followed without the credential headers of the request.
+    followed without the credential headers of the request. ``credential_headers`` names the headers a
+    server takes credentials in besides ``CREDENTIAL_HEADERS``.
     """
 
-    def __init__(self, ip_allowlist: list[IpAllowedListEntryT], schemes: tuple[str, ...] = HTTP_SCHEMES):
+    def __init__(
+        self,
+        ip_allowlist: list[IpAllowedListEntryT],
+        schemes: tuple[str, ...] = HTTP_SCHEMES,
+        credential_headers: tuple[str, ...] = (),
+    ):
         self.ip_allowlist = ip_allowlist
         self.schemes = schemes
+        self.credential_headers = {*CREDENTIAL_HEADERS, *(name.lower() for name in credential_headers)}
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if urlparse(newurl).scheme.lower() not in self.schemes:
@@ -262,7 +269,7 @@ class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         # send them: to the same host, on the same scheme and port or upgraded from http to https.
         if redirected is not None and SessionRedirectMixin().should_strip_auth(req.full_url, newurl):
             for name in list(redirected.headers):
-                if name.lower() in CREDENTIAL_HEADERS:
+                if name.lower() in self.credential_headers:
                     del redirected.headers[name]
         return redirected
 
@@ -411,12 +418,14 @@ class ValidatingFTPHandler(urllib.request.FTPHandler):
 class ValidatingSession(requests.Session):
     """A requests session that runs validate_non_local on each URL before sending it, redirect hops included.
 
-    Its connections go to checked addresses only, see :class:`ValidatingAdapter`.
+    Its connections go to checked addresses only, see :class:`ValidatingAdapter`. The headers named in
+    ``credential_headers`` are dropped on the redirects on which requests drops ``Authorization``.
     """
 
-    def __init__(self, ip_allowlist: list[IpAllowedListEntryT]):
+    def __init__(self, ip_allowlist: list[IpAllowedListEntryT], credential_headers: tuple[str, ...] = ()):
         super().__init__()
         self.ip_allowlist = ip_allowlist
+        self.credential_headers = credential_headers
         adapter = ValidatingAdapter(ip_allowlist)
         self.mount("https://", adapter)
         self.mount("http://", adapter)
@@ -425,3 +434,9 @@ class ValidatingSession(requests.Session):
         assert request.url
         validate_non_local(request.url, self.ip_allowlist)
         return super().send(request, **kwargs)
+
+    def rebuild_auth(self, prepared_request, response):
+        if self.credential_headers and self.should_strip_auth(response.request.url, prepared_request.url):
+            for name in self.credential_headers:
+                prepared_request.headers.pop(name, None)
+        super().rebuild_auth(prepared_request, response)
