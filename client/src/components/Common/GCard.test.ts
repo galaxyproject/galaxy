@@ -51,6 +51,27 @@ describe("GCard", () => {
         expect(html).toContain("&lt;b&gt;raw&lt;/b&gt;");
     });
 
+    it("renders a truncated description as text by default", () => {
+        vi.mocked(sanitizeHtml).mockClear();
+        const description = 'Trimmed <b onclick="alert(1)">paired</b> reads';
+        const paragraph = mountCard({ description }).find(".g-card-description .html-paragraph");
+
+        expect(paragraph.find("b").exists()).toBe(false);
+        expect(paragraph.text()).toBe(description);
+        expect(sanitizeHtml).not.toHaveBeenCalled();
+    });
+
+    it("renders a truncated description through v-sanitize-html with the text profile when it is HTML", () => {
+        vi.mocked(sanitizeHtml).mockClear();
+        const description = "Trimmed <b>paired</b> reads";
+        const paragraph = mountCard({ description, descriptionIsHtml: true }).find(
+            ".g-card-description .html-paragraph",
+        );
+
+        expect(sanitizeHtml).toHaveBeenCalledWith(description, "text");
+        expect(paragraph.find("b").text()).toBe("paired");
+    });
+
     it("allows clicking actions that only navigate", async () => {
         const handler = vi.fn();
         const wrapper = mountCard({

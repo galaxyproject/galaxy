@@ -85,10 +85,65 @@ describe("sanitizeHtml", () => {
         }
     });
 
+    test("peek profile uses the shared instance and keeps only table and plain text markup", () => {
+        expect(sanitizeHtml("<table></table>", "peek")).toBe("clean(<table></table>)");
+        expect(linksInstance.sanitize).not.toHaveBeenCalled();
+        const config = defaultInstance.sanitize.mock.calls[0]![1]!;
+        expect(config.USE_PROFILES).toBeUndefined();
+        expect(config.ALLOWED_TAGS).toEqual(expect.arrayContaining(["table", "tr", "td", "th", "pre", "br", "b"]));
+        for (const tag of ["a", "img", "video", "audio", "svg", "math", "iframe", "form", "input", "style", "script"]) {
+            expect(config.ALLOWED_TAGS).not.toContain(tag);
+        }
+        expect(config.ALLOWED_ATTR).toEqual([
+            "colspan",
+            "rowspan",
+            "cellspacing",
+            "cellpadding",
+            "border",
+            "align",
+            "bgcolor",
+        ]);
+        expect(config.ALLOW_DATA_ATTR).toBe(false);
+        expect(config.ALLOW_ARIA_ATTR).toBe(false);
+    });
+
+    test("text profile shares the links instance and keeps only text formatting, lists, tables and links", () => {
+        expect(sanitizeHtml("<b>x</b>", "text")).toBe("clean(<b>x</b>)");
+        expect(defaultInstance.sanitize).not.toHaveBeenCalled();
+        const config = linksInstance.sanitize.mock.calls[0]![1]!;
+        expect(config.USE_PROFILES).toBeUndefined();
+        expect(config.ALLOWED_TAGS).toEqual(
+            expect.arrayContaining(["a", "b", "em", "p", "h3", "ul", "li", "table", "td", "br"]),
+        );
+        for (const tag of [
+            "img",
+            "video",
+            "audio",
+            "svg",
+            "math",
+            "iframe",
+            "form",
+            "input",
+            "button",
+            "details",
+            "style",
+            "script",
+        ]) {
+            expect(config.ALLOWED_TAGS).not.toContain(tag);
+        }
+        expect(config.ALLOWED_ATTR).toEqual(["href", "title", "target"]);
+        expect(config.ALLOW_DATA_ATTR).toBe(false);
+        expect(config.ALLOW_ARIA_ATTR).toBe(false);
+        // Link addresses go through DOMPurify's default allow-list, which drops javascript: and data:
+        expect(config.ALLOWED_URI_REGEXP).toBeUndefined();
+    });
+
     test("the rel hook is only added to the links instance, once", () => {
         sanitizeHtml("a", "links");
         sanitizeHtml("b", "links");
         sanitizeHtml("c", "markdown");
+        sanitizeHtml("e", "text");
+        sanitizeHtml("f", "peek");
         sanitizeHtml("d");
         expect(createInstance).toHaveBeenCalledTimes(1);
         expect(linksInstance.addHook).toHaveBeenCalledTimes(1);

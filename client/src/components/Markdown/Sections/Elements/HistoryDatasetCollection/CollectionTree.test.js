@@ -7,7 +7,7 @@ import { sanitizeHtml } from "@/directives/sanitizeHtml";
 import CollectionTree from "./CollectionTree.vue";
 
 describe("CollectionTree", () => {
-    it("shows element info as text and renders peeks through v-sanitize-html", () => {
+    it("shows element info as text and renders peeks through v-sanitize-html with the peek profile", () => {
         vi.mocked(sanitizeHtml).mockClear();
         const peek = "<table><tr><td>row</td></tr></table>";
         const wrapper = mount(CollectionTree, {
@@ -25,7 +25,7 @@ describe("CollectionTree", () => {
         const [info, peekBlock] = wrapper.findAll("pre code");
         expect(info.text()).toBe("<i>info</i>");
         expect(info.find("i").exists()).toBe(false);
-        expect(sanitizeHtml).toHaveBeenCalledWith(peek, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(peek, "peek");
         expect(peekBlock.find("td").text()).toBe("row");
     });
 });

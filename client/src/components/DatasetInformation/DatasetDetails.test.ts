@@ -99,12 +99,12 @@ describe("DatasetDetails", () => {
         expect(wrapper.text()).toContain("Job Not Found");
     });
 
-    it("renders the dataset peek through v-sanitize-html", async () => {
+    it("renders the dataset peek through v-sanitize-html with the peek profile", async () => {
         serveDataset({ ...dataset, peek: PEEK });
         vi.mocked(sanitizeHtml).mockImplementation((html) => `<span class="sanitized">${html}</span>`);
         const wrapper = await mountDatasetDetails();
 
-        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "peek");
         expect(wrapper.find(".dataset-peek .sanitized td").text()).toBe("col1");
     });
 

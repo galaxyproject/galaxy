@@ -80,6 +80,11 @@ interface Props {
      */
     description?: string;
 
+    /** Whether the truncated description is HTML; it is sanitized before it is rendered
+     * @default undefined
+     */
+    descriptionIsHtml?: boolean;
+
     /** Extra actions shown in dropdown menu
      * @default []
      */
@@ -807,7 +812,7 @@ function onKeyDown(event: KeyboardEvent) {
                                     v-if="!props.fullDescription"
                                     :id="getElementId(props.id, 'text-summary')"
                                     :description="props.description"
-                                    is-html />
+                                    :is-html="props.descriptionIsHtml" />
                                 <div v-else v-sanitize-html:links="renderMarkdown(props.description)" />
                             </template>
                         </slot>

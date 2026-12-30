@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AnyHistory } from "@/api";
 import { useServerMock } from "@/api/client/__mocks__";
+import { sanitizeHtml } from "@/directives/sanitizeHtml";
 import { useHistoryStore } from "@/stores/historyStore";
 import { useUserStore } from "@/stores/userStore";
 
@@ -25,6 +26,8 @@ const SAMPLE_WORKFLOW = {
     update_time: WORKFLOW_UPDATE_TIME,
 };
 const OTHER_USER_WORKFLOW_ID = "other-user-workflow-id";
+const ANNOTATED_WORKFLOW_ID = "annotated-workflow-id";
+const WORKFLOW_ANNOTATION = "Maps <b>paired</b> reads";
 const SAMPLE_RUN_COUNT = 100;
 const TEST_HISTORY_ID = "test-history-id";
 const TEST_HISTORY = {
@@ -52,6 +55,9 @@ vi.mock("@/stores/workflowStore", async () => {
                 if (id === OTHER_USER_WORKFLOW_ID) {
                     return { ...SAMPLE_WORKFLOW, id: OTHER_USER_WORKFLOW_ID, published: true };
                 }
+                if (id === ANNOTATED_WORKFLOW_ID) {
+                    return { ...SAMPLE_WORKFLOW, id: ANNOTATED_WORKFLOW_ID, annotation: WORKFLOW_ANNOTATION };
+                }
                 return SAMPLE_WORKFLOW;
             }),
         }),
@@ -65,9 +71,14 @@ const { server, http } = useServerMock();
  * Mounts the WorkflowAnnotation component with props/stores adjusted given the parameters
  * @param version The version of the component to mount (`run_form` or `invocation` view)
  * @param ownsWorkflow Whether the user owns the workflow
+ * @param workflowId The workflow to show, by default the sample workflow of the owner or of the other user
  * @returns The wrapper object
  */
-async function mountWorkflowAnnotation(version: "run_form" | "invocation", ownsWorkflow = true) {
+async function mountWorkflowAnnotation(
+    version: "run_form" | "invocation",
+    ownsWorkflow = true,
+    workflowId = ownsWorkflow ? SAMPLE_WORKFLOW.id : OTHER_USER_WORKFLOW_ID,
+) {
     server.use(
         http.get("/api/histories/{history_id}", ({ response }) => {
             return response(200).json(TEST_HISTORY);
@@ -81,7 +92,7 @@ async function mountWorkflowAnnotation(version: "run_form" | "invocation", ownsW
 
     const wrapper = mount(WorkflowAnnotation as object, {
         props: {
-            workflowId: ownsWorkflow ? SAMPLE_WORKFLOW.id : OTHER_USER_WORKFLOW_ID,
+            workflowId,
             historyId: TEST_HISTORY_ID,
             invocationCreateTime: version === "invocation" ? INVOCATION_TIME : undefined,
             showDetails: version === "run_form",
@@ -158,5 +169,13 @@ describe("WorkflowAnnotation renders", () => {
         const timeInfo = wrapper.find(SELECTORS.TIME_INFO);
         expect(timeInfo.text()).toContain("invoked");
         expect(timeInfo.find(SELECTORS.DATE).attributes("title")).toBe(INVOCATION_TIME);
+    });
+
+    it("renders the workflow annotation as HTML through the text profile, so it keeps its formatting", async () => {
+        vi.mocked(sanitizeHtml).mockClear();
+        const { wrapper } = await mountWorkflowAnnotation("run_form", true, ANNOTATED_WORKFLOW_ID);
+
+        expect(sanitizeHtml).toHaveBeenCalledWith(WORKFLOW_ANNOTATION, "text");
+        expect(wrapper.find(".text-summary b").text()).toBe("paired");
     });
 });

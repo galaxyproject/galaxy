@@ -62,7 +62,7 @@ describe("HistoryDatasetDetails.vue", () => {
         expect(wrapper.text()).toBe("tabular");
     });
 
-    it("shows the dataset name as text and renders the peek through v-sanitize-html", async () => {
+    it("shows the dataset name as text and renders the peek through v-sanitize-html with the peek profile", async () => {
         vi.mocked(sanitizeHtml).mockClear();
         const dataset = { ...tabularMetaData, name: "<b>name</b>", peek: "<table><tr><td>peek</td></tr></table>" };
         const wrapper = await mountTarget({ datasetId: "datasetId", name: "history_dataset_name" }, dataset);
@@ -71,7 +71,7 @@ describe("HistoryDatasetDetails.vue", () => {
         expect(sanitizeHtml).not.toHaveBeenCalled();
 
         await wrapper.setProps({ name: "history_dataset_peek" });
-        expect(sanitizeHtml).toHaveBeenCalledWith(dataset.peek, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(dataset.peek, "peek");
         expect(wrapper.find("pre td").text()).toBe("peek");
     });
 

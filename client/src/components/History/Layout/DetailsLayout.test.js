@@ -74,6 +74,18 @@ describe("DetailsLayout", () => {
         expect(nameDisplay.text()).toBe(name);
     });
 
+    it("shows a summarized annotation as text", () => {
+        const annotation = 'Reads <b onclick="alert(1)">trimmed</b> with default settings';
+        const wrapper = mount(DetailsLayout, {
+            localVue,
+            pinia: createPinia(),
+            propsData: { name: "history name", annotation, summarized: "both" },
+        });
+        const annotationDisplay = wrapper.find("[data-description='annotation value']");
+        expect(annotationDisplay.find("b").exists()).toBe(false);
+        expect(annotationDisplay.text()).toBe(annotation);
+    });
+
     it("saves only the fields edited in the editor", async () => {
         const wrapper = await createWrapper(DetailsLayout, localVue, { id: "user.id", email: "user.email" }, false, {
             name: "history name",

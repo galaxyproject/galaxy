@@ -10,7 +10,7 @@ import DatasetDetails from "./DatasetDetails.vue";
 const PEEK = '<table cellspacing="0" cellpadding="3"><tr><td>chr1</td><td>100</td></tr></table>';
 
 describe("History DatasetDetails", () => {
-    it("renders the dataset peek through v-sanitize-html", () => {
+    it("renders the dataset peek through v-sanitize-html with the peek profile", () => {
         vi.mocked(sanitizeHtml).mockImplementation((html) => `<span class="sanitized">${html}</span>`);
         const pinia = createTestingPinia({
             createSpy: vi.fn,
@@ -23,7 +23,7 @@ describe("History DatasetDetails", () => {
             propsData: { id: "abc", itemUrls: {} },
         });
 
-        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "peek");
         expect(wrapper.find("pre.dataset-peek .sanitized td").text()).toBe("chr1");
     });
 });
