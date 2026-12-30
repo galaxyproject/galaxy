@@ -1704,8 +1704,11 @@
     mailing list if they request it, password resets, reporting
     dataset errors, and sending activation emails. To do this, it
     needs to send mail through an SMTP server, which you may define
-    here (host:port). Galaxy will automatically try STARTTLS but will
-    continue upon failure.
+    here (host:port). Galaxy will automatically try STARTTLS. If the
+    server does not offer it, mail is sent unencrypted, unless
+    smtp_username and smtp_password are set: these are never sent over
+    an unencrypted connection to another machine, so sending mail
+    fails.
 :Default: ``None``
 :Type: str
 
@@ -1716,8 +1719,8 @@
 
 :Description:
     If your SMTP server requires a username and password, you can
-    provide them here (password in cleartext here, but if your server
-    supports STARTTLS it will be sent over the network encrypted).
+    provide them here (password in cleartext here, but it is only sent
+    over the network encrypted, using STARTTLS or smtp_ssl).
 :Default: ``None``
 :Type: str
 
@@ -1728,8 +1731,8 @@
 
 :Description:
     If your SMTP server requires a username and password, you can
-    provide them here (password in cleartext here, but if your server
-    supports STARTTLS it will be sent over the network encrypted).
+    provide them here (password in cleartext here, but it is only sent
+    over the network encrypted, using STARTTLS or smtp_ssl).
 :Default: ``None``
 :Type: str
 
@@ -1742,6 +1745,24 @@
     If your SMTP server requires SSL from the beginning of the
     connection
 :Default: ``false``
+:Type: bool
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``smtp_verify_certificate``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Verify the certificate of the SMTP server when smtp_ssl is set, or
+    when smtp_username and smtp_password are sent after STARTTLS. Set
+    this to false only if the certificate of your SMTP server cannot
+    be verified, for instance because it is self-signed. A certificate
+    signed by your own certificate authority is verified if the
+    SSL_CERT_FILE environment variable points to that authority's
+    certificate. The certificate is never verified for a server on
+    localhost, or for STARTTLS without smtp_username and
+    smtp_password.
+:Default: ``true``
 :Type: bool
 
 
