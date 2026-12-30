@@ -159,7 +159,7 @@ class ToolRecommendationAgent(BaseGalaxyAgent):
             tools = []
             for tool_id in tool_ids[:20]:  # Limit to top 20 results
                 tool = self.deps.toolbox.get_tool(tool_id)
-                if tool and not tool.hidden:
+                if tool and not tool.hidden and tool.allow_user_access(self.deps.user, attempting_access=False):
                     tools.append(
                         {
                             "id": tool.id,
@@ -182,7 +182,7 @@ class ToolRecommendationAgent(BaseGalaxyAgent):
 
         try:
             tool = self.deps.toolbox.get_tool(tool_id)
-            if not tool:
+            if not tool or not tool.allow_user_access(self.deps.user, attempting_access=False):
                 return {"id": tool_id, "error": "Tool not found"}
 
             # Build tool details
@@ -235,7 +235,7 @@ class ToolRecommendationAgent(BaseGalaxyAgent):
             categories: set[str] = set()
             # Iterate through all tools and collect unique panel sections
             for _tool_id, tool in self.deps.toolbox.tools():
-                if tool and not tool.hidden:
+                if tool and not tool.hidden and tool.allow_user_access(self.deps.user, attempting_access=False):
                     section_name = tool.get_panel_section()[1]
                     if section_name:
                         categories.add(section_name)
@@ -456,7 +456,9 @@ class ToolRecommendationAgent(BaseGalaxyAgent):
 
         try:
             tool = self.deps.toolbox.get_tool(tool_id)
-            return tool is not None and not tool.hidden
+            return (
+                tool is not None and not tool.hidden and tool.allow_user_access(self.deps.user, attempting_access=False)
+            )
         except (AttributeError, KeyError, TypeError) as e:
             log.debug(f"Error verifying tool {tool_id}: {e}")
             return False
