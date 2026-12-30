@@ -340,9 +340,7 @@ class FastAPIJobs:
         job_id: JobIdPathParam,
         trans: ProvidesUserContext = DependsOnTrans,
     ) -> list[JobOutputAssociation]:
-        job = self.service.get_job(trans, job_id=job_id)
-        if not job:
-            raise exceptions.ObjectNotFound("Could not access job with the given id")
+        job = self.service.job_manager.get_owned_job(trans, job_id)
         if job.state == job.states.PAUSED:
             job.resume()
         else:
@@ -610,7 +608,7 @@ class FastAPIJobs:
         trans: ProvidesUserContext = DependsOnTrans,
         payload: Annotated[Optional[DeleteJobPayload], DeleteJobBody] = None,
     ) -> bool:
-        job = self.service.get_job(trans=trans, job_id=job_id)
+        job = self.service.job_manager.get_owned_job(trans, job_id)
         if payload:
             message = payload.message
         else:
