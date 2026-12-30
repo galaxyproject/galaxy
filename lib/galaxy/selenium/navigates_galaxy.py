@@ -2293,7 +2293,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         def click_action():
             card = self._wait_on(
                 lambda: self._workflow_card_named(name),
-                f"search results with a workflow titled or uniquely containing [{name}]",
+                f"a workflow titled [{name}], or only one listed and its title containing that",
                 wait_type=self.wait_types.DATABASE_OPERATION,
             )
             card.find_element(*action.element_locator).click()
@@ -2302,11 +2302,12 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         # Cards stay mounted under a loading overlay while the search reloads them.
         return retry_call_during_transitions(click_action)
 
-    def _workflow_card_named(self, name: str):
-        """Card titled exactly ``name``, else the only card, once every listed title contains ``name``.
+    def _workflow_card_named(self, name: str) -> WebElementProtocol | None:
+        """The first card titled exactly ``name``, else the only card listed if its title contains ``name``.
 
-        Until then the list still shows unfiltered workflows (search input is debounced). Like the
-        server's search, containment ignores case.
+        An exact title is taken from the list as it stands: the search is debounced, and the server
+        ignores raw search words under four characters, so the list may not be filtered yet, or ever.
+        Like the server's search, containment ignores case. Only the current page's cards are read.
         """
         cards = self.components.workflows.workflow_card.all()
         title_locator = self.navigation.workflows.workflow_card_title.element_locator
@@ -2316,11 +2317,11 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             if not exception_indicates_stale_element(e):
                 raise
             return None
-        if not titles or any(name.lower() not in title.lower() for title in titles):
-            return None
         if name in titles:
             return cards[titles.index(name)]
-        return cards[0] if len(cards) == 1 else None
+        if len(cards) == 1 and name.lower() in titles[0].lower():
+            return cards[0]
+        return None
 
     def workflow_shared_with_me_open(self):
         self.workflow_index_open()
