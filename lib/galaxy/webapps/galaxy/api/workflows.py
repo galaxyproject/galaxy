@@ -1829,11 +1829,9 @@ class FastAPIInvocations:
         | InvocationStepJobsResponseJobModel
         | InvocationStepJobsResponseCollectionJobsModel
     ]:
-        """
-        Warning: We allow anyone to fetch job state information about any object they
-        can guess an encoded ID for - it isn't considered protected data. This keeps
-        polling IDs as part of state calculation for large histories and collections as
-        efficient as possible.
+        """Return a summary of the job states for each step of the invocation.
+
+        The caller must be able to access the invocation.
         """
         step_jobs_summary = self.invocations_service.show_invocation_step_jobs_summary(trans, invocation_id)
         return [
@@ -1880,11 +1878,9 @@ class FastAPIInvocations:
         invocation_id: InvocationIDPathParam,
         trans: ProvidesUserContext = DependsOnTrans,
     ) -> InvocationJobsResponse:
-        """
-        Warning: We allow anyone to fetch job state information about any object they
-        can guess an encoded ID for - it isn't considered protected data. This keeps
-        polling IDs as part of state calculation for large histories and collections as
-        efficient as possible.
+        """Return a summary of the job states across all current jobs of the invocation.
+
+        The caller must be able to access the invocation.
         """
         jobs_summary = self.invocations_service.show_invocation_jobs_summary(trans, invocation_id)
         return InvocationJobsResponse(**jobs_summary)
