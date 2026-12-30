@@ -2290,23 +2290,31 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
     def _workflow_card_action(self, name: str, action: Target, tab: Target | None = None):
         """Search the workflow list (``tab``, default My workflows), click ``action`` and return its card."""
+
+        def click_action(card: WebElementProtocol) -> WebElementProtocol:
+            card.find_element(*action.element_locator).click()
+            return card
+
+        return self._with_workflow_card(name, click_action, tab=tab)
+
+    def _with_workflow_card(self, name: str, use: Callable[[WebElementProtocol], T], tab: Target | None = None) -> T:
+        """Search the workflow list (``tab``, default My workflows) and return ``use`` of the card for ``name``."""
         self.workflow_index_open()
         if tab is not None:
             self.wait_for_and_click(tab)
         search_term = workflow_search_term(name)
         self.workflow_index_search_for(search_term)
 
-        def click_action():
+        def use_card() -> T:
             card = self._wait_on(
                 lambda: self._workflow_card_named(name),
                 f"a workflow titled [{name}], or only one listed and its title containing that, searching [{search_term}]",
                 wait_type=self.wait_types.DATABASE_OPERATION,
             )
-            card.find_element(*action.element_locator).click()
-            return card
+            return use(card)
 
         # Cards stay mounted under a loading overlay while the search reloads them.
-        return retry_call_during_transitions(click_action)
+        return retry_call_during_transitions(use_card)
 
     def _workflow_card_named(self, name: str) -> WebElementProtocol | None:
         """The first card titled exactly ``name``, else the only card listed if its title contains ``name``.
