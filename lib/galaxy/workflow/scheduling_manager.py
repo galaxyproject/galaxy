@@ -54,9 +54,9 @@ DEFAULT_SCHEDULER_PLUGIN_TYPE = "core"
 DEFAULT_SCHEDULER_BACKFILL_SECONDS = int(os.getenv("GALAXY_SCHEDULER_BACKFILL_SECONDS", 300))
 # A scheduling attempt that raises is tried again. The delay before the next attempt starts at
 # FAILED_ATTEMPT_DELAY_SECONDS and doubles with every attempt that fails in a row. The invocation
-# is failed when MAX_FAILED_SCHEDULING_ATTEMPTS attempts failed in a row, about 8.5 minutes after
-# the first one.
-MAX_FAILED_SCHEDULING_ATTEMPTS = 10
+# is failed when MAX_FAILED_SCHEDULING_ATTEMPTS attempts failed in a row, a few seconds after the
+# first one. That is enough for a deadlock or a statement timeout to pass.
+MAX_FAILED_SCHEDULING_ATTEMPTS = 3
 FAILED_ATTEMPT_DELAY_SECONDS = 1.0
 
 EXCEPTION_MESSAGE_SHUTDOWN = "Exception raised while attempting to shutdown workflow scheduler."
