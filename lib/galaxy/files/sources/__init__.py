@@ -262,6 +262,28 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
     Assuming a File Source named `MyFileSource`:
     - `MyFileSourceTemplateConfiguration`: A template configuration class that defines the template variables.
     - `MyFileSourceConfiguration`: A resolved configuration class that defines the final configuration after template resolution.
+
+    Server addresses
+    ----------------
+
+    Treat the address of the server a file source talks to (a URL, endpoint or host in its configuration) as
+    written by a user: administrators offer file source templates whose variables users fill in. Such an
+    address has to be checked against the `fetch_url_allowlist` of the Galaxy configuration, available as
+    `self._file_sources_config.fetch_url_allowlist`, so that a file source reaches a server on a private
+    network only if the administrator listed its address.
+
+    - Send HTTP requests with the clients of `galaxy.files.checked_http`: `checked_request` and
+      `checked_session` (requests), `checked_urlopen` (urllib) and `checked_aiohttp_session` (aiohttp).
+      They check every URL, redirect hops included, and connect only to an address that was checked.
+      Use them for URLs that a server names in its responses as well.
+    - Do not call `requests`, `urllib.request.urlopen`, `aiohttp` or `httpx` with such an address.
+      `test/unit/files/test_sources_use_checked_http.py` fails when a plugin module does.
+    - When a third-party client sends the requests (a PyFilesystem2 or fsspec filesystem, an SDK), call
+      `galaxy.files.checked_http.check_server_address` with the configured address each time before
+      creating the client, in `_open_fs` for example. This checks the address as configured, once: the
+      client resolves the host again when it connects, and the redirects it follows are not checked. If
+      the client accepts a `requests` session or an HTTP transport per instance, pass it one of the
+      checking clients instead. Do not patch the client. State what is left unchecked in a comment.
     """
 
     plugin_kind: ClassVar[PluginKind] = PluginKind.rfs  # Remote File Source by default, override in subclasses

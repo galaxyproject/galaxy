@@ -35,7 +35,6 @@ from galaxy.files.sources._rdm import (
 )
 from galaxy.util import (
     get_charset_from_http_headers,
-    requests,
     stream_to_path,
 )
 from galaxy.util.user_agent import get_default_headers
@@ -56,6 +55,8 @@ def build_title_search_query(query: Optional[str]) -> str:
 
 # Characters Dataverse does not allow in file names (FileMetadata.label).
 _FORBIDDEN_FILENAME_CHARS = re.compile(r'[:<>;#/"*|?\\]')
+# Dataverse takes the API token of the user in this header.
+API_KEY_HEADER = "X-Dataverse-Key"
 
 
 class DataverseDataset(TypedDict):
@@ -281,6 +282,8 @@ class DataverseRDMFilesSource(RDMFilesSource):
 class DataverseRepositoryInteractor(RDMRepositoryInteractor):
     """In Dataverse a "Dataset" represents what we refer to as container in the rdm base class"""
 
+    credential_headers = (API_KEY_HEADER,)
+
     @property
     def api_base_url(self) -> str:
         return f"{self.repository_url}/api/v1"
@@ -422,11 +425,8 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, collection_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(
-            self.create_collection_url(parent_alias),
-            data=collection_payload,
-            headers=headers,
-            hooks=self.plugin.response_hooks,
+        response = self._request(
+            "POST", self.create_collection_url(parent_alias), data=collection_payload, headers=headers
         )
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
@@ -435,12 +435,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, dataset_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(
-            self.create_dataset_url(parent_alias),
-            data=dataset_payload,
-            headers=headers,
-            hooks=self.plugin.response_hooks,
-        )
+        response = self._request("POST", self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -470,7 +465,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         with open(file_path, "rb") as file:
             files = {"file": (filename, file)}
             add_files_url = self.add_files_to_dataset_url(dataset_id)
-            response = requests.post(add_files_url, files=files, headers=headers, hooks=self.plugin.response_hooks)
+            response = self._request("POST", add_files_url, files=files, headers=headers)
             # Dataverse's message is often just "Failed to add file to dataset.", so name the file.
             self._ensure_response_has_expected_status_code(
                 response, 200, action=f"add file '{filename}' to dataset {dataset_id}"
@@ -506,7 +501,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             headers.update(self._get_request_headers(context))
         try:
             req = urllib.request.Request(download_file_content_url, headers=headers)
-            with self.open_url(req) as page:
+            with self._urlopen(req) as page:
                 return stream_to_path(page, file_path, source_encoding=get_charset_from_http_headers(page.headers))
         except HTTPError as e:
             if e.code == 401:
@@ -570,7 +565,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         auth_required: bool = False,
     ) -> dict:
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(request_url, params=params, headers=headers, hooks=self.plugin.response_hooks)
+        response = self._request("GET", request_url, params=params, headers=headers)
         self._ensure_response_has_expected_status_code(response, 200)
         return response.json()
 
@@ -578,7 +573,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration], auth_required: bool = False
     ):
         token = self.plugin.get_authorization_token(context)
-        headers = {"X-Dataverse-Key": f"{token}"} if token else {}
+        headers = {API_KEY_HEADER: f"{token}"} if token else {}
         if auth_required and token is None:
             self._raise_auth_required()
         return headers

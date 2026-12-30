@@ -1,13 +1,20 @@
 import logging
 import urllib.request
+from http.client import HTTPResponse
 from typing import (
     Any,
-    Callable,
     NamedTuple,
     Optional,
     Union,
 )
 
+import requests
+
+from galaxy.files.checked_http import (
+    checked_request,
+    checked_urlopen,
+    IpAllowlist,
+)
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
     BaseFileSourceTemplateConfiguration,
@@ -19,7 +26,6 @@ from galaxy.files.sources import (
     BaseFilesSource,
     PluginKind,
 )
-from galaxy.util import DEFAULT_SOCKET_TIMEOUT
 from galaxy.util.config_templates import TemplateExpansion
 
 log = logging.getLogger(__name__)
@@ -42,17 +48,6 @@ class ContainerAndFileIdentifier(NamedTuple):
     file_identifier: str
 
 
-class CheckedRedirects(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect only after ``check_url`` has accepted its target."""
-
-    def __init__(self, check_url: Callable[[str], None]):
-        self._check_url = check_url
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self._check_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 class RDMRepositoryInteractor:
     """Base class for interacting with an external RDM repository.
 
@@ -64,6 +59,9 @@ class RDMRepositoryInteractor:
     This is an abstract term for the entity that contains multiple files.
     """
 
+    # The headers, other than ``Authorization``, in which the repository takes the credentials of the user.
+    credential_headers: tuple[str, ...] = ()
+
     def __init__(self, repository_url: str, plugin: "RDMFilesSource"):
         self._repository_url = self._strip_last_slash(repository_url)
         self._plugin = plugin
@@ -73,11 +71,6 @@ class RDMRepositoryInteractor:
         """Returns the plugin associated with this repository interactor."""
         return self._plugin
 
-    def open_url(self, request: urllib.request.Request):
-        """Open ``request``, letting the plugin check the target of every redirect."""
-        opener = urllib.request.build_opener(CheckedRedirects(self.plugin.refuse_private_url))
-        return opener.open(request, timeout=DEFAULT_SOCKET_TIMEOUT)
-
     @property
     def repository_url(self) -> str:
         """Returns the base URL of the repository.
@@ -85,6 +78,14 @@ class RDMRepositoryInteractor:
         Example: https://zenodo.org
         """
         return self._repository_url
+
+    def _request(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+        """Send a request to the repository, or to a URL the repository named."""
+        return checked_request(method, url, self.plugin.fetch_url_allowlist, self.credential_headers, **kwargs)
+
+    def _urlopen(self, request: urllib.request.Request) -> HTTPResponse:
+        """Open a URL of the repository, or one the repository named, to stream its content."""
+        return checked_urlopen(request, self.plugin.fetch_url_allowlist, credential_headers=self.credential_headers)
 
     def to_plugin_uri(self, container_id: str, filename: Optional[str] = None) -> str:
         """Creates a valid plugin URI to reference the given container_id.
@@ -192,6 +193,10 @@ class RDMFilesSource(BaseFilesSource[RDMFileSourceTemplateConfiguration, RDMFile
     @property
     def repository(self) -> RDMRepositoryInteractor:
         return self._repository_interactor
+
+    @property
+    def fetch_url_allowlist(self) -> IpAllowlist:
+        return self._file_sources_config.fetch_url_allowlist
 
     def get_url(self) -> Optional[str]:
         return self.template_config.url
