@@ -72,6 +72,15 @@ class TestWorkflowManagement(SeleniumTestCase, TestsGalaxyPagers, UsesWorkflowAs
         assert name in workflow_preview.text
 
     @selenium_test
+    def test_open_by_name_of_short_words(self):
+        # The server ignores search words under four characters, so both workflows stay listed.
+        name = " ".join(self._get_random_name(len=3) for _ in range(3))
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=name)
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=self._get_random_name())
+        workflow_preview = self.workflow_preview_open(name)
+        assert name in workflow_preview.text
+
+    @selenium_test
     def test_rename(self):
         self.workflow_index_open()
         self._workflow_import_from_url()
