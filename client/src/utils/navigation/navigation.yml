@@ -1716,6 +1716,12 @@ invocations:
     wizard_export_button: '.wizard-actions .go-next-btn.btn-primary'
     export_download_link: '.download-link'
 
+  report:
+    selectors:
+      _: '[data-description="invocation report"]'
+      component: '${_} .markdown-component'
+      table: '${_} table'
+
 tour:
   popover:
     selectors:
