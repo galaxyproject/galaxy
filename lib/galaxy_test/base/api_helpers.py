@@ -38,10 +38,16 @@ def upload_flat_sample_sheet(dataset_populator: DatasetPopulator) -> None:
         assert hdca["column_definitions"] is not None
 
 
-def assert_one_collection_created_in_history(dataset_populator: DatasetPopulator, history_id: str) -> dict:
+def assert_one_collection_created_in_history(
+    dataset_populator: DatasetPopulator, history_id: str, assert_ok: bool = True
+) -> dict:
+    """Return the details of the only collection in the history.
+
+    Pass ``assert_ok=False`` when the history holds datasets that are not ``ok``, for example failed elements.
+    """
     contents = dataset_populator.get_history_contents_of_type(history_id, "dataset_collections")
     assert len(contents) == 1
     hdca = contents[0]
     assert hdca["history_content_type"] == "dataset_collection"
     hdca_id = hdca["id"]
-    return dataset_populator.get_history_collection_details(history_id, content_id=hdca_id)
+    return dataset_populator.get_history_collection_details(history_id, content_id=hdca_id, assert_ok=assert_ok)
