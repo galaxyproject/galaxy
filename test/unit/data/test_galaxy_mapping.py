@@ -2,6 +2,7 @@ import os
 import random
 import time
 import uuid
+from datetime import datetime
 from tempfile import NamedTemporaryFile
 
 import pytest
@@ -409,6 +410,84 @@ class TestMappings(BaseModelTestCase):
         assert "id" not in inspect(galaxy_model_object_new).unloaded
         session.flush(model.GalaxySession())
         assert "id" not in inspect(galaxy_model_object_new).unloaded
+
+    def test_subworkflow_invocations_of_invocation(self):
+        user = model.User(email=random_email(), password="password")
+
+        def workflow_with_step(step_type: str, subworkflow: model.Workflow | None = None) -> model.Workflow:
+            step = model.WorkflowStep()
+            step.order_index = 0
+            step.type = step_type
+            if subworkflow is not None:
+                add_object_to_object_session(step, subworkflow)
+                step.subworkflow = subworkflow
+            workflow = _workflow_from_steps(user, [step])
+            self.persist(workflow)
+            return workflow
+
+        def invocation_step(invocation: model.WorkflowInvocation, update_time: datetime) -> None:
+            step = model.WorkflowInvocationStep()
+            add_object_to_object_session(step, invocation)
+            step.workflow_invocation = invocation
+            step.workflow_step = invocation.workflow.steps[0]
+            step.update_time = update_time
+
+        inner_workflow = workflow_with_step("data_input")
+        middle_workflow = workflow_with_step("subworkflow", inner_workflow)
+        outer_workflow = workflow_with_step("subworkflow", middle_workflow)
+
+        outer_invocation = _invocation_for_workflow(user, outer_workflow)
+        middle_invocation = outer_invocation.create_subworkflow_invocation_for_step(outer_workflow.steps[0])
+        middle_invocation.state = "new"
+        inner_invocation = middle_invocation.create_subworkflow_invocation_for_step(middle_workflow.steps[0])
+        inner_invocation.state = "new"
+        other_invocation = _invocation_for_workflow(user, inner_workflow)
+
+        invocation_step(outer_invocation, datetime(2026, 1, 1))
+        invocation_step(middle_invocation, datetime(2026, 1, 2))
+        invocation_step(inner_invocation, datetime(2026, 1, 3))
+        invocation_step(other_invocation, datetime(2026, 1, 4))
+        self.persist(outer_invocation, other_invocation)
+
+        # A step that changed in a subworkflow invocation at any depth counts for the invocations above it.
+        assert outer_invocation.get_last_workflow_invocation_step_update_time() == datetime(2026, 1, 3)
+        assert middle_invocation.get_last_workflow_invocation_step_update_time() == datetime(2026, 1, 3)
+        assert other_invocation.get_last_workflow_invocation_step_update_time() == datetime(2026, 1, 4)
+
+        assert outer_invocation.get_parent_invocation() is None
+        assert middle_invocation.get_parent_invocation() is outer_invocation
+        assert inner_invocation.get_parent_invocation() is middle_invocation
+
+        # Subworkflow invocations are only scheduled by their parent, so they fail with it.
+        inner_invocation.state = "cancelled"
+        outer_invocation.fail()
+        self.persist(outer_invocation)
+        assert outer_invocation.state == "failed"
+        assert not outer_invocation.messages
+        assert middle_invocation.state == "failed"
+        (message,) = middle_invocation.messages
+        assert message.reason == "unexpected_failure"
+        assert inner_invocation.state == "cancelled"
+        assert other_invocation.state == "new"
+
+    def test_scheduled_does_not_replace_completed(self):
+        user = model.User(email=random_email(), password="password")
+        workflow = _workflow_from_steps(user, [])
+        self.persist(workflow)
+        invocation = _invocation_for_workflow(user, workflow)
+        invocation.state = "completed"
+        self.persist(invocation)
+        session = self.model.session
+
+        invocation.set_state(model.WorkflowInvocation.states.SCHEDULED)
+        session.commit()
+        session.refresh(invocation)
+        assert invocation.state == "completed"
+
+        invocation.set_state(model.WorkflowInvocation.states.FAILED)
+        session.commit()
+        session.refresh(invocation)
+        assert invocation.state == "failed"
 
     def test_workflows(self):
         user = model.User(email=random_email(), password="password")
