@@ -1,23 +1,14 @@
 import axios from "axios";
 
+import { getGalaxyInstance } from "@/app";
 import { getAppRoot } from "@/onload/loadConfig";
 
 const getUrl = (path) => getAppRoot() + path;
 
-export async function disconnectIdentity(doomed) {
-    if (doomed) {
-        let url;
-        if (doomed.provider === "cilogon") {
-            url = getUrl(`authnz/${doomed.provider}/disconnect/${doomed.email}`);
-        } else {
-            url = getUrl(`authnz/${doomed.provider}/disconnect/`);
-        }
-
-        const response = await axios.delete(url);
-        if (response.status != 200) {
-            throw new Error("Delete failure.");
-        }
-    }
+export async function disconnectIdentity(login) {
+    await axios.delete(getUrl(`authnz/${login.provider}/disconnect/${login.id}`), {
+        params: { session_csrf_token: getGalaxyInstance().session_csrf_token },
+    });
 }
 
 // Memoize results (basically never changes)

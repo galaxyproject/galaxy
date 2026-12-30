@@ -3,6 +3,8 @@ import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { userLogout } from "@/utils/logout";
+
 import { submitOIDCLogon } from "./ExternalIDHelper";
 import svc from "./service";
 
@@ -35,11 +37,15 @@ vi.mock("./ExternalIDHelper", async (importOriginal) => ({
     submitOIDCLogon: vi.fn(),
 }));
 
+vi.mock("@/utils/logout", () => ({ userLogout: vi.fn() }));
+
 vi.mock("@/composables/confirmDialog", () => ({
     useConfirmDialog: () => ({ confirm }),
 }));
 
 const localVue = getLocalVue();
+
+const refusal = { response: { status: 404, data: { err_msg: "This login is not linked to your account." } } };
 
 const ssoLogin = { id: "1", provider: "keycloak", provider_label: "keycloak", email: "jane.doe@example.edu" };
 
@@ -115,6 +121,49 @@ describe("ExternalIdentities.vue", () => {
         expect(svc.disconnectIdentity).toHaveBeenCalledWith(googleLogin);
         expect(rows(wrapper).map((row) => row.email)).toEqual(["jane.doe@example.edu"]);
         expect(linkButtons(wrapper)).toEqual(["Sign in with Google"]);
+    });
+
+    it("keeps the login and shows the error when disconnecting fails", async () => {
+        confirm.mockResolvedValue(true);
+        vi.mocked(svc.disconnectIdentity).mockRejectedValue(refusal);
+        const googleLogin = { id: "2", provider: "google", provider_label: "google", email: "jane@gmail.example" };
+        const wrapper = await mountWith([ssoLogin, googleLogin]);
+
+        await wrapper.find("button[aria-label='Disconnect Google: jane@gmail.example']").trigger("click");
+        await flushPromises();
+
+        expect(rows(wrapper).map((row) => row.email)).toEqual(["jane.doe@example.edu", "jane@gmail.example"]);
+        expect(linkButtons(wrapper)).toEqual([]);
+        expect(wrapper.text()).toContain("This login is not linked to your account.");
+    });
+
+    it("logs out only after the last login is disconnected", async () => {
+        confirm.mockResolvedValue(true);
+        let finishDisconnect = () => {};
+        vi.mocked(svc.disconnectIdentity).mockReturnValue(new Promise<void>((resolve) => (finishDisconnect = resolve)));
+        const wrapper = await mountWith([ssoLogin]);
+
+        await wrapper.find(".external-id-row button").trigger("click");
+        await flushPromises();
+        expect(svc.disconnectIdentity).toHaveBeenCalledWith(ssoLogin);
+        expect(userLogout).not.toHaveBeenCalled();
+
+        finishDisconnect();
+        await flushPromises();
+        expect(userLogout).toHaveBeenCalledOnce();
+    });
+
+    it("does not log out when disconnecting the last login fails", async () => {
+        confirm.mockResolvedValue(true);
+        vi.mocked(svc.disconnectIdentity).mockRejectedValue(refusal);
+        const wrapper = await mountWith([ssoLogin]);
+
+        await wrapper.find(".external-id-row button").trigger("click");
+        await flushPromises();
+
+        expect(userLogout).not.toHaveBeenCalled();
+        expect(rows(wrapper)).toHaveLength(1);
+        expect(wrapper.text()).toContain("This login is not linked to your account.");
     });
 
     it("shows no logins or buttons until the linked logins have loaded", async () => {

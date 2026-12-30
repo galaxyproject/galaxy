@@ -19,7 +19,6 @@ from msal import ConfidentialClientApplication
 from social_core.actions import (
     do_auth,
     do_complete,
-    do_disconnect,
 )
 from social_core.backends.utils import get_backend
 from social_core.exceptions import AuthException
@@ -91,6 +90,26 @@ if TYPE_CHECKING:
     from galaxy.webapps.base.webapp import GalaxyWebTransaction
 
 log = logging.getLogger(__name__)
+
+# Holds the encoded id of the login the session was started with.
+SESSION_LOGIN_COOKIE_NAME = "galaxy-oidc-login"
+# FlowState binds records to the session and provider, so a fixed identifier is enough.
+LOGOUT_FLOW_ID = authentication_id("logout")
+
+
+def get_session_login(trans: "GalaxyWebTransaction", provider: str) -> UserAuthnzToken | None:
+    """
+    Return the user's login with this provider that the current session was started with.
+
+    :param provider: name of the provider as stored with the login (``google-openidconnect``).
+    """
+    if trans.user is None:
+        return None
+    logins = [login for login in trans.user.social_auth if login.provider == provider]
+    if session_login_id := trans.get_cookie(name=SESSION_LOGIN_COOKIE_NAME):
+        return next((login for login in logins if trans.app.security.encode_id(login.id) == session_login_id), None)
+    # Without the cookie, only a single login is unambiguous.
+    return logins[0] if len(logins) == 1 else None
 
 
 def locate_token_expiration(extra_data):
@@ -211,8 +230,6 @@ AUTH_PIPELINE = (
     "galaxy.authnz.psa_authnz.decode_access_token",
 )
 
-DISCONNECT_PIPELINE = ("galaxy.authnz.psa_authnz.allowed_to_disconnect", "galaxy.authnz.psa_authnz.disconnect")
-
 
 class Redirect:
     """
@@ -236,7 +253,6 @@ class PSAAuthnz(IdentityProvider):
         if app_config.oidc_auth_pipeline_extra:
             auth_pipeline = tuple(auth_pipeline) + tuple(app_config.oidc_auth_pipeline_extra)
         self.config["SOCIAL_AUTH_PIPELINE"] = auth_pipeline
-        self.config["DISCONNECT_PIPELINE"] = DISCONNECT_PIPELINE
         self.config[setting_name("AUTHENTICATION_BACKENDS")] = (BACKENDS[provider],)
 
         self.config["VERIFY_SSL"] = oidc_config.get("VERIFY_SSL")
@@ -331,18 +347,26 @@ class PSAAuthnz(IdentityProvider):
         backend = get_backend(backends, BACKENDS_NAME[self.config["provider"]])
         return backend(strategy, redirect_uri)
 
-    def _get_user_id_token(self, user):
-        if user is None:
+    def _get_session_id_token(self, trans: "GalaxyWebTransaction") -> str | None:
+        login = get_session_login(trans, BACKENDS_NAME[self.config["provider"]])
+        if login is not None:
+            return (login.extra_data or {}).get("id_token")
+        try:
+            return self._logout_flow_state(trans).consume("logout", LOGOUT_FLOW_ID)["id_token"]
+        except InvalidFlow:
             return None
 
-        provider_name = BACKENDS_NAME[self.config["provider"]]
-        for social_auth in user.social_auth:
-            if social_auth.provider != provider_name:
-                continue
-            extra_data = social_auth.extra_data or {}
-            return extra_data.get("id_token")
+    def keep_id_token_for_logout(self, trans: "GalaxyWebTransaction", login: UserAuthnzToken) -> None:
+        """
+        Keep the login's ID token for the logout that follows disconnecting it.
 
-        return None
+        The token is bound to this session, can be used once, and expires after a few minutes.
+        """
+        if id_token := (login.extra_data or {}).get("id_token"):
+            self._logout_flow_state(trans).save("logout", {"id_token": id_token}, identifier=LOGOUT_FLOW_ID)
+
+    def _logout_flow_state(self, trans: "GalaxyWebTransaction") -> FlowState:
+        return FlowState(trans.sa_session, trans.galaxy_session, self.config["provider"])
 
     def _login_user(self, backend, user, social_user):
         self.config["user"] = user
@@ -471,21 +495,6 @@ class PSAAuthnz(IdentityProvider):
 
         return redirect_url, user
 
-    def disconnect(
-        self, provider, trans: "GalaxyWebTransaction", disconnect_redirect_url=None, email=None, association_id=None
-    ):
-        on_the_fly_config(trans.sa_session)
-        self.config[setting_name("DISCONNECT_REDIRECT_URL")] = (
-            disconnect_redirect_url if disconnect_redirect_url is not None else ()
-        )
-        strategy = Strategy(trans.request, trans.session, Storage, self.config)
-        backend = self._load_backend(strategy, self.config["redirect_uri"])
-        response = do_disconnect(backend, trans.user, association_id)
-        response_url = response.url if hasattr(response, "url") else response
-        if isinstance(response_url, str):
-            return True, "", response_url
-        return response.get("success", False), response.get("message", ""), ""
-
     def logout(self, trans: "GalaxyWebTransaction", post_user_logout_href=None):
         """
         Logout from the identity provider.
@@ -513,8 +522,11 @@ class PSAAuthnz(IdentityProvider):
 
                     # Provide the current ID token so providers such as Keycloak
                     # can complete RP-initiated logout without showing a confirmation page.
-                    if id_token := self._get_user_id_token(trans.user):
+                    if id_token := self._get_session_id_token(trans):
                         logout_params["id_token_hint"] = id_token
+                    else:
+                        # Without an ID token, the client id tells the provider which client is asking.
+                        logout_params["client_id"] = self.config["KEY"]
 
                     if post_user_logout_href:
                         logout_params["post_logout_redirect_uri"] = post_user_logout_href
@@ -996,65 +1008,6 @@ def _send_oidc_profile_update_notification(trans: "ProvidesAppContext", user, up
         trans.app.notification_manager.send_notification_internal(request, force_sync=True)
     except Exception as exc:
         log.warning("OIDC profile update notification failed for user %s: %s", user.id, exc)
-
-
-def allowed_to_disconnect(
-    name=None, user=None, user_storage=None, strategy=None, backend=None, request=None, details=None, **kwargs
-):
-    """
-    Disconnect is the process of disassociating a Galaxy user and a third-party authnz.
-    In other words, it is the process of removing any access and/or ID tokens of a user.
-    This function should raise an exception if disconnection is NOT permitted. Do NOT
-    return any value (except an empty dictionary) if disconnect is allowed. Because, at
-    least until PSA social_core v.1.5.0, any returned value (e.g., Boolean) will result
-    in ignoring the rest of the disconnect pipeline.
-    See the following condition in `run_pipeline` function:
-    https://github.com/python-social-auth/social-core/blob/master/social_core/backends/base.py#L114
-    :param name: name of the backend (e.g., google-openidconnect)
-    :type user: galaxy.model.User
-    :type user_storage: galaxy.model.UserAuthnzToken
-    :type strategy: galaxy.authnz.psa_authnz.Strategy
-    :type backend: PSA backend object (e.g., social_core.backends.google_openidconnect.GoogleOpenIdConnect)
-    :type request: webob.multidict.MultiDict
-    :type details: dict
-    :return: empty dict
-    """
-    pass
-
-
-def disconnect(
-    name=None, user=None, user_storage=None, strategy=None, backend=None, request=None, details=None, **kwargs
-):
-    """
-    Disconnect is the process of disassociating a Galaxy user and a third-party authnz.
-    In other words, it is the process of removing any access and/or ID tokens of a user.
-    :param name: name of the backend (e.g., google-openidconnect)
-    :type user: galaxy.model.User
-    :type user_storage: galaxy.model.UserAuthnzToken
-    :type strategy: galaxy.authnz.psa_authnz.Strategy
-    :type backend: PSA backend object (e.g., social_core.backends.google_openidconnect.GoogleOpenIdConnect)
-    :type request: webob.multidict.MultiDict
-    :type details: dict
-    :return: void or empty dict. Any key-value pair inside the dictionary will be available
-    inside PSA only, and will be passed to the next step in the disconnect pipeline. However,
-    the key-value pair will not be returned as a result of calling the `do_disconnect` function.
-    Additionally, returning any value except for a(n) (empty) dictionary, will break the
-    disconnect pipeline, and that value will be returned as a result of calling the `do_disconnect` function.
-    """
-
-    sa_session = user_storage.sa_session
-    user_authnz = (
-        sa_session.query(user_storage)
-        .filter(user_storage.table.c.user_id == user.id, user_storage.table.c.provider == name)
-        .first()
-    )
-    if user_authnz is None:
-        return {"success": False, "message": "Not authenticated by any identity providers."}
-    # option A
-    sa_session.delete(user_authnz)
-    # option B
-    # user_authnz.extra_data = None
-    sa_session.commit()
 
 
 def decode_access_token(social: UserAuthnzToken, backend, **kwargs):
