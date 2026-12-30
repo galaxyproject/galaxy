@@ -157,6 +157,9 @@ class TestCollectionBuilders(SeleniumTestCase, UsesUploadActivity):
         uploader.stage_paste_content("reverse content", {"name": reverse_name})
         uploader.start()
         self._wait_for_and_select([1, 2])
+        # With a side panel open the grid is too narrow to show a pair's dataset names (Selenium then
+        # reports them hidden), and the grid only fits its columns when it opens: close the panel first.
+        self.upload_activity_close()
         self.history_panel_build_list_of_pairs()
         self.collection_builder_pair_rows(0, 1)
         row0 = self.components.collection_builders.list_wizard.row._(index=0)
