@@ -15,6 +15,7 @@ from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
     Params,
     requests,
+    safe_str_cmp,
     unicodify,
 )
 from galaxy.util.hash_util import hmac_new
@@ -64,6 +65,12 @@ class ASync(BaseUIController):
 
             if not data:
                 return f"Data {data_id} does not exist or has already been deleted"
+            # only the data source that was given the secret of this dataset may report on it,
+            # and only through an asynchronous data source tool
+            if tool.tool_type != "data_source_async" or not safe_str_cmp(
+                hmac_new(trans.app.config.tool_secret, f"{data.id}:{data.history_id}"), data_secret or ""
+            ):
+                return f"You do not have permission to alter data {data_id}."
             if data.state in data.dataset.terminal_states:
                 log.debug(f"Tool {tool.id}: execution stopped as data {data_id} has entered terminal state prematurely")
                 trans.log_event(
@@ -134,6 +141,8 @@ class ASync(BaseUIController):
                 trans.log_event(f"Async error -> {STATUS}")
                 data.state = data.blurb = "error"
                 data.info = f"Error -> {STATUS}"
+                # A dataset in the error state needs a size
+                data.set_size()
 
             trans.sa_session.commit()
 
@@ -154,6 +163,10 @@ class ASync(BaseUIController):
             #   {base_url}/async/{tool_id}/{data_id}/{data_secret}, and which
             #   when used by the remote server to send a data download link,
             #   will trigger the if branch above.
+            if tool.tool_type != "data_source_async":
+                # other tools have no remote site to submit to
+                trans.response.set_content_type("text/plain; charset=UTF-8")
+                return f"Tool with id {tool_id} not found"
             GALAXY_TYPE = None
             if params.data_type:
                 GALAXY_TYPE = params.data_type
