@@ -2003,6 +2003,7 @@ class DirectoryModelExportStore(ModelExportStore):
         strip_metadata_files: bool = True,
         serialize_jobs: bool = True,
         user_context=None,
+        can_access_dataset: Optional[Callable[[model.DatasetInstance], bool]] = None,
     ) -> None:
         """
         :param export_directory: path to export directory. Will be created if it does not exist.
@@ -2012,6 +2013,9 @@ class DirectoryModelExportStore(ModelExportStore):
         :param export_files: How files should be exported, can be 'symlink', 'copy' or None, in which case files
                              will not be serialized.
         :param serialize_jobs: Include job data in model export. Not needed for set_metadata script.
+        :param can_access_dataset: Whether the user the export is for may read a dataset. Datasets it refuses are
+                                   exported like discarded ones, without their file or anything that shows their
+                                   content, and jobs with such outputs are left out.
         """
         if not os.path.exists(export_directory):
             os.makedirs(export_directory)
@@ -2041,6 +2045,9 @@ class DirectoryModelExportStore(ModelExportStore):
             serialize_files_handler=self,
         )
         self.export_files = export_files
+        self.can_access_dataset = can_access_dataset
+        self._dataset_access: dict[model.DatasetInstance, bool] = {}
+        self._job_access: dict[model.Job, bool] = {}
         self.included_datasets: dict[model.DatasetInstance, tuple[model.DatasetInstance, bool]] = {}
         self.dataset_implicit_conversions: dict[model.DatasetInstance, model.ImplicitlyConvertedDatasetAssociation] = {}
         self.included_collections: dict[
@@ -2462,6 +2469,43 @@ class DirectoryModelExportStore(ModelExportStore):
     def add_dataset(self, dataset: model.DatasetInstance, include_files: bool = True) -> None:
         self.included_datasets[dataset] = (dataset, include_files)
 
+    def _can_access(self, dataset: model.DatasetInstance) -> bool:
+        if self.can_access_dataset is None:
+            return True
+        if dataset not in self._dataset_access:
+            self._dataset_access[dataset] = self.can_access_dataset(dataset)
+        return self._dataset_access[dataset]
+
+    def _can_access_job_outputs(self, job: model.Job) -> bool:
+        if self.can_access_dataset is None:
+            return True
+        if job not in self._job_access:
+            outputs: list[Optional[model.DatasetInstance]] = [assoc.dataset for assoc in job.output_datasets]
+            outputs.extend(assoc.dataset for assoc in job.output_library_datasets)
+            for collection_assoc in job.output_dataset_collection_instances:
+                outputs.extend(collection_assoc.dataset_collection_instance.collection.dataset_instances)
+            for implicit_assoc in job.output_dataset_collections:
+                outputs.extend(implicit_assoc.dataset_collection.dataset_instances)
+            self._job_access[job] = all(self._can_access(output) for output in outputs if output)
+        return self._job_access[job]
+
+    def _serialize_dataset(self, dataset: model.DatasetInstance) -> dict[str, Any]:
+        serialized = cast(model.Serializable, dataset).serialize(self.security, self.serialization_options)
+        if not self._can_access(dataset):
+            content_fields: dict[str, Any] = {
+                "peek": None,
+                "info": None,
+                "blurb": None,
+                # Like a dataset imported without metadata.
+                "metadata": {"dbkey": "?"},
+                "annotation": None,
+                "tags": [],
+                "file_metadata": {},
+                "validated_state_message": None,
+            }
+            serialized.update({key: value for key, value in content_fields.items() if key in serialized})
+        return serialized
+
     def _ensure_dataset_file_exists(self, dataset: model.DatasetInstance) -> None:
         state = dataset.dataset.state
         if state in [model.Dataset.states.OK] and not dataset.get_file_name():
@@ -2477,21 +2521,26 @@ class DirectoryModelExportStore(ModelExportStore):
 
         datasets_attrs = []
         provenance_attrs = []
-        for dataset, include_files in self.included_datasets.values():
-            if include_files:
+        for dataset, include_files in list(self.included_datasets.values()):
+            if include_files and self._can_access(dataset):
                 datasets_attrs.append(dataset)
             else:
+                # serialize_files reads this, so the file stays out as well.
+                self.included_datasets[dataset] = (dataset, False)
                 provenance_attrs.append(dataset)
 
         def to_json(attributes):
             return json_encoder.encode([a.serialize(self.security, self.serialization_options) for a in attributes])
 
+        def datasets_to_json(datasets):
+            return json_encoder.encode([self._serialize_dataset(dataset) for dataset in datasets])
+
         datasets_attrs_filename = os.path.join(export_directory, ATTRS_FILENAME_DATASETS)
         with open(datasets_attrs_filename, "w") as datasets_attrs_out:
-            datasets_attrs_out.write(to_json(datasets_attrs))
+            datasets_attrs_out.write(datasets_to_json(datasets_attrs))
 
         with open(f"{datasets_attrs_filename}.provenance", "w") as provenance_attrs_out:
-            provenance_attrs_out.write(to_json(provenance_attrs))
+            provenance_attrs_out.write(datasets_to_json(provenance_attrs))
 
         libraries_attrs_filename = os.path.join(export_directory, ATTRS_FILENAME_LIBRARIES)
         with open(libraries_attrs_filename, "w") as libraries_attrs_out:
@@ -2530,6 +2579,9 @@ class DirectoryModelExportStore(ModelExportStore):
             def record_job(job):
                 if not job or job.id in jobs_dict:
                     # No viable job or job already recorded.
+                    return
+                if not self._can_access_job_outputs(job):
+                    # Jobs are exported only when the user can read every output.
                     return
 
                 jobs_dict[job.id] = job
@@ -3070,6 +3122,7 @@ def get_export_store_factory(
     export_files=None,
     bco_export_options: Optional[BcoExportOptions] = None,
     user_context=None,
+    can_access_dataset: Optional[Callable[[model.DatasetInstance], bool]] = None,
 ) -> Callable[[StrPath], FileSourceModelExportStore]:
     export_store_class: type[FileSourceModelExportStore]
     export_store_class_kwds = {
@@ -3077,6 +3130,7 @@ def get_export_store_factory(
         "export_files": export_files,
         "serialize_dataset_objects": False,
         "user_context": user_context,
+        "can_access_dataset": can_access_dataset,
     }
     if download_format in ["tar.gz", "tgz"]:
         export_store_class = TarModelExportStore
