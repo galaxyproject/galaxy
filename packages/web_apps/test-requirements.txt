@@ -1,3 +1,4 @@
+cryptography
 httpx
 pytest
 pytest-asyncio

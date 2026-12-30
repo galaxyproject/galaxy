@@ -3,6 +3,7 @@ import { BAlert } from "bootstrap-vue";
 import { computed } from "vue";
 
 import { useDatasetStore } from "@/stores/datasetStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 type AttributeType = "name" | "misc_blurb" | "peek" | "extension";
 
@@ -37,6 +38,9 @@ const attributeValue = computed(() => {
     return "";
 });
 
+// A peek is an HTML table, so it keeps its table and text markup.
+const sanitizedPeek = computed(() => sanitizePeek(attributeValue.value));
+
 const dataset = computed(() => getDataset(props.datasetId) as Dataset);
 const error = computed(() => getDatasetError(props.datasetId));
 const getClass = computed(() => `dataset-${ATTRIBUTES[props.name || ""]}`);
@@ -44,5 +48,6 @@ const getClass = computed(() => `dataset-${ATTRIBUTES[props.name || ""]}`);
 
 <template>
     <BAlert v-if="error" show variant="warning">{{ error }}</BAlert>
-    <pre v-else :class="getClass" class="m-0" v-html="attributeValue" />
+    <pre v-else-if="props.name === 'history_dataset_peek'" :class="getClass" class="m-0" v-html="sanitizedPeek" />
+    <pre v-else :class="getClass" class="m-0">{{ attributeValue }}</pre>
 </template>

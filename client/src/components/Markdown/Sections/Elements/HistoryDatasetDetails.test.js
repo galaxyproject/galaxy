@@ -30,8 +30,8 @@ function setUpDatatypesStore() {
     return pinia;
 }
 
-async function mountTarget(propsData = {}) {
-    server.use(http.get("/api/datasets/{dataset_id}", ({ response }) => response(200).json(tabularMetaData)));
+async function mountTarget(propsData = {}, dataset = tabularMetaData) {
+    server.use(http.get("/api/datasets/{dataset_id}", ({ response }) => response(200).json(dataset)));
     const wrapper = mount(HistoryDatasetDetails, {
         localVue,
         propsData,
@@ -51,5 +51,39 @@ describe("HistoryDatasetDetails.vue", () => {
         expect(wrapper.text()).toBe("tabular_misc_blurb");
         await wrapper.setProps({ name: "history_dataset_type" });
         expect(wrapper.text()).toBe("tabular");
+    });
+
+    it("shows the dataset name and info as text and renders a sanitized peek", async () => {
+        const markup = '<img src="x" onerror="alert(1)"><b>bold</b>';
+        const dataset = {
+            ...tabularMetaData,
+            name: markup,
+            misc_blurb: markup,
+            peek: '<table><tr><td onclick="alert(1)" style="position: fixed">peek</td></tr></table><script>alert(1)</script>',
+        };
+        const wrapper = await mountTarget({ datasetId: "datasetId", name: "history_dataset_name" }, dataset);
+        expect(wrapper.find("pre").text()).toBe(markup);
+        expect(wrapper.find("pre").element.children.length).toBe(0);
+
+        await wrapper.setProps({ name: "history_dataset_info" });
+        expect(wrapper.find("pre").text()).toBe(markup);
+        expect(wrapper.find("pre").element.children.length).toBe(0);
+
+        await wrapper.setProps({ name: "history_dataset_peek" });
+        expect(wrapper.find("pre td").text()).toBe("peek");
+        expect(wrapper.find("pre td").attributes("onclick")).toBeUndefined();
+        expect(wrapper.find("pre td").attributes("style")).toBeUndefined();
+        expect(wrapper.find("pre script").exists()).toBe(false);
+
+        await wrapper.setProps({ name: "history_dataset_name" });
+        expect(wrapper.find("pre").text()).toBe(markup);
+        expect(wrapper.find("pre").element.children.length).toBe(0);
+    });
+
+    it("drops an image from a peek", async () => {
+        const dataset = { ...tabularMetaData, peek: '<table><tr><td><img src="x">peek</td></tr></table>' };
+        const wrapper = await mountTarget({ datasetId: "datasetId", name: "history_dataset_peek" }, dataset);
+        expect(wrapper.find("pre td").text()).toBe("peek");
+        expect(wrapper.find("pre img").exists()).toBe(false);
     });
 });

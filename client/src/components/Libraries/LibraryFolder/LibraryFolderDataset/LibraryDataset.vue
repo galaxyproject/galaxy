@@ -123,7 +123,7 @@
             </b-button>
         </div>
         <!-- Peek View -->
-        <div v-if="dataset.peek" data-test-id="peek-view" v-html="dataset.peek" />
+        <div v-if="dataset.peek" data-test-id="peek-view" v-html="sanitizedPeek" />
     </div>
 </template>
 
@@ -145,6 +145,7 @@ import { Toast } from "composables/toast";
 import { mapState } from "pinia";
 
 import { useUserStore } from "@/stores/userStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 library.add(faUsers, faRedo, faBook, faDownload, faPencilAlt, faTimes, faSave);
 
@@ -196,6 +197,9 @@ export default {
                 return true;
             }
             return false;
+        },
+        sanitizedPeek() {
+            return sanitizePeek(this.dataset.peek);
         },
     },
     async created() {
