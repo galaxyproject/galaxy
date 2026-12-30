@@ -62,31 +62,43 @@ def check_server_address(url: str, ip_allowlist: IpAllowlist) -> None:
     validate_non_local(url, ip_allowlist)
 
 
-def checked_session(ip_allowlist: IpAllowlist) -> ValidatingSession:
+def checked_session(ip_allowlist: IpAllowlist, credential_headers: tuple[str, ...] = ()) -> ValidatingSession:
     """Return a ``requests`` session for the server of a file source; close it after use.
 
     Use one session per operation: a session keeps the cookies a server sets, and a file source is shared
-    between users.
+    between users. Name in ``credential_headers`` each header other than ``Authorization`` that carries
+    a credential of the server, so that a redirect to another host is followed without it.
     """
-    session = ValidatingSession(ip_allowlist)
+    session = ValidatingSession(ip_allowlist, credential_headers)
     session.headers.update(get_default_headers())
     return session
 
 
-def checked_request(method: str, url: str, ip_allowlist: IpAllowlist, **kwargs: Any) -> requests.Response:
-    """Send one request to the server of a file source, like ``requests.request``."""
-    with checked_session(ip_allowlist) as session:
+def checked_request(
+    method: str, url: str, ip_allowlist: IpAllowlist, credential_headers: tuple[str, ...] = (), **kwargs: Any
+) -> requests.Response:
+    """Send one request to the server of a file source, like ``requests.request``.
+
+    ``credential_headers`` is as for :func:`checked_session`.
+    """
+    with checked_session(ip_allowlist, credential_headers) as session:
         return session.request(method, url, **kwargs)
 
 
 def checked_urlopen(
-    request: Union[str, urllib.request.Request], ip_allowlist: IpAllowlist, timeout: float = DEFAULT_SOCKET_TIMEOUT
+    request: Union[str, urllib.request.Request],
+    ip_allowlist: IpAllowlist,
+    timeout: float = DEFAULT_SOCKET_TIMEOUT,
+    credential_headers: tuple[str, ...] = (),
 ) -> HTTPResponse:
-    """Open an http(s) URL on the server of a file source, like ``urllib.request.urlopen``."""
+    """Open an http(s) URL on the server of a file source, like ``urllib.request.urlopen``.
+
+    ``credential_headers`` is as for :func:`checked_session`.
+    """
     url = request if isinstance(request, str) else request.full_url
     check_server_address(url, ip_allowlist)
     opener = urllib.request.build_opener(
-        ValidatingRedirectHandler(ip_allowlist),
+        ValidatingRedirectHandler(ip_allowlist, credential_headers=credential_headers),
         ValidatingHTTPHandler(ip_allowlist),
         ValidatingHTTPSHandler(ip_allowlist),
     )

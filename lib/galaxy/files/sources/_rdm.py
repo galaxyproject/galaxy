@@ -59,6 +59,9 @@ class RDMRepositoryInteractor:
     This is an abstract term for the entity that contains multiple files.
     """
 
+    # The headers, other than ``Authorization``, in which the repository takes the credentials of the user.
+    credential_headers: tuple[str, ...] = ()
+
     def __init__(self, repository_url: str, plugin: "RDMFilesSource"):
         self._repository_url = self._strip_last_slash(repository_url)
         self._plugin = plugin
@@ -78,11 +81,11 @@ class RDMRepositoryInteractor:
 
     def _request(self, method: str, url: str, **kwargs: Any) -> requests.Response:
         """Send a request to the repository, or to a URL the repository named."""
-        return checked_request(method, url, self.plugin.fetch_url_allowlist, **kwargs)
+        return checked_request(method, url, self.plugin.fetch_url_allowlist, self.credential_headers, **kwargs)
 
     def _urlopen(self, request: urllib.request.Request) -> HTTPResponse:
         """Open a URL of the repository, or one the repository named, to stream its content."""
-        return checked_urlopen(request, self.plugin.fetch_url_allowlist)
+        return checked_urlopen(request, self.plugin.fetch_url_allowlist, credential_headers=self.credential_headers)
 
     def to_plugin_uri(self, container_id: str, filename: Optional[str] = None) -> str:
         """Creates a valid plugin URI to reference the given container_id.

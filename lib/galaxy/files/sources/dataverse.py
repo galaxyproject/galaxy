@@ -55,6 +55,8 @@ def build_title_search_query(query: Optional[str]) -> str:
 
 # Characters Dataverse does not allow in file names (FileMetadata.label).
 _FORBIDDEN_FILENAME_CHARS = re.compile(r'[:<>;#/"*|?\\]')
+# Dataverse takes the API token of the user in this header.
+API_KEY_HEADER = "X-Dataverse-Key"
 
 
 class DataverseDataset(TypedDict):
@@ -279,6 +281,8 @@ class DataverseRDMFilesSource(RDMFilesSource):
 
 class DataverseRepositoryInteractor(RDMRepositoryInteractor):
     """In Dataverse a "Dataset" represents what we refer to as container in the rdm base class"""
+
+    credential_headers = (API_KEY_HEADER,)
 
     @property
     def api_base_url(self) -> str:
@@ -569,7 +573,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration], auth_required: bool = False
     ):
         token = self.plugin.get_authorization_token(context)
-        headers = {"X-Dataverse-Key": f"{token}"} if token else {}
+        headers = {API_KEY_HEADER: f"{token}"} if token else {}
         if auth_required and token is None:
             self._raise_auth_required()
         return headers

@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import ssl
+import urllib.request
 from typing import Callable
 
 import aiohttp
@@ -22,6 +23,7 @@ from galaxy.util.unittest_utils.local_hosts import (
     LOCAL_ADDRESS,
     LocalServer,
     PUBLIC_ADDRESS,
+    ReceivedRequest,
     TLS_HOSTNAME,
 )
 
@@ -74,6 +76,51 @@ def test_follows_redirect_between_public_addresses(get: Get, fake_dns: FakeDns, 
     local_http_server.redirect("/start", local_http_server.url("other.example"))
     assert get(local_http_server.url("public.example", "/start"), []) == LocalServer.BODY
     assert [request.path for request in local_http_server.requests_to("other.example")] == ["/data"]
+
+
+API_KEY_HEADER = "X-Api-Key"
+
+
+def _send_api_key_with_requests(url: str) -> None:
+    checked_request("GET", url, [], credential_headers=(API_KEY_HEADER,), headers={API_KEY_HEADER: "key"}, timeout=5)
+
+
+def _send_api_key_with_urllib(url: str) -> None:
+    request = urllib.request.Request(url, headers={API_KEY_HEADER: "key"})
+    checked_urlopen(request, [], timeout=5, credential_headers=(API_KEY_HEADER,)).close()
+
+
+send_api_key = pytest.mark.parametrize(
+    "send_api_key", [_send_api_key_with_requests, _send_api_key_with_urllib], ids=["requests", "urllib"]
+)
+
+
+def _has_api_key(request: ReceivedRequest) -> bool:
+    return API_KEY_HEADER.lower() in {name.lower() for name in request.headers}
+
+
+@send_api_key
+@pytest.mark.usefixtures("public_address_served_locally")
+def test_drops_named_credential_header_on_redirect_to_other_host(
+    send_api_key: Callable[[str], None], fake_dns: FakeDns, local_http_server: LocalServer
+):
+    fake_dns.set("public.example", [PUBLIC_ADDRESS])
+    fake_dns.set("other.example", [PUBLIC_ADDRESS])
+    local_http_server.redirect("/start", local_http_server.url("other.example"))
+    send_api_key(local_http_server.url("public.example", "/start"))
+    assert [_has_api_key(request) for request in local_http_server.requests_to("public.example")] == [True]
+    assert [_has_api_key(request) for request in local_http_server.requests_to("other.example")] == [False]
+
+
+@send_api_key
+@pytest.mark.usefixtures("public_address_served_locally")
+def test_keeps_named_credential_header_on_redirect_to_same_host(
+    send_api_key: Callable[[str], None], fake_dns: FakeDns, local_http_server: LocalServer
+):
+    fake_dns.set("public.example", [PUBLIC_ADDRESS])
+    local_http_server.redirect("/start", local_http_server.url("public.example"))
+    send_api_key(local_http_server.url("public.example", "/start"))
+    assert [_has_api_key(request) for request in local_http_server.requests] == [True, True]
 
 
 @pytest.mark.usefixtures("public_address_served_locally")

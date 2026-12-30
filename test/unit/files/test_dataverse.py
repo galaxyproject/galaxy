@@ -20,6 +20,7 @@ from galaxy.util.unittest_utils.local_hosts import (
     LOCAL_ADDRESS,
     LocalServer,
     PUBLIC_ADDRESS,
+    Reply,
 )
 from ._util import (
     configured_file_sources,
@@ -239,6 +240,34 @@ def test_refuses_redirect_to_private_address(
         operation(_file_sources_at(local_http_server, "public.example"))
     assert local_http_server.requests_to("public.example")
     assert not local_http_server.requests_to("internal.example")
+
+
+@pytest.mark.usefixtures("public_address_served_locally")
+@pytest.mark.parametrize(
+    "operation, redirected_path",
+    [
+        (_list_datasets, "/api/v1/search"),
+        (_download, "/api/v1/access/datafile/42"),
+    ],
+)
+def test_sends_api_key_to_the_configured_host_only(
+    operation: Operation, redirected_path: str, fake_dns: FakeDns, local_http_server: LocalServer
+):
+    fake_dns.set("public.example", [PUBLIC_ADDRESS])
+    fake_dns.set("storage.example", [PUBLIC_ADDRESS])
+    _serve_dataset(local_http_server)
+    local_http_server.replies["/stored"] = local_http_server.replies.get(redirected_path, Reply())
+    local_http_server.redirect(redirected_path, local_http_server.url("storage.example", "/stored"))
+    operation(_file_sources_at(local_http_server, "public.example"))
+
+    def api_keys(host: str) -> list[str | None]:
+        return [
+            {name.lower(): value for name, value in request.headers.items()}.get("x-dataverse-key")
+            for request in local_http_server.requests_to(host)
+        ]
+
+    assert api_keys("public.example") == ["test-token"]
+    assert api_keys("storage.example") == [None]
 
 
 @pytest.mark.usefixtures("public_address_served_locally")

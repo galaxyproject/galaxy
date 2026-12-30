@@ -83,6 +83,7 @@ class ReceivedRequest:
     path: str
     host: str | None
     method: str = "GET"
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -130,7 +131,14 @@ class LocalServer:
             do_PUT = do_POST
 
             def _send_headers(self) -> bytes:
-                received.append(ReceivedRequest(path=self.path, host=self.headers.get("Host"), method=self.command))
+                received.append(
+                    ReceivedRequest(
+                        path=self.path,
+                        host=self.headers.get("Host"),
+                        method=self.command,
+                        headers=dict(self.headers),
+                    )
+                )
                 reply = replies.get(self.path.partition("?")[0], Reply())
                 self.send_response(reply.status)
                 for name, value in reply.headers.items():
