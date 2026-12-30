@@ -2013,6 +2013,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.home()
         self.components.workflows.activity.wait_for_and_click()
         self.components.workflows.published_tab.wait_for_and_click()
+        self.components.workflows.published_tab_active.wait_for_visible()
 
     def navigate_to_curated_workflows(self):
         self.home()

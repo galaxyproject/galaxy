@@ -1160,6 +1160,7 @@ workflows:
     curated_tab: '#curated a'
     shared_with_me_tab: '#shared-with-me'
     published_tab: '#published a'
+    published_tab_active: '#published a.active'
     new_button: '#workflow-create'
     import_button: '#workflow-import'
     save_button: '#workflow-save-button'
