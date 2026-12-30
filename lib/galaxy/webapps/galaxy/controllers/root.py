@@ -99,6 +99,8 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
         Returns a file in a format that can successfully be displayed in display_app;
         if the file could not be returned, returns a message as a string.
         """
+        # Error messages are plain text, a served dataset sets its own content type below.
+        trans.response.set_content_type("text/plain")
         # TODO: unencoded id
         authz_method = kwd.get("authz_method", "rbac")
         if data := trans.sa_session.query(HistoryDatasetAssociation).get(id):
@@ -113,6 +115,10 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
             else:
                 trans.response.status = 403
                 return "You are not allowed to access this dataset."
+            if display_app not in data.datatype.get_display_types():
+                trans.response.status = 400
+                # as_display_type answers an unregistered display type with its error message
+                return data.as_display_type(display_app)
             try:
                 self.app.hda_manager.ensure_dataset_on_disk(trans, data)
             except exceptions.MessageException as e:
