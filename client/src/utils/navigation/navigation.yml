@@ -1724,6 +1724,12 @@ invocations:
       _: '[data-description="invocation report"]'
       component: '${_} .markdown-component'
       table: '${_} table'
+      workflow: '${_} .workflow-display'
+    # A row of the report's input or output table (${table} is "input" or "output") and the dataset or collection in it.
+    row:
+      selectors:
+        _: '[data-description="invocation report"] [data-description="${table} table"] [data-label="${label}"]'
+        item: '${_} #${history_content_type}-${id}'
 
 tour:
   popover:
