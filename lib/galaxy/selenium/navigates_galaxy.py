@@ -1698,6 +1698,14 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         editor = self.components.workflow_editor
         editor.annotation_input.wait_for_and_clear_and_send_keys(annotation)
 
+    def workflow_editor_set_output_hidden(self, node: EditorNodeReference, output: str, hidden: bool = True) -> None:
+        """Click the eye icon of ``node``'s ``output`` so runs hide (or show) that dataset in the history."""
+        target = self.workflow_editor_node(node)
+        toggle = {True: target.output_hidden_toggle(name=output), False: target.output_visible_toggle(name=output)}
+        if toggle[hidden].is_absent:
+            toggle[not hidden].wait_for_and_click()
+            toggle[hidden].wait_for_present()
+
     def workflow_editor_ensure_tool_form_open(self, node: EditorNodeReference | None = None):
         # if node is_empty just assume current tool step is open
         editor = self.components.workflow_editor

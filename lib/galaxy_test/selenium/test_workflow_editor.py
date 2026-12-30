@@ -43,6 +43,19 @@ from .framework import (
     UsesWorkflowAssertions,
 )
 
+WORKFLOW_CAT_AND_CONSTRUCTS = """
+class: GalaxyWorkflow
+inputs:
+  input1: data
+steps:
+  cat:
+    tool_id: cat1
+    in:
+      input1: input1
+  constructs:
+    tool_id: simple_constructs
+"""
+
 CHIPSEQ_COLUMNS = [
     ColumnDefinition(
         "Condition",
@@ -624,6 +637,18 @@ steps:
         step = self.workflow_populator.download_workflow(workflow_id)["steps"]["0"]
         assert step.get("in") is None
         assert json.loads(step["tool_state"])["parameter"] == "3"
+
+    @selenium_test
+    def test_hide_output(self):
+        self.open_in_workflow_editor(WORKFLOW_CAT_AND_CONSTRUCTS)
+        self.workflow_editor_set_output_hidden("cat", "out_file1")
+        self.screenshot("workflow_editor_output_hidden")
+        self.assert_workflow_has_changes_and_save()
+        assert "HideDatasetActionout_file1" in self._saved_steps_by_label()["cat"]["post_job_actions"]
+
+        self.workflow_editor_set_output_hidden("cat", "out_file1", hidden=False)
+        self.assert_workflow_has_changes_and_save()
+        assert "HideDatasetActionout_file1" not in self._saved_steps_by_label()["cat"]["post_job_actions"]
 
     @selenium_test
     def test_non_data_connections(self):
