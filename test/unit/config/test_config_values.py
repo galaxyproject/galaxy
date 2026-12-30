@@ -1,3 +1,4 @@
+import logging
 import os
 
 import pytest
@@ -144,3 +145,25 @@ class TestIsFetchWithCeleryEnabled:
         appconfig.enable_celery_tasks = True
         appconfig.celery_conf["task_routes"]["galaxy.fetch_data"] = config.DISABLED_FLAG
         assert not appconfig.is_fetch_with_celery_enabled()
+
+
+def _checked_config(tmp_path, **kwargs):
+    appconfig = config.GalaxyAppConfiguration(
+        override_tempdir=False, data_dir=str(tmp_path / "data"), config_dir=str(tmp_path / "config"), **kwargs
+    )
+    appconfig.check()
+    return appconfig
+
+
+def test_check_warns_about_default_id_secret(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="galaxy.config"):
+        appconfig = _checked_config(tmp_path)
+    assert "The id_secret option is not set" in caplog.text
+    assert appconfig.id_secret_is_default
+
+
+def test_check_accepts_configured_id_secret(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="galaxy.config"):
+        appconfig = _checked_config(tmp_path, id_secret="a secret of this instance")
+    assert "id_secret" not in caplog.text
+    assert not appconfig.id_secret_is_default
