@@ -446,6 +446,21 @@ class TestDatasetsApi(ApiTestCase):
             assert response.headers["Content-Disposition"] == f"inline; {expected_filename}"
             assert response.content == content
 
+    def test_download_filename_with_non_latin1_extension(self, history_id):
+        # The extension ends up in the Content-Disposition header, which must be latin-1.
+        hda = self.dataset_populator.new_dataset(history_id, content="1 2 3", name="reads", wait=True)
+        # The second URL below is requested without an API key.
+        self.dataset_populator.make_dataset_public(history_id, hda["id"])
+        expected = (
+            f'attachment; filename="Galaxy{hda["hid"]}-[reads].___"; '
+            f"filename*=UTF-8''Galaxy{hda['hid']}-%5Breads%5D.%E3%83%87%E3%83%BC%E3%82%BF"
+        )
+        for display_url in (f"datasets/{hda['id']}/display", f"{self.url}datasets/{hda['id']}/display"):
+            response = self._get(display_url, {"to_ext": "\u30c7\u30fc\u30bf"})
+            self._assert_status_code_is(response, 200)
+            assert response.headers["Content-Disposition"] == expected
+            assert response.text == "1 2 3\n"
+
     def test_public_dataset_bytes_cors(self, history_id):
         # Genome browsers (igv.js, JBrowse) embedded on other sites read public BAMs and their indexes
         # with anonymous, cookie-less HEAD and single-range GET requests, and need Content-Range to size the file.
