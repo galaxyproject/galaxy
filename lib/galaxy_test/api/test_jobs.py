@@ -1523,6 +1523,32 @@ steps:
         assert len(empty_search_response.json()) == 0
 
     @requires_new_history
+    @skip_without_tool("cat_data_and_sleep")
+    def test_cancel_and_resume_job_requires_ownership(self, history_id):
+        dataset_id = self.__history_with_ok_dataset(history_id)
+        payload = self.dataset_populator.run_tool_payload(
+            tool_id="cat_data_and_sleep",
+            inputs={"sleep_time": 60, "input1": {"src": "hda", "id": dataset_id}},
+            history_id=history_id,
+        )
+        job_id = self._post("tools", data=payload).json()["jobs"][0]["id"]
+        # New datasets are private by default, so publish the history to let others view the job.
+        self.dataset_populator.make_public(history_id)
+        with self._different_user():
+            # The history is published, so another user can view the job ...
+            self._assert_status_code_is(self._get(f"jobs/{job_id}"), 200)
+            # ... but cannot cancel or resume it.
+            self._assert_status_code_is(self._delete(f"jobs/{job_id}"), 403)
+            self._assert_status_code_is(self._put(f"jobs/{job_id}/resume"), 403)
+        with self._different_user(anon=True):
+            self._assert_status_code_is(self._delete(f"jobs/{job_id}"), 403)
+            self._assert_status_code_is(self._put(f"jobs/{job_id}/resume"), 403)
+        assert self.dataset_populator.get_job_details(job_id).json()["state"] not in ("deleted", "deleting")
+        delete_job_response = self._delete(f"jobs/{job_id}")
+        self._assert_status_code_is(delete_job_response, 200)
+        assert delete_job_response.json() is True
+
+    @requires_new_history
     @transient_failure(issue=21242, potentially_fixed=True)
     def test_delete_job_with_message(self, history_id):
         # Setup a job that will take a while to run so we can verify our cancelling
