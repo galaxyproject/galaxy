@@ -63,6 +63,15 @@ class TestWorkflowManagement(SeleniumTestCase, TestsGalaxyPagers, UsesWorkflowAs
         assert "TestWorkflow1" in workflow_preview.text
 
     @selenium_test
+    def test_open_by_part_of_name_with_colon(self):
+        # Typed as is, the list's search would read "Colon:" as an unknown filter and list nothing.
+        name = f"Colon: titled {self._get_random_name()}"
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=f"{name} (longer)")
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=self._get_random_name())
+        workflow_preview = self.workflow_preview_open(name)
+        assert name in workflow_preview.text
+
+    @selenium_test
     def test_rename(self):
         self.workflow_index_open()
         self._workflow_import_from_url()
