@@ -1556,16 +1556,16 @@ steps:
         self.workflow_editor_open_with_name(name)
         editor = self.components.workflow_editor
         editor.tool_bar.auto_layout.wait_for_and_click()
-        self._wait_for_unsaved_changes()
-        self.assert_workflow_has_changes_and_save()
+        self.workflow_editor_wait_for_changes(wait_type=self.wait_types.JOB_COMPLETION)
+        self.workflow_editor_click_save()
         editor.node._(label="nested_workflow").wait_for_and_click()
         editor.upgrade_subworkflow.wait_for_and_click()
         self._wait_on(lambda: saved_num_lines() == "2", "the upgraded sub-workflow to be saved")
 
         editor.tool_bar.changes.wait_for_and_click()
         editor.latest_change.wait_for_and_click()
-        self._wait_for_unsaved_changes()
-        self.assert_workflow_has_changes_and_save()
+        self.workflow_editor_wait_for_changes(wait_type=self.wait_types.JOB_COMPLETION)
+        self.workflow_editor_click_save()
         self._wait_on(lambda: saved_num_lines() == "1", "the undone sub-workflow upgrade to be saved")
 
     @selenium_test
@@ -1677,16 +1677,11 @@ steps:
         workflow = self._download_current_workflow()
         assert len(workflow["steps"]) == 3
 
-    def _wait_for_unsaved_changes(self):
-        save_button = self.components.workflow_editor.save_button
-        self._wait_on(lambda: not save_button.has_class("g-disabled"), "the editor to report unsaved changes")
-
     def _current_collection_type(self):
         workflow = self._download_current_workflow()
         return json.loads(workflow["steps"]["0"]["tool_state"])["collection_type"]
 
     def _download_current_workflow(self):
-        self.sleep_for(self.wait_types.DATABASE_OPERATION)
         workflow_id = self.current_url.split("id=")[1]
         workflow = self.workflow_populator.download_workflow(workflow_id)
         return workflow
