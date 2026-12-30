@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { BAlert } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import { GalaxyApi, type HDADetailed, isAdminUser } from "@/api";
 import { fetchDatasetDetails } from "@/api/datasets";
 import type { JobDetails } from "@/api/jobs";
 import { useConfig } from "@/composables/config";
 import { useUserStore } from "@/stores/userStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 import { errorMessageAsString } from "@/utils/simple-error";
 import { stateIsTerminal } from "@/utils/utils";
 
@@ -39,6 +40,8 @@ const jobDetails = ref<JobDetails>();
 const dataset = ref<HDADetailed | null>(null);
 const jobLoadingError = ref<string | null>(null);
 const datasetLoadingError = ref<string | null>(null);
+
+const sanitizedPeek = computed(() => sanitizePeek(dataset.value?.peek));
 
 async function getDatasetDetails() {
     loading.value = true;
@@ -128,7 +131,7 @@ onUnmounted(() => {
                 <div v-if="dataset.peek">
                     <Heading id="dataset-peek-heading" h2 separator inline size="md"> Dataset Peek </Heading>
 
-                    <div class="dataset-peek" v-html="dataset.peek" />
+                    <div class="dataset-peek" v-html="sanitizedPeek" />
                 </div>
             </div>
 
