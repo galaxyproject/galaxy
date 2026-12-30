@@ -271,7 +271,11 @@ class TestCollectionBuilders(SeleniumTestCase, UsesUploadActivity):
     @retry_assertion_during_transitions
     def _assert_pair_in_row(self, row, forward_name: str, reverse_name: str):
         """Assert the builder row shows a pair with these forward and reverse datasets."""
-        names = [row.forward_name.wait_for_text(), row.reverse_name.wait_for_text()]
+        names = []
+        for which, name in (("forward", row.forward_name), ("reverse", row.reverse_name)):
+            # Checked before the visible wait, which under Selenium times out on a clipped name without saying why.
+            self.assert_not_fully_clipped(name.wait_for_present(), f"the pair's {which} dataset name")
+            names.append(name.wait_for_visible().text)
         assert names == [forward_name, reverse_name], names
 
     def _assert_selection_cleared(self):

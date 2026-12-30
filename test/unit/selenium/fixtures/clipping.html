@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clipping Test Page</title>
+    <style>
+      /* Each case is a 100px by 20px box holding a short name. */
+      .box {
+        width: 100px;
+        height: 20px;
+        margin-bottom: 40px;
+        white-space: nowrap;
+      }
+      .hidden {
+        overflow: hidden;
+      }
+      .scrolls {
+        overflow: auto;
+      }
+      .clips-x-only {
+        overflow-x: clip;
+      }
+      /* Inline spacers push the name right, block spacers push it down. */
+      .right-80,
+      .right-150 {
+        display: inline-block;
+        height: 1px;
+      }
+      .right-80 {
+        width: 80px;
+      }
+      .right-150 {
+        width: 150px;
+      }
+      .down-40 {
+        height: 40px;
+      }
+      .wide-right-border {
+        box-sizing: border-box;
+        border-right: 30px solid gray;
+      }
+      .inline-hidden {
+        overflow: hidden;
+      }
+      .inner {
+        display: inline-block;
+        width: 20px;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="box hidden"><span id="inside-box">name</span></div>
+
+    <div class="box hidden"><span class="right-80"></span><span id="partly-clipped">name</span></div>
+
+    <div class="box scrolls"><span class="right-150"></span><span id="scrolled-out-of-view">name</span></div>
+
+    <div class="box clips-x-only">
+      <div class="down-40"></div>
+      <span id="below-box-clipped-on-x-only">name</span>
+    </div>
+
+    <div class="box hidden"><span class="right-150"></span><span id="clipped-on-x">name</span></div>
+
+    <div class="box hidden">
+      <div class="down-40"></div>
+      <span id="clipped-on-y">name</span>
+    </div>
+
+    <!-- The name fits its own clipping parent, which a farther ancestor clips away. -->
+    <div class="box hidden">
+      <span class="right-150"></span><span class="inner"><span id="clipped-by-outer-ancestor">name</span></span>
+    </div>
+
+    <!-- The name sits over the box's right border, outside the padding box that clips it. -->
+    <div class="box hidden wide-right-border"><span class="right-80"></span><span id="clipped-under-border">name</span></div>
+
+    <!-- overflow does not apply to an inline element. -->
+    <div class="box"><span class="inline-hidden"><span id="inside-inline-ancestor">name</span></span></div>
+  </body>
+</html>
