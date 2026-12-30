@@ -868,6 +868,16 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         session = self.session()
         session.commit()
 
+    def may_obtain_api_key(self, user) -> bool:
+        """
+        Whether a user may be handed an API key: not deleted or purged, and activated when
+        ``user_activation_on`` is set. The activation grace period of the login form does not
+        apply, because a key keeps working after that period ends.
+        """
+        if user.deleted or user.purged:
+            return False
+        return not self.app.config.user_activation_on or bool(user.active)
+
     def get_or_create_remote_user(self, remote_user_email):
         """
         Create a remote user with the email remote_user_email and return it
