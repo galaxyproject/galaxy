@@ -10,6 +10,7 @@ import yaml
 from galaxy_test.base.workflow_fixtures import (
     WORKFLOW_KEEP_SUCCESSFUL_DATASETS,
     WORKFLOW_KEEP_SUCCESSFUL_DATASETS_TEST_DATA,
+    WORKFLOW_WITH_MAPPED_OUTPUT_COLLECTION,
     WORKFLOW_WITH_OUTPUT_COLLECTION,
     WORKFLOW_WITH_OUTPUTS,
 )
@@ -19,6 +20,16 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
+
+REPORT_LIST_TEST_DATA = """
+input1:
+  collection_type: list
+  elements:
+    - identifier: i1
+      content: "0"
+    - identifier: i2
+      content: "1"
+"""
 
 # A tool step that keeps running long enough to open the invocation while it runs
 WORKFLOW_WITH_SLOW_STEP = """
@@ -103,6 +114,15 @@ class TestWorkflowInvocationDetails(SeleniumTestCase):
 
         assert_workflow_lists_step()
         self.screenshot("invocation_report_tab")
+
+    @selenium_test
+    def test_report_tab_with_collections(self):
+        invocation = self._run_and_open_report_tab(WORKFLOW_WITH_MAPPED_OUTPUT_COLLECTION, REPORT_LIST_TEST_DATA)
+        (input_collection,) = invocation["inputs"].values()
+        output_collection = invocation["output_collections"]["wf_output_1"]
+        self._wait_for_report_item("input", "input1", "dataset_collection", input_collection["id"])
+        self._wait_for_report_item("output", "wf_output_1", "dataset_collection", output_collection["id"])
+        self.screenshot("invocation_report_tab_collections")
 
     def _run_and_open_report_tab(self, workflow: str, test_data: str) -> dict[str, Any]:
         """Run ``workflow`` on ``test_data``, open the invocation on its Report tab and return the invocation."""
