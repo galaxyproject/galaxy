@@ -1,8 +1,8 @@
-import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
-import type { ActionSuggestion } from "@/composables/agentActions";
+import type { ActionSuggestion, AgentResponse } from "@/composables/agentActions";
 import { ActionType } from "@/composables/agentActions";
 import { sanitizeHtml } from "@/directives/sanitizeHtml";
 
@@ -15,7 +15,7 @@ function makeUserMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
         id: "msg-1",
         role: "user",
         content: "What tools can analyze my data?",
-        timestamp: new Date(),
+        timestamp: new Date("2026-01-01T12:00:00Z"),
         feedback: null,
         ...overrides,
     };
@@ -26,27 +26,44 @@ function makeAssistantMessage(overrides: Partial<ChatMessage> = {}): ChatMessage
         id: "msg-2",
         role: "assistant",
         content: "You can use the **Dataset Analyzer** tool.",
-        timestamp: new Date(),
+        timestamp: new Date("2026-01-01T12:00:00Z"),
         agentType: "auto",
         feedback: null,
         ...overrides,
     };
 }
 
-const defaultRenderMarkdown = (text: string) => `<p>${text}</p>`;
+enableAutoUnmount(afterEach);
 
-function mountCell(message: ChatMessage, props: Record<string, unknown> = {}) {
-    return mount(ChatMessageCell as any, {
-        propsData: {
+function makeAgentResponse(overrides: Partial<AgentResponse> = {}): AgentResponse {
+    return {
+        content: "test",
+        agent_type: "auto",
+        confidence: "high",
+        suggestions: [],
+        metadata: {},
+        ...overrides,
+    };
+}
+
+function mountCell(
+    message: ChatMessage,
+    options: { renderActionCard?: boolean; afterContent?: string; attachTo?: Element } = {},
+) {
+    return mount(ChatMessageCell, {
+        attachTo: options.attachTo,
+        props: {
             message,
-            renderMarkdown: defaultRenderMarkdown,
+            renderMarkdown: (text: string) => `<p>${text}</p>`,
             processingAction: false,
-            ...props,
         },
-        stubs: {
-            FontAwesomeIcon: true,
-            ActionCard: true,
+        global: {
+            stubs: {
+                FontAwesomeIcon: true,
+                ActionCard: !options.renderActionCard,
+            },
         },
+        slots: options.afterContent ? { "after-content": options.afterContent } : {},
     });
 }
 
@@ -54,8 +71,8 @@ describe("ChatMessageCell", () => {
     describe("user messages", () => {
         it("renders user query with content", () => {
             const wrapper = mountCell(makeUserMessage());
-            expect(wrapper.find(".exchange-entry").classes()).toContain("entry-query");
-            expect(wrapper.find(".query-text").text()).toBe("What tools can analyze my data?");
+            expect(wrapper.get(".exchange-entry").classes()).toContain("entry-query");
+            expect(wrapper.get(".query-text").text()).toBe("What tools can analyze my data?");
         });
 
         it("does not render feedback buttons", () => {
@@ -67,21 +84,20 @@ describe("ChatMessageCell", () => {
     describe("assistant messages", () => {
         it("renders response entry", () => {
             const wrapper = mountCell(makeAssistantMessage());
-            expect(wrapper.find(".exchange-entry").classes()).toContain("entry-response");
+            expect(wrapper.get(".exchange-entry").classes()).toContain("entry-response");
         });
 
         it("renders markdown via renderMarkdown prop", () => {
             const wrapper = mountCell(makeAssistantMessage());
-            expect(wrapper.find(".response-content").html()).toContain(
+            expect(wrapper.get(".response-content").html()).toContain(
                 "<p>You can use the **Dataset Analyzer** tool.</p>",
             );
         });
 
         it("shows agent label in metadata", () => {
             const wrapper = mountCell(makeAssistantMessage({ agentType: "error_analysis" }));
-            const tags = wrapper.findAll(".meta-tag");
-            const labels = tags.map((w) => w.text());
-            expect(labels.some((l) => l.includes("Error Analysis"))).toBe(true);
+            const labels = wrapper.findAll(".meta-tag").map((tag) => tag.text());
+            expect(labels.some((label) => label.includes("Error Analysis"))).toBe(true);
         });
     });
 
@@ -90,13 +106,12 @@ describe("ChatMessageCell", () => {
             return makeAssistantMessage({
                 agentType: "clarification",
                 content: "Do you want a tool recommendation or a tutorial?",
-                agentResponse: {
+                agentResponse: makeAgentResponse({
                     content: "Do you want a tool recommendation or a tutorial?",
                     agent_type: "clarification",
                     confidence: "medium",
-                    suggestions: [],
                     metadata: { options: ["Tool recommendation", "Tutorial"] },
-                },
+                }),
                 ...overrides,
             });
         }
@@ -109,38 +124,36 @@ describe("ChatMessageCell", () => {
 
         it("renders one quick-reply button per option", () => {
             const wrapper = mountCell(makeClarificationMessage());
-            expect(wrapper.findAll(".clarification-options button").length).toBe(2);
+            expect(wrapper.findAll(".clarification-options button")).toHaveLength(2);
         });
 
         it("bubbles select-clarification-option with the chosen option", async () => {
             const wrapper = mountCell(makeClarificationMessage());
-            await wrapper.findAll(".clarification-options button").at(0)!.trigger("click");
+            await wrapper.get(".clarification-options button").trigger("click");
             expect(wrapper.emitted("select-clarification-option")).toEqual([["Tool recommendation"]]);
         });
 
         it("renders the question even with no options", () => {
             const wrapper = mountCell(
                 makeClarificationMessage({
-                    agentResponse: {
+                    agentResponse: makeAgentResponse({
                         content: "What would you like to do?",
                         agent_type: "clarification",
                         confidence: "medium",
-                        suggestions: [],
-                        metadata: {},
-                    },
+                    }),
                 }),
             );
-            expect(wrapper.find(".clarification-question").text()).toBe(
+            expect(wrapper.get(".clarification-question").text()).toBe(
                 "Do you want a tool recommendation or a tutorial?",
             );
-            expect(wrapper.findAll(".clarification-options button").length).toBe(0);
+            expect(wrapper.findAll(".clarification-options button")).toHaveLength(0);
         });
     });
 
     describe("system messages", () => {
         it("renders system notice", () => {
             const wrapper = mountCell(makeAssistantMessage({ isSystemMessage: true, content: "Welcome" }));
-            expect(wrapper.find(".system-notice").text()).toBe("Welcome");
+            expect(wrapper.get(".system-notice").text()).toBe("Welcome");
         });
 
         it("does not render feedback for system messages", () => {
@@ -153,33 +166,29 @@ describe("ChatMessageCell", () => {
         it("renders feedback buttons for normal assistant messages", () => {
             const wrapper = mountCell(makeAssistantMessage());
             const buttons = wrapper.findAll(".feedback-btn");
-            expect(buttons.length).toBe(2);
+            expect(buttons).toHaveLength(2);
         });
 
-        it("emits feedback event on thumbs-up click", async () => {
+        it.each([
+            { button: "Helpful", feedback: "up" },
+            { button: "Not helpful", feedback: "down" },
+        ])("emits $feedback feedback when the $button button is clicked", async ({ button, feedback }) => {
             const wrapper = mountCell(makeAssistantMessage());
-            const upBtn = wrapper.findAll(".feedback-btn").at(0);
-            await upBtn!.trigger("click");
-            expect(wrapper.emitted("feedback")).toEqual([["msg-2", "up"]]);
-        });
 
-        it("emits feedback event on thumbs-down click", async () => {
-            const wrapper = mountCell(makeAssistantMessage());
-            const downBtn = wrapper.findAll(".feedback-btn").at(1);
-            await downBtn!.trigger("click");
-            expect(wrapper.emitted("feedback")).toEqual([["msg-2", "down"]]);
+            await wrapper.get(`button[title="${button}"]`).trigger("click");
+
+            expect(wrapper.emitted("feedback")).toEqual([["msg-2", feedback]]);
         });
 
         it("disables feedback buttons after feedback given", () => {
             const wrapper = mountCell(makeAssistantMessage({ feedback: "up" }));
-            const buttons = wrapper.findAll(".feedback-btn");
-            expect((buttons.at(0)!.element as HTMLButtonElement).disabled).toBe(true);
-            expect((buttons.at(1)!.element as HTMLButtonElement).disabled).toBe(true);
+            expect(wrapper.get<HTMLButtonElement>('button[title="Helpful"]').element.disabled).toBe(true);
+            expect(wrapper.get<HTMLButtonElement>('button[title="Not helpful"]').element.disabled).toBe(true);
         });
 
         it("shows thanks text after feedback", () => {
             const wrapper = mountCell(makeAssistantMessage({ feedback: "up" }));
-            expect(wrapper.find(".feedback-ack").text()).toBe("Thanks!");
+            expect(wrapper.get(".feedback-ack").text()).toBe("Thanks!");
         });
 
         it("hides meta for error messages", () => {
@@ -189,152 +198,108 @@ describe("ChatMessageCell", () => {
     });
 
     describe("response metadata", () => {
-        it("shows model name when metadata.model present", () => {
-            const message = makeAssistantMessage({
-                agentResponse: {
-                    content: "test",
-                    agent_type: "auto",
-                    confidence: "high",
-                    suggestions: [],
-                    metadata: { model: "openai/gpt-4" },
-                },
-            });
-            const wrapper = mountCell(message);
-            const tags = wrapper.findAll(".meta-tag");
-            const text = tags.map((w) => w.text()).join(" ");
-            expect(text).toContain("gpt-4");
-        });
+        it.each([
+            { name: "model name", metadata: { model: "openai/gpt-4" }, expected: "gpt-4" },
+            { name: "token count", metadata: { total_tokens: 150 }, expected: "150 tok" },
+        ])("shows the $name from the agent response", ({ metadata, expected }) => {
+            const wrapper = mountCell(makeAssistantMessage({ agentResponse: makeAgentResponse({ metadata }) }));
 
-        it("shows token count when metadata.total_tokens present", () => {
-            const message = makeAssistantMessage({
-                agentResponse: {
-                    content: "test",
-                    agent_type: "auto",
-                    confidence: "high",
-                    suggestions: [],
-                    metadata: { total_tokens: 150 },
-                },
-            });
-            const wrapper = mountCell(message);
-            const tags = wrapper.findAll(".meta-tag");
-            const text = tags.map((w) => w.text()).join(" ");
-            expect(text).toContain("150 tok");
+            const metadataText = wrapper
+                .findAll(".meta-tag")
+                .map((tag) => tag.text())
+                .join(" ");
+            expect(metadataText).toContain(expected);
         });
     });
 
     describe("references", () => {
-        const tutorialUrl =
-            "https://training.galaxyproject.org/training-material/topics/transcriptomics/tutorials/ref-based/tutorial.html";
+        const TUTORIAL = {
+            title: "Reference-based RNA-Seq",
+            url: "https://training.galaxyproject.org/training-material/topics/transcriptomics/tutorials/ref-based/tutorial.html",
+            source_type: "gtn_tutorial",
+        };
 
         it("lists the response's verified sources, not URLs from the message text", async () => {
-            const message = makeAssistantMessage({
-                content: "Try [this](https://example.org/made-up) first.",
-                agentResponse: {
-                    content: "test",
-                    agent_type: "gtn_training",
-                    confidence: "high",
-                    suggestions: [],
-                    sources: [{ title: "Reference-based RNA-Seq", url: tutorialUrl, source_type: "gtn_tutorial" }],
-                    metadata: { docs_url: "https://example.org/metadata-link" },
-                },
-            });
-            const wrapper = mountCell(message);
-            expect(wrapper.find(".links-count").text()).toBe("1");
+            const wrapper = mountCell(
+                makeAssistantMessage({
+                    content: "Try [this](https://example.org/made-up) first.",
+                    agentResponse: makeAgentResponse({
+                        sources: [TUTORIAL],
+                        metadata: { docs_url: "https://example.org/metadata-link" },
+                    }),
+                }),
+            );
+            expect(wrapper.get(".links-count").text()).toBe("1");
 
-            await wrapper.find(".links-toggle").trigger("click");
-            expect(wrapper.findAll(".reference-link").length).toBe(1);
-            const link = wrapper.find(".reference-link");
-            expect(link.attributes("href")).toBe(tutorialUrl);
+            await wrapper.get(".links-toggle").trigger("click");
+
+            expect(wrapper.findAll(".reference-link")).toHaveLength(1);
+            const link = wrapper.get(".reference-link");
+            expect(link.attributes("href")).toBe(TUTORIAL.url);
             expect(link.text()).toContain("Reference-based RNA-Seq");
         });
 
         it("drops sources whose URL isn't http(s)", async () => {
-            const message = makeAssistantMessage({
-                content: "test",
-                agentResponse: {
-                    content: "test",
-                    agent_type: "gtn_training",
-                    confidence: "high",
-                    suggestions: [],
-                    sources: [
-                        { title: "Reference-based RNA-Seq", url: tutorialUrl, source_type: "gtn_tutorial" },
-                        { title: "Forged", url: "javascript:alert(1)", source_type: "gtn_tutorial" },
-                    ],
-                    metadata: {},
-                },
-            });
-            const wrapper = mountCell(message);
-            expect(wrapper.find(".links-count").text()).toBe("1");
+            const forged = { title: "Forged", url: "javascript:alert(1)", source_type: "gtn_tutorial" };
+            const wrapper = mountCell(
+                makeAssistantMessage({ agentResponse: makeAgentResponse({ sources: [TUTORIAL, forged] }) }),
+            );
+            expect(wrapper.get(".links-count").text()).toBe("1");
 
-            await wrapper.find(".links-toggle").trigger("click");
-            const links = wrapper.findAll(".reference-link");
-            expect(links.length).toBe(1);
-            expect(links[0]!.attributes("href")).toBe(tutorialUrl);
-        });
+            await wrapper.get(".links-toggle").trigger("click");
 
-        describe("popover", () => {
-            function mountWithSource() {
-                const message = makeAssistantMessage({
-                    content: "test",
-                    agentResponse: {
-                        content: "test",
-                        agent_type: "gtn_training",
-                        confidence: "high",
-                        suggestions: [],
-                        sources: [{ title: "Reference-based RNA-Seq", url: tutorialUrl, source_type: "gtn_tutorial" }],
-                        metadata: {},
-                    },
-                });
-                return mount(ChatMessageCell as any, {
-                    propsData: { message, renderMarkdown: defaultRenderMarkdown, processingAction: false },
-                    stubs: { FontAwesomeIcon: true, ActionCard: true },
-                    attachTo: document.body,
-                });
-            }
-
-            it("closes on Escape", async () => {
-                const wrapper = mountWithSource();
-                await wrapper.find(".links-toggle").trigger("click");
-                expect(wrapper.find(".links-popover").exists()).toBe(true);
-
-                const link = wrapper.find(".reference-link");
-                (link.element as HTMLElement).focus();
-                await link.trigger("keydown", { key: "Escape" });
-                expect(wrapper.find(".links-popover").exists()).toBe(false);
-                // focus would otherwise fall to <body> with the link gone
-                expect(document.activeElement).toBe(wrapper.find(".links-toggle").element);
-                wrapper.unmount();
-            });
-
-            it("closes on a click outside, but not on one inside", async () => {
-                const wrapper = mountWithSource();
-                await wrapper.find(".links-toggle").trigger("click");
-                // onClickOutside ignores clicks in the same task as the one that opened it
-                await new Promise((resolve) => setTimeout(resolve));
-
-                const inside = wrapper.find(".links-popover").element;
-                inside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-                inside.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-                await nextTick();
-                expect(wrapper.find(".links-popover").exists()).toBe(true);
-                // and it handles at most one click per task
-                await new Promise((resolve) => setTimeout(resolve));
-
-                const outside = document.createElement("button");
-                document.body.appendChild(outside);
-                outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-                outside.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-                await nextTick();
-                expect(wrapper.find(".links-popover").exists()).toBe(false);
-
-                outside.remove();
-                wrapper.unmount();
-            });
+            const hrefs = wrapper.findAll(".reference-link").map((link) => link.attributes("href"));
+            expect(hrefs).toEqual([TUTORIAL.url]);
         });
 
         it("hides the references button when there are no sources", () => {
             const wrapper = mountCell(makeAssistantMessage({ content: "See https://example.org/page." }));
             expect(wrapper.find(".reference-links").exists()).toBe(false);
+        });
+
+        describe("popover", () => {
+            async function mountWithOpenPopover() {
+                const message = makeAssistantMessage({ agentResponse: makeAgentResponse({ sources: [TUTORIAL] }) });
+                const wrapper = mountCell(message, { attachTo: document.body });
+                await wrapper.get(".links-toggle").trigger("click");
+                expect(wrapper.find(".links-popover").exists()).toBe(true);
+                return wrapper;
+            }
+
+            /** onClickOutside ignores clicks in the task that opened the popover, and handles one click per task */
+            function nextTask() {
+                return new Promise((resolve) => setTimeout(resolve));
+            }
+
+            async function click(element: Element) {
+                element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+                element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                await nextTick();
+            }
+
+            it("closes on Escape and returns the focus to the button", async () => {
+                const wrapper = await mountWithOpenPopover();
+                const link = wrapper.get<HTMLAnchorElement>(".reference-link");
+                link.element.focus();
+
+                await link.trigger("keydown", { key: "Escape" });
+
+                expect(wrapper.find(".links-popover").exists()).toBe(false);
+                // focus would otherwise fall to <body> with the link gone
+                expect(document.activeElement).toBe(wrapper.get(".links-toggle").element);
+            });
+
+            it("closes on a click outside, but not on one inside", async () => {
+                const wrapper = await mountWithOpenPopover();
+                await nextTask();
+
+                await click(wrapper.get(".links-popover").element);
+                expect(wrapper.find(".links-popover").exists()).toBe(true);
+                await nextTask();
+
+                await click(document.body);
+                expect(wrapper.find(".links-popover").exists()).toBe(false);
+            });
         });
     });
 
@@ -350,12 +315,12 @@ describe("ChatMessageCell", () => {
                 },
             ];
             const wrapper = mountCell(makeAssistantMessage({ suggestions }));
-            // ActionCard is stubbed by mountCell, so its own `.action-card` class never renders.
             expect(wrapper.find("action-card-stub").exists()).toBe(true);
         });
 
         it("does not render ActionCard when no suggestions", () => {
             const wrapper = mountCell(makeAssistantMessage());
+            expect(wrapper.find("action-card-stub").exists()).toBe(false);
             expect(wrapper.find(".action-card").exists()).toBe(false);
         });
 
@@ -367,56 +332,28 @@ describe("ChatMessageCell", () => {
                 confidence: "high",
                 priority: 1,
             };
-            const agentResponse = {
-                content: "test",
-                agent_type: "auto",
-                confidence: "high" as const,
-                suggestions: [],
-                metadata: {},
-            };
+            const agentResponse = makeAgentResponse();
             const message = makeAssistantMessage({
                 suggestions: [action],
                 agentResponse,
             });
-            const wrapper = mount(ChatMessageCell as any, {
-                propsData: {
-                    message,
-                    renderMarkdown: defaultRenderMarkdown,
-                    processingAction: false,
-                },
-                stubs: {
-                    FontAwesomeIcon: true,
-                },
-            });
-            await wrapper.find(".g-button").trigger("click");
+            // Keep the real ActionCard to exercise its button and the parent's event forwarding.
+            const wrapper = mountCell(message, { renderActionCard: true });
 
-            const emitted = wrapper.emitted("handle-action");
-            expect(emitted).toHaveLength(1);
-            expect(emitted![0]![0]).toEqual(action);
-            // Vue 3 wraps prop objects in a reactive proxy, so this is no longer the exact
-            // same object reference as `agentResponse` even though its contents are identical.
-            expect(emitted![0]![1]).toEqual(agentResponse);
+            await wrapper.get(".g-button").trigger("click");
+
+            expect(wrapper.emitted("handle-action")).toEqual([[action, agentResponse]]);
         });
     });
 
     describe("slots", () => {
         it("renders after-content slot", () => {
-            const wrapper = mount(ChatMessageCell as any, {
-                propsData: {
-                    message: makeAssistantMessage(),
-                    renderMarkdown: defaultRenderMarkdown,
-                    processingAction: false,
-                },
-                stubs: {
-                    FontAwesomeIcon: true,
-                    ActionCard: true,
-                },
-                slots: {
-                    "after-content": "<div class='custom-slot'>Extra content</div>",
-                },
+            const wrapper = mountCell(makeAssistantMessage(), {
+                afterContent: "<div class='custom-slot'>Extra content</div>",
             });
+
             expect(wrapper.find(".custom-slot").exists()).toBe(true);
-            expect(wrapper.find(".custom-slot").text()).toBe("Extra content");
+            expect(wrapper.get(".custom-slot").text()).toBe("Extra content");
         });
     });
 

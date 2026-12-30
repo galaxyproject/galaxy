@@ -1,100 +1,96 @@
-import { emittedArg, getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it } from "vitest";
+import { getLocalVue } from "@tests/vitest/helpers";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
 
 import ExportForm from "./ExportForm.vue";
 import FilesInput from "@/components/FilesDialog/FilesInput.vue";
 
-const localVue = getLocalVue(true);
+enableAutoUnmount(afterEach);
+
+const EXPORT_BUTTON = ".export-button";
+const NAME_INPUT = "#name";
+
+const NAME = "export.tar.gz";
+const DIRECTORY = "gxfiles://";
+
+type ExportFormWrapper = ReturnType<typeof mountExportForm>;
+
+function mountExportForm(props: { clearInputAfterExport?: boolean } = {}) {
+    return mount(ExportForm, {
+        props,
+        global: getLocalVue(true),
+    });
+}
+
+async function fillInputs(wrapper: ExportFormWrapper, inputs: { name?: string; directory?: string }) {
+    if (inputs.name !== undefined) {
+        await wrapper.get(NAME_INPUT).setValue(inputs.name);
+    }
+    if (inputs.directory !== undefined) {
+        await wrapper.getComponent(FilesInput).vm.$emit("update:modelValue", inputs.directory);
+    }
+}
+
+function exportButtonAriaDisabled(wrapper: ExportFormWrapper) {
+    return wrapper.get(EXPORT_BUTTON).attributes("aria-disabled");
+}
 
 describe("ExportForm.vue", () => {
-    let wrapper: any;
+    it.each([
+        { missing: "both inputs are", inputs: {} },
+        { missing: "the directory is", inputs: { name: NAME } },
+        { missing: "the name is", inputs: { directory: DIRECTORY } },
+    ])("disables export when $missing empty", async ({ inputs }) => {
+        const wrapper = mountExportForm();
 
-    beforeEach(async () => {
-        wrapper = mount(ExportForm as object, {
-            props: {},
-            global: localVue,
-        });
+        await fillInputs(wrapper, inputs);
+
+        expect(exportButtonAriaDisabled(wrapper)).toBe("true");
     });
 
-    it("should render a form with export button disabled because inputs are empty", async () => {
-        expectExportButtonDisabled();
+    it("enables export when the name and directory are both set", async () => {
+        const wrapper = mountExportForm();
+
+        await fillInputs(wrapper, { name: NAME, directory: DIRECTORY });
+
+        expect(exportButtonAriaDisabled(wrapper)).toBeUndefined();
     });
 
-    it("should render a form with export button disabled because directory is empty", async () => {
-        const newValue = "export.tar.gz";
-        await setNameInput(newValue);
+    it("renders the file name as a required GFormInput", () => {
+        const wrapper = mountExportForm();
 
-        expectExportButtonDisabled();
-    });
-
-    it("should render a form with export button disabled because name is empty", async () => {
-        const newValue = "gxfiles://";
-        await setDirectoryInput(newValue);
-
-        expectExportButtonDisabled();
-    });
-
-    it("should allow export when all inputs are defined", async () => {
-        await setNameInput("export.tar.gz");
-        await setDirectoryInput("gxfiles://");
-
-        expectExportButtonEnabled();
-    });
-
-    it("renders the file name as a required GFormInput", async () => {
-        const nameInput = wrapper.get("input#name");
+        const nameInput = wrapper.get(NAME_INPUT);
+        expect(nameInput.element.tagName).toBe("INPUT");
         expect(nameInput.classes()).toContain("g-form-input");
         expect(nameInput.attributes("required")).toBeDefined();
         expect(nameInput.attributes("placeholder")).toBe("Name");
     });
 
-    it("should localize button text", async () => {
-        const newLocal = wrapper.find(".export-button").text();
-        // Type assertion needed: custom matcher types not recognized with explicit vitest imports
-        (expect(newLocal) as any).toBeLocalizationOf("Export");
+    it("localizes the export button text", () => {
+        const wrapper = mountExportForm();
+
+        expect(wrapper.get(EXPORT_BUTTON).text()).toBeLocalizationOf("Export");
     });
 
-    it("should emit 'export' event with correct inputs on export button click", async () => {
-        await setNameInput("export.tar.gz");
-        await setDirectoryInput("gxfiles://");
-        expect(wrapper.emitted()).not.toHaveProperty("export");
+    it("emits the directory and name when export is clicked", async () => {
+        const wrapper = mountExportForm();
+        await fillInputs(wrapper, { name: NAME, directory: DIRECTORY });
+        expect(wrapper.emitted("export")).toBeUndefined();
 
-        await wrapper.find(".export-button").trigger("click");
+        await wrapper.get(EXPORT_BUTTON).trigger("click");
 
-        expect(wrapper.emitted()).toHaveProperty("export");
-        expect(emittedArg(wrapper, "export")).toBe("gxfiles://");
-        expect(wrapper.emitted("export")[0][1]).toBe("export.tar.gz");
+        expect(wrapper.emitted("export")).toEqual([[DIRECTORY, NAME]]);
     });
 
-    it("should clear the inputs (hence disabling export) after export when clearInputAfterExport is enabled", async () => {
-        await wrapper.setProps({
-            clearInputAfterExport: true,
-        });
-        await setNameInput("export.tar.gz");
-        await setDirectoryInput("gxfiles://");
+    it("clears the inputs, disabling export, after export when clearInputAfterExport is set", async () => {
+        const wrapper = mountExportForm({ clearInputAfterExport: true });
+        await fillInputs(wrapper, { name: NAME, directory: DIRECTORY });
 
-        await wrapper.find(".export-button").trigger("click");
+        await wrapper.get(EXPORT_BUTTON).trigger("click");
 
-        expectExportButtonDisabled();
+        expect(wrapper.emitted("export")).toEqual([[DIRECTORY, NAME]]);
+        expect((wrapper.get(NAME_INPUT).element as HTMLInputElement).value).toBe("");
+        expect(wrapper.getComponent(FilesInput).props("modelValue")).toBe("");
+        expect(exportButtonAriaDisabled(wrapper)).toBe("true");
     });
-
-    function expectExportButtonDisabled() {
-        expect(wrapper.find(".export-button").exists()).toBeTruthy();
-        expect(wrapper.find(".export-button").attributes("aria-disabled")).toBeTruthy();
-    }
-
-    function expectExportButtonEnabled() {
-        expect(wrapper.find(".export-button").exists()).toBeTruthy();
-        expect(wrapper.find(".export-button").attributes("aria-disabled")).toBeFalsy();
-    }
-
-    async function setNameInput(newValue: string) {
-        const nameInput = wrapper.find("#name");
-        await nameInput.setValue(newValue);
-    }
-
-    async function setDirectoryInput(newValue: string) {
-        await wrapper.findComponent(FilesInput).vm.$emit("update:modelValue", newValue);
-    }
 });

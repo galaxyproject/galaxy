@@ -6,37 +6,33 @@ import {
     makeLocalFileItem,
     makeRemoteFilesItem,
     makeUrlItem,
+    withUploadState,
 } from "@/composables/upload/testHelpers/uploadFixtures";
 import type { NewUploadItem, UploadStatus } from "@/composables/upload/uploadItemTypes";
 
 import { getFileStatusMessage, getUploadItemDisplayInfo, getUploadSummaryUi } from "./uploadProgressUi";
 
-function withState<T extends NewUploadItem>(item: T) {
-    return {
-        ...item,
-        id: "upload-1",
-        status: "queued" as const,
-        progress: 0,
-        createdAt: 0,
-        datasetIds: [] as string[],
-    };
-}
-
 describe("getUploadItemDisplayInfo sourceUrl", () => {
     it.each([
-        ["paste-links", withState(makeUrlItem())],
-        ["remote-files", withState(makeRemoteFilesItem())],
-    ])("exposes the URL for %s uploads", (_, item) => {
-        expect(getUploadItemDisplayInfo(item).sourceUrl).toBe("url" in item ? item.url : undefined);
+        ["paste-links", makeUrlItem({ url: "http://example.com/file.txt" }), "http://example.com/file.txt"],
+        ["remote-files", makeRemoteFilesItem({ url: "ftp://server/file.txt" }), "ftp://server/file.txt"],
+    ])("exposes the URL for %s uploads", (_mode, item, expectedUrl) => {
+        expect(getUploadItemDisplayInfo(withUploadState(item)).sourceUrl).toBe(expectedUrl);
     });
 
     it("omits the URL for local-file uploads", () => {
-        expect(getUploadItemDisplayInfo(withState(makeLocalFileItem())).sourceUrl).toBeUndefined();
+        expect(getUploadItemDisplayInfo(withUploadState(makeLocalFileItem())).sourceUrl).toBeUndefined();
+    });
+
+    it("omits the API URL of data-library uploads", () => {
+        const item = makeLibraryItem({ url: "/api/libraries/lib_1/datasets/ldda_1" });
+
+        expect(getUploadItemDisplayInfo(withUploadState(item)).sourceUrl).toBeUndefined();
     });
 });
 
-describe("getFileStatusMessage for imports from another Galaxy", () => {
-    const linkItem: NewUploadItem = {
+describe("getFileStatusMessage", () => {
+    const galaxyLinkItem: NewUploadItem = {
         uploadMode: "galaxy-link",
         name: "reads.bed",
         sourceHost: "usegalaxy.eu",
@@ -54,27 +50,17 @@ describe("getFileStatusMessage for imports from another Galaxy", () => {
         ["queued", "Starting the import from usegalaxy.eu"],
         ["processing", "Importing from usegalaxy.eu"],
         ["completed", "Imported from usegalaxy.eu"],
-    ] as const)("says what a %s import is doing", (status, message) => {
-        expect(getFileStatusMessage({ ...withState(linkItem), status })).toBe(message);
+    ] as const)("says what a %s import from another Galaxy is doing", (status, message) => {
+        expect(getFileStatusMessage(withUploadState(galaxyLinkItem, { status }))).toBe(message);
     });
-});
 
-describe("getFileStatusMessage while uploading", () => {
     it.each([
-        ["paste-links", withState(makeUrlItem())],
-        ["remote-files", withState(makeRemoteFilesItem())],
-    ])("does not claim a file transfer for %s imports", (_, item) => {
-        expect(getFileStatusMessage({ ...item, status: "uploading" })).toBe("Submitting import request");
-    });
-
-    it("reports a copy for data-library imports", () => {
-        expect(getFileStatusMessage({ ...withState(makeLibraryItem()), status: "uploading" })).toBe(
-            "Copying from library",
-        );
-    });
-
-    it("reports a file transfer for local-file uploads", () => {
-        expect(getFileStatusMessage({ ...withState(makeLocalFileItem()), status: "uploading" })).toBe("Uploading file");
+        ["Submitting import request", "paste-links", makeUrlItem()],
+        ["Submitting import request", "remote-files", makeRemoteFilesItem()],
+        ["Copying from library", "data-library", makeLibraryItem()],
+        ["Uploading file", "local-file", makeLocalFileItem()],
+    ])("says '%s' while a %s item is uploading", (message, _mode, item) => {
+        expect(getFileStatusMessage(withUploadState(item, { status: "uploading" }))).toBe(message);
     });
 });
 
@@ -101,7 +87,7 @@ describe("getUploadSummaryUi", () => {
     ];
 
     it.each(cases)("summarizes %j as %s", (statuses, label, countsLabel, ui) => {
-        const uploads = statuses.map((status) => ({ ...withState(makeLocalFileItem()), status }));
+        const uploads = statuses.map((status) => withUploadState(makeLocalFileItem(), { status }));
 
         expect(getUploadSummaryUi(uploads)).toMatchObject({ label, countsLabel, ...ui });
     });

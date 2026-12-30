@@ -1,10 +1,11 @@
+/* eslint-disable vue/one-component-per-file -- Each component is a minimal directive caller for a distinct scenario. */
 import { faGlobe } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { advanceToJustBeforeTooltipHoverDelay, advanceTooltipHoverDelay } from "@tests/vitest/tooltipTestUtils";
-import { mount } from "@vue/test-utils";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import purify from "dompurify";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { defineComponent, type DirectiveBinding, type RendererNode, type VNode } from "vue";
+import { defineComponent } from "vue";
 
 import { DEFAULT_TOOLTIP_HOVER_DELAY_MS } from "@/utils/tooltipTiming";
 
@@ -13,8 +14,7 @@ import { vGTooltip } from "./vGTooltip";
 import GDropdown from "@/components/BaseComponents/GDropdown.vue";
 import GDropdownItem from "@/components/BaseComponents/GDropdownItem.vue";
 
-// The directive hooks never read their vnode arguments.
-const unusedVNode = undefined as unknown as VNode<RendererNode, HTMLElement>;
+enableAutoUnmount(afterEach);
 
 describe("vGTooltip", () => {
     beforeEach(() => {
@@ -28,20 +28,16 @@ describe("vGTooltip", () => {
         document.body.innerHTML = "";
     });
 
-    function createTooltipTarget(title = "Tooltip text", modifiers: Record<string, boolean> = { hover: true }) {
-        const element = document.createElement("button");
-        element.setAttribute("title", title);
-        document.body.appendChild(element);
-
-        const binding = {
-            modifiers,
-            value: undefined,
-            arg: undefined,
-        } as unknown as DirectiveBinding<unknown>;
-
-        vGTooltip.mounted?.(element, binding, unusedVNode, null);
-
-        return element;
+    function createTooltipTarget(title = "Tooltip text", modifier: "hover" | "focus" = "hover") {
+        const wrapper = mount(
+            defineComponent({
+                directives: { "g-tooltip": vGTooltip },
+                props: { title: { type: String, required: true } },
+                template: `<button v-g-tooltip.${modifier} :title="title" />`,
+            }),
+            { props: { title }, attachTo: document.body },
+        );
+        return wrapper.element as HTMLButtonElement;
     }
 
     function getRenderedTooltip() {
@@ -99,7 +95,6 @@ describe("vGTooltip", () => {
             element.dispatchEvent(new Event("focusin"));
             expect(element.getAttribute("aria-label")).toBe(title);
             expect(getRenderedTooltip()?.textContent).toBe(title);
-            vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
         });
     });
 
@@ -114,8 +109,6 @@ describe("vGTooltip", () => {
 
         await advanceTooltipHoverDelay();
         expect(getRenderedTooltip()).not.toBeNull();
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     test("cancels delayed show when hover leaves early", async () => {
@@ -127,8 +120,6 @@ describe("vGTooltip", () => {
         await advanceTooltipHoverDelay(500);
 
         expect(getRenderedTooltip()).toBeNull();
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     test("suppresses native title during delayed hover and restores it on leave", async () => {
@@ -141,8 +132,6 @@ describe("vGTooltip", () => {
         element.dispatchEvent(new Event("mouseleave"));
 
         expect(element.getAttribute("title")).toBe("Native title");
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     test("shows immediately on focusin", () => {
@@ -150,8 +139,6 @@ describe("vGTooltip", () => {
 
         element.dispatchEvent(new Event("focusin"));
         expect(getRenderedTooltip()).not.toBeNull();
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     // happy-dom treats any focus as :focus-visible, so pointer focus is stubbed
@@ -168,8 +155,6 @@ describe("vGTooltip", () => {
 
         element.focus();
         expect(getRenderedTooltip()).not.toBeNull();
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     test("keeps a pending hover show when the hovered element takes pointer focus", async () => {
@@ -179,17 +164,13 @@ describe("vGTooltip", () => {
         focusWithPointer(element);
         await advanceTooltipHoverDelay(DEFAULT_TOOLTIP_HOVER_DELAY_MS);
         expect(getRenderedTooltip()).not.toBeNull();
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     test("shows a focus-only tooltip on pointer focus", () => {
-        const element = createTooltipTarget("Tooltip text", { focus: true });
+        const element = createTooltipTarget("Tooltip text", "focus");
 
         focusWithPointer(element);
         expect(getRenderedTooltip()).not.toBeNull();
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     test("stays visible when a plain button is clicked", () => {
@@ -198,8 +179,6 @@ describe("vGTooltip", () => {
         element.dispatchEvent(new Event("focusin"));
         element.dispatchEvent(new Event("click"));
         expect(getRenderedTooltip()).not.toBeNull();
-
-        vGTooltip.unmounted?.(element, bindingForCleanup(), unusedVNode, null);
     });
 
     test("describes visible text without replacing its accessible name", async () => {
@@ -261,7 +240,6 @@ describe("vGTooltip", () => {
         expect(wrapper.attributes("title")).toBeUndefined();
         // The <title> already names the icon through aria-labelledby.
         expect(wrapper.attributes("aria-label")).toBeUndefined();
-        wrapper.unmount();
     });
 
     test("shows a Font Awesome icon's title after it changes", async () => {
@@ -284,17 +262,16 @@ describe("vGTooltip", () => {
         wrapper.element.dispatchEvent(new Event("mouseenter"));
         await advanceTooltipHoverDelay(DEFAULT_TOOLTIP_HOVER_DELAY_MS);
         expect(getRenderedTooltip()?.textContent).toBe("Upload failed");
-        wrapper.unmount();
     });
 
     describe("with a controlled show value", () => {
         function mountControlled(show: boolean) {
             return mount(
-                {
+                defineComponent({
                     directives: { "g-tooltip": vGTooltip },
                     data: () => ({ show }),
                     template: `<div v-g-tooltip="{ title: 'Cannot connect', show }" />`,
-                } as object,
+                }),
                 { attachTo: document.body },
             );
         }
@@ -364,63 +341,62 @@ describe("vGTooltip", () => {
             await wrapper.setProps({ describedBy: "field-help field-error" });
             expect(wrapper.attributes("aria-describedby")).toBe(`field-help field-error ${tooltipId}`);
 
-            vGTooltip.unmounted?.(wrapper.element as HTMLElement, bindingForCleanup(), unusedVNode, null);
-            expect(wrapper.attributes("aria-describedby")).toBe("field-help field-error");
+            const input = wrapper.element;
             wrapper.unmount();
+            expect(input.getAttribute("aria-describedby")).toBe("field-help field-error");
         });
 
         test("keeps the description of a menu toggle", () => {
-            const host = document.createElement("div");
-            host.setAttribute("title", "More options");
-            const toggle = document.createElement("button");
-            toggle.setAttribute("aria-haspopup", "menu");
-            toggle.setAttribute("aria-describedby", "menu-help");
-            host.appendChild(toggle);
-            document.body.appendChild(host);
+            const wrapper = mount(
+                defineComponent({
+                    directives: { "g-tooltip": vGTooltip },
+                    template: `<div v-g-tooltip title="More options">
+                        <button aria-haspopup="menu" aria-describedby="menu-help" />
+                    </div>`,
+                }),
+                { attachTo: document.body },
+            );
+            const toggle = wrapper.get("button");
 
-            vGTooltip.mounted?.(host, bindingForCleanup(), unusedVNode, null);
-            expect(toggle.getAttribute("aria-describedby")).toMatch(/^menu-help g-tooltip-\d+$/);
-            expect(host.hasAttribute("aria-describedby")).toBe(false);
+            expect(toggle.attributes("aria-describedby")).toMatch(/^menu-help g-tooltip-\d+$/);
+            expect(wrapper.attributes("aria-describedby")).toBeUndefined();
 
-            vGTooltip.unmounted?.(host, bindingForCleanup(), unusedVNode, null);
-            expect(toggle.getAttribute("aria-describedby")).toBe("menu-help");
+            wrapper.unmount();
+            expect(toggle.attributes("aria-describedby")).toBe("menu-help");
         });
     });
 
     describe("on a menu button", () => {
         function createMenuTooltipTarget() {
-            const host = document.createElement("div");
-            host.setAttribute("title", "More options");
-            const toggle = document.createElement("button");
-            toggle.setAttribute("aria-haspopup", "menu");
-            toggle.setAttribute("aria-expanded", "false");
-            host.appendChild(toggle);
-            document.body.appendChild(host);
-
-            vGTooltip.mounted?.(host, bindingForCleanup(), unusedVNode, null);
-
-            return { host, toggle };
+            const wrapper = mount(
+                defineComponent({
+                    directives: { "g-tooltip": vGTooltip },
+                    template: `<div v-g-tooltip.hover title="More options">
+                        <button aria-haspopup="menu" aria-expanded="false" />
+                    </div>`,
+                }),
+                { attachTo: document.body },
+            );
+            return { host: wrapper.element, toggle: wrapper.get("button").element };
         }
 
         test("hides when the toggle is clicked", () => {
-            const { host, toggle } = createMenuTooltipTarget();
+            const { toggle } = createMenuTooltipTarget();
 
             toggle.dispatchEvent(new Event("focusin", { bubbles: true }));
             expect(getRenderedTooltip()).not.toBeNull();
 
             toggle.dispatchEvent(new Event("click", { bubbles: true }));
             expect(getRenderedTooltip()).toBeNull();
-
-            vGTooltip.unmounted?.(host, bindingForCleanup(), unusedVNode, null);
         });
 
         function mountDropdown(template: string) {
             return mount(
-                {
+                defineComponent({
                     components: { GDropdown, GDropdownItem },
                     directives: { "g-tooltip": vGTooltip },
                     template,
-                } as object,
+                }),
                 { attachTo: document.body },
             );
         }
@@ -456,9 +432,8 @@ describe("vGTooltip", () => {
             expect(toggle.attributes("aria-expanded")).toBe("true");
             expect(toggle.attributes("aria-label")).toBe("More options");
 
-            vGTooltip.unmounted?.(wrapper.element as HTMLElement, bindingForCleanup(), unusedVNode, null);
-            expect(toggle.attributes("aria-label")).toBeUndefined();
             wrapper.unmount();
+            expect(toggle.attributes("aria-label")).toBeUndefined();
         });
 
         test("links the description to the toggle instead of the element", async () => {
@@ -474,9 +449,8 @@ describe("vGTooltip", () => {
             await toggle.trigger("click");
             expect(toggle.attributes("aria-describedby")).toBe(describedBy);
 
-            vGTooltip.unmounted?.(wrapper.element as HTMLElement, bindingForCleanup(), unusedVNode, null);
-            expect(toggle.attributes("aria-describedby")).toBeUndefined();
             wrapper.unmount();
+            expect(toggle.attributes("aria-describedby")).toBeUndefined();
         });
 
         test("keeps the name of a toggle with text or its own label", () => {
@@ -500,16 +474,6 @@ describe("vGTooltip", () => {
 
             toggle.dispatchEvent(new Event("focusin", { bubbles: true }));
             expect(getRenderedTooltip()).toBeNull();
-
-            vGTooltip.unmounted?.(host, bindingForCleanup(), unusedVNode, null);
         });
     });
 });
-
-function bindingForCleanup() {
-    return {
-        modifiers: { hover: true },
-        value: undefined,
-        arg: undefined,
-    } as unknown as DirectiveBinding<unknown>;
-}

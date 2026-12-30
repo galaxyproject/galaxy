@@ -11,3 +11,7 @@
 *.json
 *.yml
 *.yaml
+# Copied from msw by `msw init`; keep it identical to msw's file
+.storybook/public
+# `pnpm build-storybook` output
+storybook-static

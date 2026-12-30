@@ -1,56 +1,45 @@
-import { createTestingPinia } from "@pinia/testing";
 import { getLocalVue } from "@tests/vitest/helpers";
-import { shallowMount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { enableAutoUnmount, shallowMount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { setMockConfig } from "@/composables/__mocks__/config";
+import { resetMockConfig, setMockConfig } from "@/composables/__mocks__/config";
 
 import Register from "./Register.vue";
 import RegisterForm from "@/components/Register/RegisterForm.vue";
 
-const localVue = getLocalVue(true);
-
 vi.mock("@/app/index", () => ({
     getGalaxyInstance: vi.fn(() => ({ session_csrf_token: "session_csrf_token" })),
 }));
-
 vi.mock("@/composables/config");
 
-beforeEach(() => {
-    setMockConfig({
-        allow_local_account_creation: true,
-        enable_oidc: true,
-        mailing_join_addr: "mailing_join_addr",
-        prefer_oidc_login: true,
-        registration_warning_message: "registration_warning_message",
-        server_mail_configured: true,
-        show_welcome_with_login: true,
-        terms_url: "terms_url",
-        welcome_url: "welcome_url",
-    });
-});
-
-function shallowMountRegister() {
-    const pinia = createTestingPinia({ createSpy: vi.fn });
-
-    return shallowMount(Register as object, {
-        global: localVue,
-        pinia,
-    });
-}
+enableAutoUnmount(afterEach);
+afterEach(resetMockConfig);
 
 describe("Register", () => {
-    it("Register component prop matching", async () => {
-        const wrapper = shallowMountRegister();
+    it("passes the session token and registration configuration to the form", () => {
+        const oidc = { keycloak: { label: "Keycloak" } };
+        setMockConfig({
+            disable_local_accounts: true,
+            enable_oidc: true,
+            mailing_join_addr: "mailing_join_addr",
+            oidc,
+            prefer_oidc_login: true,
+            registration_warning_message: "registration_warning_message",
+            server_mail_configured: true,
+            terms_url: "terms_url",
+        });
+        const wrapper = shallowMount(Register, { global: getLocalVue(true) });
 
-        const props = wrapper.findComponent(RegisterForm).props();
-
-        expect(props.sessionCsrfToken).toBe("session_csrf_token");
-        expect(props.enableOidc).toBe(true);
-        expect(props.mailingJoinAddr).toBe("mailing_join_addr");
-        expect(props.preferOidcLogin).toBe(true);
-        expect(props.serverMailConfigured).toBe(true);
-        expect(props.registrationWarningMessage).toBe("registration_warning_message");
-        expect(props.termsUrl).toBe("terms_url");
+        expect(wrapper.getComponent(RegisterForm).props()).toMatchObject({
+            sessionCsrfToken: "session_csrf_token",
+            disableLocalAccounts: true,
+            enableOidc: true,
+            mailingJoinAddr: "mailing_join_addr",
+            oidcIdps: oidc,
+            preferOidcLogin: true,
+            serverMailConfigured: true,
+            registrationWarningMessage: "registration_warning_message",
+            termsUrl: "terms_url",
+        });
     });
 });

@@ -1,8 +1,8 @@
-import { flushPromises, mount } from "@vue/test-utils"
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils"
 import { createPinia, setActivePinia } from "pinia"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useAuthStore } from "@/stores"
+import { createMemoryRouter } from "@/test-utils"
 import ShedToolbar from "./ShedToolbar.vue"
 
 async function mountToolbar(user: Record<string, unknown> | null, path = "/") {
@@ -10,10 +10,7 @@ async function mountToolbar(user: Record<string, unknown> | null, path = "/") {
     vi.spyOn(authStore, "setup").mockResolvedValue(undefined)
     const logout = vi.spyOn(authStore, "logout").mockResolvedValue(undefined)
     authStore.user = user
-    const router = createRouter({
-        history: createMemoryHistory(),
-        routes: [{ path: "/:any(.*)*", component: { template: "<div />" } }],
-    })
+    const router = createMemoryRouter()
     await router.push(path)
     const wrapper = mount(ShedToolbar, {
         props: { title: "Tool Shed" },
@@ -31,6 +28,8 @@ function menuLinks(wrapper: Awaited<ReturnType<typeof mountToolbar>>["wrapper"],
     const menu = wrapper.get(`#${toggle.attributes("aria-controls")}`)
     return menu.findAll("a").map((link) => link.attributes("href"))
 }
+
+enableAutoUnmount(afterEach)
 
 describe("ShedToolbar", () => {
     beforeEach(() => {
@@ -64,29 +63,23 @@ describe("ShedToolbar", () => {
         )
     })
 
-    it("does not redirect back to the auth pages", async () => {
-        for (const path of [
-            "/login",
-            "/register",
-            "/login_success",
-            "/user/forgot_password",
-            "/user/reset_password?token=abc",
-        ]) {
+    it.each(["/login", "/register", "/login_success", "/user/forgot_password", "/user/reset_password?token=abc"])(
+        "does not redirect back to the auth page %s",
+        async (path) => {
             const { wrapper } = await mountToolbar(null, path)
 
             expect(wrapper.get(".toolbar-login").attributes("href")).toBe("/login")
-            wrapper.unmount()
-        }
-    })
+        },
+    )
 
-    it("keeps the pending return path on the login and register pages", async () => {
-        for (const path of ["/login?redirect=%2Fhelp", "/register?redirect=%2Fhelp"]) {
+    it.each(["/login?redirect=%2Fhelp", "/register?redirect=%2Fhelp"])(
+        "keeps the pending return path on %s",
+        async (path) => {
             const { wrapper } = await mountToolbar(null, path)
 
             expect(wrapper.get(".toolbar-login").attributes("href")).toBe("/login?redirect=%2Fhelp")
-            wrapper.unmount()
-        }
-    })
+        },
+    )
 
     it("shows the user's menu and logs out from the toolbar", async () => {
         const { wrapper, logout } = await mountToolbar({ username: "bob", is_admin: false })
