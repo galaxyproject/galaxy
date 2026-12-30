@@ -3212,14 +3212,20 @@ source = { editable = "packages/test_base" }
 dependencies = [
     { name = "bioblend" },
     { name = "cwltest" },
+    { name = "galaxy-schema" },
     { name = "galaxy-tool-util" },
+    { name = "galaxy-tool-util-models" },
     { name = "galaxy-util" },
     { name = "gxformat2" },
     { name = "jsonschema" },
+    { name = "pydantic" },
     { name = "pytest" },
     { name = "pytest-celery" },
     { name = "pyyaml" },
+    { name = "referencing" },
     { name = "requests" },
+    { name = "rocrate" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -3231,15 +3237,21 @@ test = [
 requires-dist = [
     { name = "bioblend" },
     { name = "cwltest", specifier = ">=2.5.20240906231108" },
+    { name = "galaxy-schema", editable = "packages/schema" },
     { name = "galaxy-tool-util", editable = "packages/tool_util" },
+    { name = "galaxy-tool-util-models", editable = "packages/tool_util_models" },
     { name = "galaxy-util", editable = "packages/util" },
     { name = "gxformat2", specifier = ">=0.30.0" },
     { name = "jsonschema" },
+    { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pytest" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pytest-celery" },
     { name = "pyyaml" },
+    { name = "referencing" },
     { name = "requests" },
+    { name = "rocrate", specifier = "<0.15.0" },
+    { name = "typing-extensions" },
 ]
 provides-extras = ["test"]
 
@@ -3283,6 +3295,7 @@ version = "26.2.0rc1"
 source = { editable = "packages/test_selenium" }
 dependencies = [
     { name = "galaxy-data" },
+    { name = "galaxy-schema" },
     { name = "galaxy-selenium" },
     { name = "galaxy-test-base" },
     { name = "galaxy-tool-util" },
@@ -3305,6 +3318,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "galaxy-data", editable = "packages/data" },
+    { name = "galaxy-schema", editable = "packages/schema" },
     { name = "galaxy-selenium", editable = "packages/selenium" },
     { name = "galaxy-test-base", editable = "packages/test_base" },
     { name = "galaxy-test-driver", marker = "extra == 'driver'", editable = "packages/test_driver" },
