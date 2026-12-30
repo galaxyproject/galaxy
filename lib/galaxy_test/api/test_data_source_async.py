@@ -27,18 +27,18 @@ class TestDataSourceAsyncMessages(ApiTestCase):
         response = self._async("<b>unknown")
         self._assert_plain_text_message(response, "Tool with id <b>unknown not found")
 
-    @skip_without_tool("test_data_source")
+    @skip_without_tool("test_data_source_async")
     def test_unknown_dataset_message_is_plain_text(self):
-        response = self._async("test_data_source/2147483647/secret", STATUS="OK", URL="https://example.org/data")
+        response = self._async("test_data_source_async/2147483647/secret", STATUS="OK", URL="https://example.org/data")
         self._assert_plain_text_message(response, "Data 2147483647 does not exist or has already been deleted")
 
     @requires_admin
-    @skip_without_tool("test_data_source")
-    def test_finished_dataset_message_is_plain_text(self, history_id):
+    @skip_without_tool("test_data_source_async")
+    def test_wrong_secret_message_is_plain_text(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         # the data source callback takes the unencoded dataset id
         dataset_id = self._get(f"configuration/decode/{dataset['id']}", admin=True).json()["decoded_id"]
-        response = self._async(f"test_data_source/{dataset_id}/secret", STATUS="OK", URL="https://example.org/data")
-        self._assert_plain_text_message(
-            response, f"Data {dataset_id} has finished processing before job could be completed"
+        response = self._async(
+            f"test_data_source_async/{dataset_id}/secret", STATUS="OK", URL="https://example.org/data"
         )
+        self._assert_plain_text_message(response, f"You do not have permission to alter data {dataset_id}.")
