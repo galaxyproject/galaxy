@@ -47,7 +47,7 @@ const emit = defineEmits<{
 const entryPointStore = useEntryPointStore();
 const errorMessage = ref("");
 
-const editButtonTitle = computed(() => (editDisabled.value ? "This dataset is not yet editable." : "Edit attributes"));
+const editButtonTitle = computed(() => (editDisabled.value ? "This dataset is not yet editable." : "Edit"));
 const editDisabled = computed(() =>
     ["discarded", "new", "upload", "queued", "running", "waiting"].includes(props.state),
 );

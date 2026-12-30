@@ -209,7 +209,7 @@ export default {
     format: "Format",
     database: "Datenbank",
     // ---- hda-edit
-    "Edit attributes": "Attribute bearbeiten",
+    Edit: "Bearbeiten",
     "Cannot edit attributes of datasets removed from disk":
         "Attribute von Datensätzen, die von der Festplatte entfernt wurden, können nicht bearbeitet werden",
     "Undelete dataset to edit attributes": "Zum Bearbeiten von Attributen den Datensatz wiederherstellen",

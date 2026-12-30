@@ -539,6 +539,26 @@ class TestHistoryContentsApi(ApiTestCase):
         assert columns_response.json()["data"] == [["y"]]
 
     @requires_new_user
+    def test_set_edit_changes_visibility_only_when_given(self):
+        email = "visibility-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+        edit = {"dataset_id": hda["id"], "operation": "attributes", "name": "edited", "info": "", "dbkey": "?"}
+
+        def visible_after(**changes):
+            with self._browser_session(email) as session:
+                response = session.put(urllib.parse.urljoin(self.url, "dataset/set_edit"), json={**edit, **changes})
+                self._assert_status_code_is(response, 200)
+            with self._different_user(email):
+                return self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])["visible"]
+
+        assert visible_after() is True
+        assert visible_after(visible=False) is False
+        assert visible_after() is False
+        assert visible_after(visible=True) is True
+
+    @requires_new_user
     def test_edit_form_only_editable_from_anonymous_owner_session(self):
         with self._different_user(anon=True):
             history_id = self._get(urllib.parse.urljoin(self.url, "history/current_history_json")).json()["id"]

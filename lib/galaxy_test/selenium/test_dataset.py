@@ -26,12 +26,12 @@ class TestDataset(SeleniumTestCase):
         return after_latest_history_item
 
     def _click_and_assert_success_alert(self, button):
-        """Click an Edit Dataset Attributes ``button`` and assert its alert reports success."""
+        """Click a dataset edit view ``button`` and assert its alert reports success."""
         button.wait_for_and_click()
         self._assert_success_alert()
 
     def _assert_success_alert(self) -> str:
-        """Assert the Edit Dataset Attributes alert reports success and return its text."""
+        """Assert the dataset edit view alert reports success and return its text."""
         alert = self.components.edit_dataset_attributes.alert
         text = alert.wait_for_text()
         assert alert.has_class("alert-success"), text
@@ -142,6 +142,32 @@ class TestDataset(SeleniumTestCase):
 
         assert annotation_component.wait_for_value() == TEST_ANNOTATION
         assert info_component.wait_for_value() == TEST_INFO
+
+    @selenium_test
+    @managed_history
+    def test_history_dataset_hide_and_unhide_from_edit_view(self):
+        history_id = self.current_history_id()
+        hda = self.dataset_populator.new_dataset(history_id, content="1\n", wait=True)
+        hid = hda["hid"]
+        self.home()
+        self.history_panel_wait_for_hid_ok(hid)
+        self.history_panel_item_edit(hid=hid)
+        edit_form = self.components.edit_dataset_attributes
+        assert edit_form.visible_switch.wait_for_visible().is_selected()
+        self.screenshot("dataset_edit_visible")
+
+        edit_form.visible_switch.wait_for_and_click()
+        self._click_and_assert_success_alert(edit_form.save_button)
+        self.history_panel_wait_for_hid_hidden(hid)
+        assert not edit_form.visible_switch.wait_for_visible().is_selected()
+        assert not self.dataset_populator.get_history_dataset_details(history_id, hid=hid)["visible"]
+        self.screenshot("dataset_edit_hidden")
+
+        edit_form.visible_switch.wait_for_and_click()
+        self._click_and_assert_success_alert(edit_form.save_button)
+        self.history_panel_wait_for_hid_visible(hid)
+        assert edit_form.visible_switch.wait_for_visible().is_selected()
+        assert self.dataset_populator.get_history_dataset_details(history_id, hid=hid)["visible"]
 
     @selenium_test
     @managed_history

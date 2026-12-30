@@ -172,7 +172,7 @@ export default {
     format: "格式",
     database: "資料庫",
     // ---- hda-edit
-    "Edit attributes": "編輯屬性",
+    Edit: "編輯",
     "Cannot edit attributes of datasets removed from disk": "無法編輯已從磁碟中移除的資料集的屬性",
     "Undelete dataset to edit attributes": "取消刪除資料集以編輯屬性",
     "This dataset must finish uploading before it can be edited": "此資料集必須完成上傳後才能編輯",
@@ -248,7 +248,7 @@ export default {
     Permissions: "權限",
     Datatypes: "資料類型",
     Convert: "轉換",
-    Attributes: "屬性",
+    General: "一般",
     // ---------------------------------------------------------------------------- dataset-li-edit
     Visualization: "視覺化",
     // ---------------------------------------------------------------------------- library-dataset-view

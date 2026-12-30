@@ -957,7 +957,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.edit_dataset_attributes.save_button.wait_for_and_click()
 
     def edit_dataset_attribute_fields(self) -> list[FormField]:
-        """On the dataset edit view, return the Attributes tab's visible fields."""
+        """On the dataset edit view, return the General tab's visible fields."""
         edit = self.components.edit_dataset_attributes
         edit.name_input.wait_for_visible()
         return [
@@ -3542,7 +3542,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.edit_dataset_attributes._.wait_for_visible()
 
     def history_panel_collection_edit(self, hid: int):
-        """Open collection ``hid``'s Edit Collection Attributes view (its pencil)."""
+        """Open collection ``hid``'s Edit Collection view (its pencil)."""
         self.history_panel_item_component(hid=hid).edit_button.wait_for_and_click()
         edit = self.components.edit_collection_attributes
         edit.attributes_tab.wait_for_visible()

@@ -181,7 +181,7 @@ export const root = {
     database: false,
 
     // ---- hda-edit
-    "Edit attributes": false,
+    Edit: false,
     "Cannot edit attributes of datasets removed from disk": false,
     "Undelete dataset to edit attributes": false,
     "This dataset must finish uploading before it can be edited": false,
@@ -268,7 +268,7 @@ export const root = {
     Permissions: false,
     Datatypes: false,
     Convert: false,
-    Attributes: false,
+    General: false,
     // ---------------------------------------------------------------------------- dataset-li-edit
     Visualization: false,
     // ---------------------------------------------------------------------------- library-dataset-view

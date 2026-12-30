@@ -433,7 +433,7 @@ describe("DatasetView", () => {
             const wrapper = await mountDatasetView("preview", { dataset: detailedDataset });
 
             const editTab = wrapper.find(".dataset-edit-tab");
-            expect(editTab.attributes("title")).toBe("Edit dataset attributes and metadata");
+            expect(editTab.attributes("title")).toBe("Edit name, metadata, datatype and permissions");
             expect(editTab.find(".nav-link").attributes("disabled")).not.toBe("true");
             expect(wrapper.find("[data-label='Database/Build']").element.tagName).toBe("A");
         });

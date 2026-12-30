@@ -7,6 +7,7 @@ import { computed, ref, watch } from "vue";
 
 import { GalaxyApi } from "@/api";
 import { updateContentFields } from "@/components/History/model/queries";
+import { refreshHistoryItem } from "@/components/History/model/refreshItem";
 import { DatatypesProvider, DbKeyProvider, SuitableConvertersProvider } from "@/components/providers";
 import { useConfig } from "@/composables/config";
 import { useDetailedCollection } from "@/composables/datasetCollections";
@@ -25,6 +26,7 @@ import DatabaseEditTab from "@/components/Collections/common/DatabaseEditTab.vue
 import SuitableConvertersTab from "@/components/Collections/common/SuitableConvertersTab.vue";
 import Heading from "@/components/Common/Heading.vue";
 import FormDisplay from "@/components/Form/FormDisplay.vue";
+import VisibilityInput from "@/components/History/Content/VisibilityInput.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
 interface Props {
@@ -39,8 +41,13 @@ const collectionAttributesStore = useCollectionAttributesStore();
 const historyStore = useHistoryStore();
 const { currentHistoryId } = storeToRefs(historyStore);
 
-const { collection, collectionLoadError } = useDetailedCollection(props);
+const { collection, collectionLoadError, collectionStore } = useDetailedCollection(props);
 
+/** Unlike `collection`, stays set while a history update has the details loading again. */
+const collectionSummary = computed(() => collectionStore.getCollection(props.collectionId));
+
+/** Set only while the user has an unsaved choice. */
+const visible = ref<boolean>();
 const jobError = ref(null);
 const errorMessage = ref("");
 const infoMessage = ref("");
@@ -185,7 +192,8 @@ function onAttribute(data: Record<string, any>) {
 }
 
 async function saveAttrs() {
-    if (collection.value && attributesInputs.value) {
+    const item = collectionSummary.value;
+    if (item && attributesInputs.value) {
         const updatedAttrs = attributesInputs.value.reduce(
             (acc, input) => {
                 acc[input.name] = input.value;
@@ -194,11 +202,17 @@ async function saveAttrs() {
             {} as Record<string, any>,
         );
         try {
-            await updateContentFields(collection.value, updatedAttrs);
+            const changes = { visible: visible.value };
+            await updateContentFields(item, { ...updatedAttrs, ...changes });
 
-            successMessage.value = "Attributes updated successfully.";
+            successMessage.value = "Collection updated successfully.";
+            refreshHistoryItem(item, changes);
+            // The switch may have been used again while saving
+            if (visible.value === changes.visible) {
+                visible.value = undefined;
+            }
         } catch (err) {
-            errorMessage.value = errorMessageAsString(err, "Unable to update attributes.");
+            errorMessage.value = errorMessageAsString(err, "Unable to update the collection.");
         }
     }
 }
@@ -206,8 +220,8 @@ async function saveAttrs() {
 
 <template>
     <div aria-labelledby="collection-edit-view-heading">
-        <Heading id="dataset-attributes-heading" h1 separator inline size="lg">
-            {{ localize("Edit Collection Attributes") }}
+        <Heading id="collection-edit-view-heading" h1 separator inline size="lg">
+            {{ localize("Edit Collection") }}
         </Heading>
 
         <GAlert v-if="infoMessage" show variant="info" dismissible>
@@ -225,7 +239,7 @@ async function saveAttrs() {
             <GTab title-link-class="collection-edit-attributes-nav" @click="updateInfoMessage('')">
                 <template v-slot:title>
                     <FontAwesomeIcon :icon="faBars" class="mr-1" />
-                    {{ localize("Attributes") }}
+                    {{ localize("General") }}
                 </template>
 
                 <FormDisplay
@@ -233,6 +247,8 @@ async function saveAttrs() {
                     :key="collectionChangeKey"
                     :inputs="attributesInputs"
                     @onChange="onAttribute" />
+
+                <VisibilityInput v-if="collectionSummary" v-model="visible" :item="collectionSummary" />
 
                 <div class="mt-2">
                     <GButton id="dataset-attributes-default-save" color="blue" @click="saveAttrs">

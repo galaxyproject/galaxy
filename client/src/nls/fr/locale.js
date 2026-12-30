@@ -182,7 +182,7 @@ export default {
     database: "génome de référence",
 
     // ---- hda-edit
-    "Edit attributes": "Editer les attributs",
+    Edit: "Modifier",
     "Cannot edit attributes of datasets removed from disk":
         "Impossible d'éditer les attributs de jeux de données effacés du disque",
     "Undelete dataset to edit attributes": "Restaurer le jeu de données pour en éditer les attributs",
@@ -259,7 +259,6 @@ export default {
     "Convert the datatype to a new format.": "Convertir le format de données",
     "Save attributes of the dataset.": "Sauvegarder les attributs du jeu de données",
     "Change data type": "Changer le format de données",
-    "Edit Dataset Attributes": "Modifier les attributs du jeu de données",
     "Save permissions": "Sauvegarder les permissions",
     "Manage dataset permissions": "Gérer les permissions sur les jeux de données",
     "Change datatype": "Changer le format de données",
@@ -269,7 +268,7 @@ export default {
     Permissions: "Permissions",
     Datatypes: "Formats de données",
     Convert: "Conversion",
-    Attributes: "Attributs",
+    General: "Général",
     // ---------------------------------------------------------------------------- dataset-li-edit
     Visualization: "Visualisation",
     // ---------------------------------------------------------------------------- library-dataset-view
