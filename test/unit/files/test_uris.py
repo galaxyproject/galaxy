@@ -12,6 +12,7 @@ from galaxy.exceptions import (
     RequestParameterInvalidException,
 )
 from galaxy.files.uris import (
+    resolve_allowed_addresses,
     validate_non_local,
     validate_uri_access,
     ValidatingHTTPHandler,
@@ -30,6 +31,7 @@ from galaxy.util.unittest_utils.local_hosts import (
 LOOPBACK = ipaddress.ip_address("127.0.0.1")
 LOOPBACK_NET = ipaddress.ip_network("127.0.0.0/24")
 TEN_NET = ipaddress.ip_network("10.0.0.0/8")
+SHARED_NET = ipaddress.ip_network("100.64.0.0/10")
 
 
 @pytest.mark.usefixtures("fake_public_dns")
@@ -66,6 +68,8 @@ def test_validate_non_local_public_host_passes(url):
         " http://127.0.0.1/",
         "HTTP://127.0.0.1/",
         "HtTpS://127.0.0.1/",
+        "http://100.64.0.1/",
+        "http://100.127.255.254:8080/x",
     ],
 )
 def test_validate_non_local_private_address_rejected(url):
@@ -83,6 +87,7 @@ def test_validate_non_local_private_address_rejected(url):
         ("http://user:pw@127.0.0.1/", [LOOPBACK_NET]),
         ("http://10.1.2.3/", [TEN_NET]),
         ("http://10.1.2.3/", [LOOPBACK, TEN_NET]),
+        ("http://100.64.0.1/", [SHARED_NET]),
     ],
 )
 def test_validate_non_local_allowlisted_private_address_passes(url, allowlist):
@@ -95,6 +100,7 @@ def test_validate_non_local_allowlisted_private_address_passes(url, allowlist):
     [
         ("http://10.1.2.3/", [LOOPBACK, LOOPBACK_NET]),
         ("http://127.0.0.1/", [TEN_NET]),
+        ("http://100.64.0.1/", [TEN_NET]),
     ],
 )
 def test_validate_non_local_private_address_outside_allowlist_rejected(url, allowlist):
@@ -239,6 +245,13 @@ def test_validating_session_connects_only_to_checked_address(fake_dns: FakeDns, 
         with pytest.raises(ConfigDoesNotAllowException):
             session.get(local_http_server.url("changing.example"), timeout=5)
     assert not local_http_server.requests
+
+
+@pytest.mark.parametrize("address", ["100.64.0.1", "::ffff:100.64.0.1", "::ffff:10.1.2.3"])
+def test_resolve_allowed_addresses_refuses_host_with_a_local_address(address: str, fake_dns: FakeDns):
+    fake_dns.set("local.example", [address])
+    with pytest.raises(ConfigDoesNotAllowException):
+        resolve_allowed_addresses("local.example", 80, [])
 
 
 def test_validating_session_refuses_host_with_a_private_address_among_others(
