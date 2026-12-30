@@ -679,7 +679,7 @@ steps:
 
     @selenium_test
     def test_multiple_integer_parameter_connections(self):
-        name = self.open_in_workflow_editor("""
+        self.open_in_workflow_editor("""
 class: GalaxyWorkflow
 inputs:
   input: data
@@ -715,10 +715,7 @@ steps:
         self.screenshot("workflow_editor_multiple_integer_parameter_multiple_column_connection")
         self.assert_workflow_has_changes_and_save()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         assert json.loads(steps["columns"]["tool_state"])["multiple"] is True
         assert steps["multiple_columns"]["input_connections"]["col"]["id"] == steps["columns"]["id"]
         assert "inttest" not in steps["single_integer"]["input_connections"]
@@ -751,10 +748,7 @@ steps: {}
         self.screenshot("workflow_editor_multiple_integer_parameter_list_default")
         self.save_after_node_form_changes()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         tool_state = json.loads(steps["columns"]["tool_state"])
         assert tool_state["multiple"] is True
         assert tool_state["default"] == [1, 2]
@@ -806,10 +800,7 @@ steps: {{}}
         self.screenshot(f"workflow_editor_multiple_{parameter_type}_parameter_range_list_default")
         self.save_after_node_form_changes()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         tool_state = json.loads(steps[label]["tool_state"])
         assert tool_state["multiple"] is True
         assert tool_state["default"] == defaults
@@ -885,10 +876,7 @@ steps:
         self.screenshot("workflow_editor_multiple_text_parameter_multi_select_connection")
         self.assert_workflow_has_changes_and_save()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         tool_state = json.loads(steps["options"]["tool_state"])
         assert tool_state["multiple"] is True
         assert tool_state["default"] == ["--ex1,ex2", "--ex3"]
@@ -1108,6 +1096,10 @@ steps:
             "nested": {},
             "cat's downstream": {"input1": ("nested", "it's a \\ output")},
         }
+
+    def _saved_steps_by_label(self) -> dict[str, dict[str, Any]]:
+        """Map each saved step's label to the step."""
+        return {step["label"]: step for step in self._download_current_workflow()["steps"].values()}
 
     def _saved_step_connections_by_label(self) -> dict[str, dict[str, tuple[str, str]]]:
         """Map each saved step's label to its input connections."""
