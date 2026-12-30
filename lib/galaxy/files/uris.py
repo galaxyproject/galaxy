@@ -7,10 +7,14 @@ import sys
 import tempfile
 import urllib.request
 from functools import partial
-from typing import Optional
+from typing import (
+    Iterable,
+    Optional,
+)
 from urllib.parse import (
     unquote,
     urlparse,
+    urlsplit,
 )
 
 import requests
@@ -26,13 +30,16 @@ from urllib3.connectionpool import (
 )
 from urllib3.exceptions import (
     ConnectTimeoutError,
+    LocationParseError,
     NewConnectionError,
 )
+from urllib3.util import parse_url
 from urllib3.util.connection import create_connection
 
 from galaxy.exceptions import (
     AdminRequiredException,
     ConfigDoesNotAllowException,
+    MessageException,
     RequestParameterInvalidException,
 )
 from galaxy.files import (
@@ -116,6 +123,42 @@ def split_port(parsed_url: str, url: str) -> tuple[str, int]:
         return (parsed_url, port)
     except Exception:
         raise RequestParameterInvalidException(f"Could not verify url '{url}'.")
+
+
+def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllowedListEntryT], label: str) -> None:
+    """Refuse URLs or host names (``host``, ``host:port`` or ``host/path``) that resolve to this server's own network.
+
+    An empty address is left to the caller, for whom it can mean the default server of a service. Any other
+    address has to name a host.
+    """
+    for address in addresses:
+        address = address.strip()
+        if not address:
+            continue
+        try:
+            hosts = {str(ipaddress.ip_address(address.strip("[]")))}
+        except ValueError:
+            url = address if "://" in address else f"//{address}"
+            # urlsplit and urllib3 (used by requests) disagree on URLs like http://a\@b/, so check both
+            hosts = {urlsplit(url).hostname or ""}
+            try:
+                hosts.add(parse_url(url).host or "")
+            except LocationParseError:
+                raise RequestParameterInvalidException(f"Could not verify the address '{address}'.")
+        hosts.discard("")
+        if not hosts:
+            raise RequestParameterInvalidException(f"Could not find a host in '{address}', the address of {label}.")
+        for host in hosts:
+            host = host.strip("[]")
+            try:
+                resolve_allowed_addresses(host, None, ip_allowlist)
+            except ConfigDoesNotAllowException as e:
+                raise ConfigDoesNotAllowException(
+                    f"{label} points to {host}, an address on this server's own network. An administrator can allow "
+                    "it by adding its IP address to fetch_url_allowlist, which applies to every URL Galaxy fetches."
+                ) from e
+            except (OSError, UnicodeError) as e:
+                raise MessageException(f"Could not find {host}, the address of {label}.") from e
 
 
 def _host_matches_requests(host: str, url: str) -> bool:
