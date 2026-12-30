@@ -11,7 +11,7 @@ const isDragging = ref(false);
 const { rawValue, jaggedDataWarning, table } = useTableSummary();
 
 watch(table, (newValue: string[][]) => {
-    emit("onChange", table.value);
+    emit("onChange", table.value, rawValue.value);
 });
 
 const handleDrop = (event: DragEvent) => {

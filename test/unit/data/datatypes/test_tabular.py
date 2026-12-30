@@ -18,6 +18,7 @@ from galaxy.datatypes.tabular import (
     GeoCSV,
     MAX_DATA_LINES,
     Pileup,
+    Sam,
     Tabular,
     TSV,
 )
@@ -409,3 +410,16 @@ def test_geocsv_sniff_header_with_spaces(tmp_path, header, is_geocsv):
     path = tmp_path / "test.csv"
     path.write_text(f"{header}\n37.7, -122.4\n")
     assert GeoCSV().sniff(str(path)) is is_geocsv
+
+
+def test_sam_merge_keeps_first_header_and_all_reads(tmp_path):
+    header = "@HD\tVN:1.6\n@SQ\tSN:ref\tLN:100\n"
+    reads = [f"read{i}\t0\tref\t{i}\t60\t4M\t*\t0\t0\tACGT\tIIII\n" for i in range(1, 4)]
+    split_files = []
+    for i, read in enumerate(reads):
+        split_file = tmp_path / f"part{i}.sam"
+        split_file.write_text(header + read)
+        split_files.append(str(split_file))
+    output_file = tmp_path / "merged.sam"
+    Sam.merge(split_files, str(output_file))
+    assert output_file.read_text() == header + "".join(reads)

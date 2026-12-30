@@ -10,7 +10,11 @@ const emit = defineEmits(["onFileUpload"]);
 const fileInputRef = ref<HTMLInputElement>();
 
 function browse() {
-    fileInputRef.value?.click();
+    if (fileInputRef.value) {
+        // Without this, choosing the same file again after editing it fires no change event.
+        fileInputRef.value.value = "";
+        fileInputRef.value.click();
+    }
 }
 
 function onFileUpload(event: Event) {

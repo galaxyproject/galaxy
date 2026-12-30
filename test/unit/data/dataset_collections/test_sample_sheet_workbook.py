@@ -1,7 +1,9 @@
 import base64
 import os
+from datetime import datetime
 
 import pytest
+from openpyxl import Workbook
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model import (
@@ -22,10 +24,12 @@ from galaxy.model.dataset_collections.types.sample_sheet_workbook import (
     generate_workbook_from_request_for_collection,
     parse_workbook,
     parse_workbook_for_collection,
+    ParsedWorkbook,
     ParseWorkbook,
     ParseWorkbookForCollection,
     SAMPLE_SHEET_COLLECTION_TYPES,
 )
+from galaxy.model.dataset_collections.workbook_util import workbook_to_bytes
 from galaxy.util.resources import resource_path
 
 # Test configuration
@@ -98,6 +102,48 @@ def _unittest_file_to_base64(filename: str) -> str:
     example_as_bytes = path.read_bytes()
     content_base64 = base64.b64encode(example_as_bytes).decode("utf-8")
     return content_base64
+
+
+def _xlsx_base64(workbook: Workbook) -> str:
+    return base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+
+
+def _write_rows(workbook: Workbook, rows: list[list], first_row: int) -> None:
+    """Write ``rows`` into the sheet from ``first_row`` down - a None overwrites what the cell held."""
+    for row_index, row in enumerate(rows, start=first_row):
+        for column_index, value in enumerate(row, start=1):
+            workbook.active.cell(row=row_index, column=column_index).value = value
+
+
+def _generated_workbook(rows: list[list]) -> Workbook:
+    """A generated sample sheet workbook, filled in from row 2 on - its instructions sit beside rows 3 to 25."""
+    create = CreateWorkbookRequest(collection_type="sample_sheet", column_definitions=TEST_COLUMN_DEFINITIONS_1)
+    workbook = generate_workbook_from_request(create)
+    _write_rows(workbook, rows, first_row=2)
+    return workbook
+
+
+def _parse_payload(content_base64: str) -> ParseWorkbook:
+    return ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=TEST_COLUMN_DEFINITIONS_1,
+        content=content_base64,
+    )
+
+
+def _parse_for_collection_payload(collection: DatasetCollection, rows: list[list]) -> ParseWorkbookForCollection:
+    """A workbook generated for ``collection`` with its rows below the header replaced by ``rows``."""
+    column_definitions = _column_definitions_as_models()
+    create = CreateWorkbookRequestForCollection(
+        title=DEFAULT_TITLE, dataset_collection=collection, column_definitions=column_definitions
+    )
+    workbook = generate_workbook_from_request_for_collection(create)
+    for row_index in range(2, 2 + max(len(rows), len(collection.elements))):
+        workbook.active.cell(row=row_index, column=1).value = None
+    _write_rows(workbook, rows, first_row=2)
+    return ParseWorkbookForCollection(
+        column_definitions=column_definitions, dataset_collection=collection, content=_xlsx_base64(workbook)
+    )
 
 
 class TestWorkbookGeneration:
@@ -399,6 +445,81 @@ class TestWorkbookParsing:
         result = parse_workbook(parse_payload)
         assert [row["notes"] for row in result.rows] == ["first", "second"]
 
+    def test_parse_generated_workbook_without_data_has_no_rows(self):
+        result = parse_workbook(_parse_payload(_xlsx_base64(_generated_workbook([]))))
+        assert result.rows == []
+
+    def test_parse_generated_workbook_reads_rows_beside_instructions(self):
+        data = TEST_DATA[:5]
+        result = parse_workbook(_parse_payload(_xlsx_base64(_generated_workbook(data))))
+        assert [row["url"] for row in result.rows] == [row[0] for row in data]
+        assert [row["is control?"] for row in result.rows] == [row[4] for row in data]
+
+    def test_parse_ignores_trailing_rows_of_empty_cells(self):
+        tsv = "URI\tElement identifier\treplicate number\ttreatment\tis control?\nhttps://example.org/a.fq\ta\t1\tnone\tTRUE\n\t\t\t\t\n"
+        result = parse_workbook(_parse_payload(base64.b64encode(tsv.encode("utf-8")).decode("utf-8")))
+        assert [row["list_identifiers"] for row in result.rows] == ["a"]
+
+    def test_parse_xlsx_skips_blank_rows(self):
+        workbook = _generated_workbook([TEST_DATA[0], [], TEST_DATA[1], [], [], TEST_DATA[2]])
+        result = parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert [row["list_identifiers"] for row in result.rows] == ["DRR000770", "DRR000771", "DRR000772"]
+
+    def test_parse_tsv_skips_blank_rows(self):
+        tsv = (
+            "URI\tElement identifier\treplicate number\ttreatment\tis control?\n"
+            "https://example.org/a.fq\ta\t1\tnone\tTRUE\n"
+            "\n"
+            "\t\t\t\t\n"
+            "https://example.org/b.fq\tb\t2\tnone\tFALSE\n"
+        )
+        result = parse_workbook(_parse_payload(base64.b64encode(tsv.encode("utf-8")).decode("utf-8")))
+        assert [row["list_identifiers"] for row in result.rows] == ["a", "b"]
+
+    def test_parse_generated_workbook_with_added_columns_over_instructions(self):
+        # Columns F and G are added metadata; the instructions' labels are left in G below the data.
+        workbook = _generated_workbook([row + ["hg38", "note"] for row in TEST_DATA[:2]])
+        workbook.active.cell(row=1, column=6, value="Genome")
+        workbook.active.cell(row=1, column=7, value="Info")
+        assert workbook.active.cell(row=4, column=7).value == "> 1."
+        result = parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert [(row["list_identifiers"], row["dbkey"], row["info"]) for row in result.rows] == [
+            ("DRR000770", "hg38", "note"),
+            ("DRR000771", "hg38", "note"),
+        ]
+
+    def test_parse_rejects_row_with_values_but_no_uri(self):
+        workbook = _generated_workbook([TEST_DATA[0], [None, "DRR000771", 0, None, False], TEST_DATA[2]])
+        with pytest.raises(RequestParameterInvalidException) as exception_info:
+            parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert str(exception_info.value).startswith('Row 3 has values but nothing in the "URI" column.')
+
+    def test_parse_rejects_row_holding_only_zero_and_false(self):
+        # 0 and FALSE are answers a user typed, so the row is not a blank one to skip.
+        workbook = _generated_workbook([TEST_DATA[0], [None, None, 0, None, False]])
+        with pytest.raises(RequestParameterInvalidException) as exception_info:
+            parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert str(exception_info.value).startswith('Row 3 has values but nothing in the "URI" column.')
+
+    def test_parse_for_collection_skips_blank_rows(self):
+        collection = _make_collection("list", ["sample1", "sample2"])
+        result = parse_workbook_for_collection(
+            _parse_for_collection_payload(
+                collection, [["sample1", 1, "treatment1", True], [], ["sample2", 2, "treatment2", False]]
+            )
+        )
+        assert [(row["list_identifiers"], row["treatment"]) for row in result.rows] == [
+            ("sample1", "treatment1"),
+            ("sample2", "treatment2"),
+        ]
+
+    def test_parse_for_collection_rejects_row_with_values_but_no_element_identifier(self):
+        collection = _make_collection("list", ["sample1", "sample2"])
+        payload = _parse_for_collection_payload(collection, [["sample1", 1, "none", True], [None, 2, "none", False]])
+        with pytest.raises(RequestParameterInvalidException) as exception_info:
+            parse_workbook_for_collection(payload)
+        assert str(exception_info.value).startswith('Row 3 has values but nothing in the "Element Identifier" column.')
+
 
 class TestListToSampleSheetCollectionType:
     """Tests for _list_to_sample_sheet_collection_type() function."""
@@ -440,3 +561,241 @@ class TestListToSampleSheetCollectionType:
         """Test that list:record raises NotImplementedError (WIP)."""
         with pytest.raises(NotImplementedError):
             _list_to_sample_sheet_collection_type("list:record")
+
+
+TYPED_CELL_COLUMN_DEFINITIONS = [
+    {"name": "replicate", "type": "int", "optional": False},
+    {"name": "condition", "type": "string", "optional": False},
+    {"name": "ratio", "type": "float", "optional": False},
+    {"name": "control", "type": "boolean", "optional": False},
+]
+TYPED_CELL_TITLES = ["URI", "Element identifier", "replicate", "condition", "ratio", "control"]
+
+
+def _typed_cells_workbook_base64(rows: list[list]) -> str:
+    workbook = Workbook()
+    worksheet = workbook.active
+    for row in rows:
+        worksheet.append(row)
+    return base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+
+
+def _parse_typed_cells(rows: list[list]) -> ParsedWorkbook:
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+        content=_typed_cells_workbook_base64(rows),
+    )
+    return parse_workbook(payload)
+
+
+def test_parse_tsv_for_existing_collection_typed_columns():
+    tsv = "Element Identifier\treplicate\tcondition\tratio\tcontrol\ns1\t3\tx\t2.5\tTRUE\n"
+    payload = ParseWorkbookForCollection(
+        dataset_collection=_make_collection("list", ["s1"]),
+        column_definitions=SampleSheetColumnDefinitionsModel.model_validate(TYPED_CELL_COLUMN_DEFINITIONS).root,
+        content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+    )
+    result = parse_workbook_for_collection(payload)
+    assert result.rows == [{"list_identifiers": "s1", "replicate": 3, "condition": "x", "ratio": 2.5, "control": True}]
+
+
+def test_parse_xlsx_text_in_typed_columns_becomes_the_column_type():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", "3", "x", "2.5", "TRUE"]])
+    row = result.rows[0]
+    assert (row["replicate"], row["ratio"], row["control"]) == (3, 2.5, True)
+    assert isinstance(row["replicate"], int)
+
+
+def test_parse_xlsx_boolean_in_number_columns_is_left_as_text_for_validation():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", True, "x", False, True]])
+    row = result.rows[0]
+    assert row["replicate"] == "TRUE"
+    assert row["ratio"] == "FALSE"
+    assert row["control"] is True
+
+
+@pytest.mark.parametrize("cell", ["NaN", "inf", "-Infinity", "1e999"])
+@pytest.mark.parametrize("optional", [True, False])
+@pytest.mark.parametrize("as_text_file", [True, False])
+def test_parse_non_finite_number_text_is_left_for_validation(cell, optional, as_text_file):
+    rows = [["URI", "Element identifier", "ratio"], ["https://example.org/a.fastq.gz", "s1", cell]]
+    if as_text_file:
+        content = base64.b64encode("\n".join("\t".join(row) for row in rows).encode("utf-8")).decode("utf-8")
+    else:
+        content = _typed_cells_workbook_base64(rows)
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=[{"name": "ratio", "type": "float", "optional": optional}],
+        content=content,
+    )
+    assert parse_workbook(payload).rows[0]["ratio"] == cell
+
+
+def test_parse_tsv_unrecognized_boolean_text_is_false():
+    tsv = "URI\tElement identifier\treplicate\tcondition\tratio\tcontrol\nhttps://example.org/a.fastq.gz\ts1\t3\tx\t2.5\tbadbool\n"
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+        content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+    )
+    assert parse_workbook(payload).rows[0]["control"] is False
+
+
+@pytest.mark.parametrize(
+    "cell,value",
+    [("TRUE", True), (" yes ", True), ("False", False), ("no", False), (1, True), (0, False)],
+)
+def test_parse_xlsx_boolean_column_reads_true_and_false_text_and_numbers(cell, value):
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, cell]])
+    assert result.rows[0]["control"] is value
+
+
+def test_parse_xlsx_other_numbers_in_boolean_column_are_left_as_text_for_validation():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, 2]])
+    assert result.rows[0]["control"] == "2"
+
+
+def test_parse_xlsx_unrecognized_boolean_text_is_left_for_validation():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, "badbool"]])
+    assert result.rows[0]["control"] == "badbool"
+
+
+def test_parse_xlsx_empty_cells_in_typed_columns_stay_empty():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", None, "x", None, None]])
+    row = result.rows[0]
+    assert (row["replicate"], row["ratio"], row["control"]) == (None, None, None)
+
+
+class TestTypedExcelCells:
+    """Excel cells holding numbers, dates and booleans."""
+
+    def test_number_and_boolean_columns_keep_their_types(self):
+        result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, True]])
+        row = result.rows[0]
+        assert row["replicate"] == 3 and isinstance(row["replicate"], int)
+        assert row["ratio"] == 2.5
+        assert row["control"] is True
+
+    def test_numeric_cells_in_text_columns_are_read_as_text(self):
+        result = _parse_typed_cells(
+            [TYPED_CELL_TITLES + ["Genome"], ["https://example.org/a.fastq.gz", 1, 3, 7, 2.5, False, 38]]
+        )
+        row = result.rows[0]
+        assert row["list_identifiers"] == "1"
+        assert row["condition"] == "7"
+        assert row["dbkey"] == "38"
+        assert row["replicate"] == 3 and isinstance(row["replicate"], int)
+
+    def test_date_cells_are_read_as_text(self):
+        day = datetime(2026, 1, 15)
+        result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", day, day, day, 2.5, False]])
+        row = result.rows[0]
+        assert row["list_identifiers"] == "2026-01-15"
+        assert row["condition"] == "2026-01-15"
+        # not an integer, so left as text for validation to report
+        assert row["replicate"] == "2026-01-15"
+
+    def test_wrong_number_type_in_typed_column_is_left_for_validation(self):
+        result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 1.5, "x", 2, True]])
+        row = result.rows[0]
+        assert row["replicate"] == 1.5
+        assert row["ratio"] == 2
+
+    def test_sample_named_zero_is_read_with_the_rows_around_it(self):
+        rows = [[f"https://example.org/{name}.fastq.gz", name, 3, "x", 2.5, True] for name in (1, 0, False, 2)]
+        result = _parse_typed_cells([TYPED_CELL_TITLES] + rows)
+        assert [row["list_identifiers"] for row in result.rows] == ["1", "0", "FALSE", "2"]
+
+    def test_numeric_identifiers_for_existing_collection(self):
+        collection = _make_collection("list", ["1", "2"])
+        content = _typed_cells_workbook_base64([["Element Identifier", "condition"], [1, 7], [2, "x"]])
+        payload = ParseWorkbookForCollection(
+            dataset_collection=collection,
+            column_definitions=SampleSheetColumnDefinitionsModel.model_validate(
+                [{"name": "condition", "type": "string", "optional": False}]
+            ).root,
+            content=content,
+        )
+        result = parse_workbook_for_collection(payload)
+        assert result.rows == [
+            {"list_identifiers": "1", "condition": "7"},
+            {"list_identifiers": "2", "condition": "x"},
+        ]
+
+
+def test_generated_workbook_text_columns_are_formatted_as_text():
+    workbook = generate_workbook(
+        CreateWorkbook(collection_type="sample_sheet", column_definitions=TYPED_CELL_COLUMN_DEFINITIONS)
+    )
+    worksheet = workbook.active
+    formats = {
+        worksheet.cell(1, index + 1).value: worksheet.column_dimensions[column].number_format
+        for index, column in enumerate("ABCDEF")
+    }
+    assert formats == {
+        "URI": "@",
+        "Element identifier": "@",
+        "replicate": "General",
+        "condition": "@",
+        "ratio": "General",
+        "control": "General",
+    }
+
+
+def test_generated_workbook_prefilled_cells_are_formatted_as_text():
+    workbook = generate_workbook(
+        CreateWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+            prefix_values=[["https://example.org/a.fastq.gz", "001"]],
+        )
+    )
+    worksheet = workbook.active
+    assert [worksheet.cell(2, column).number_format for column in (1, 2)] == ["@", "@"]
+
+
+def test_generated_workbook_prefilled_number_cells_are_not_formatted_as_text():
+    workbook = generate_workbook(
+        CreateWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+            prefix_values=[["https://example.org/a.fastq.gz", "s1", 3, "x"]],
+        )
+    )
+    worksheet = workbook.active
+    assert [worksheet.cell(2, column).number_format for column in (3, 4)] == ["General", "@"]
+
+
+def test_parse_xlsx_whole_number_stored_as_a_float_is_an_integer_in_an_int_column():
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(TYPED_CELL_TITLES)
+    worksheet.append(["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, True])
+    # openpyxl writes 3.0 as 3, so store the exponent form other programs write
+    worksheet.cell(2, 3)._value = "3E+0"
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+        content=base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8"),
+    )
+    replicate = parse_workbook(payload).rows[0]["replicate"]
+    assert replicate == 3 and isinstance(replicate, int)
+
+
+def test_generated_workbook_for_collection_editable_text_cells_are_formatted_as_text():
+    payload = CreateWorkbookRequestForCollection(
+        title="Existing collection",
+        dataset_collection=_make_collection("list", ["001"]),
+        column_definitions=SampleSheetColumnDefinitionsModel.model_validate(TYPED_CELL_COLUMN_DEFINITIONS).root,
+    )
+    worksheet = generate_workbook_from_request_for_collection(payload).active
+    formats = {worksheet.cell(1, column).value: worksheet.cell(2, column).number_format for column in range(1, 6)}
+    assert formats == {
+        "Element Identifier": "@",
+        "replicate": "General",
+        "condition": "@",
+        "ratio": "General",
+        "control": "General",
+    }
+    assert worksheet.cell(2, 3).protection.locked is False
