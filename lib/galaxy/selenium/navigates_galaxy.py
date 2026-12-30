@@ -1706,6 +1706,16 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             toggle[not hidden].wait_for_and_click()
             toggle[hidden].wait_for_present()
 
+    def workflow_editor_set_runtime_value(self, parameter: str, node: EditorNodeReference | None = None) -> None:
+        """Make the open step's tool ``parameter`` *set at runtime* (the caret icon by its name)."""
+        editor = self.components.workflow_editor
+        self.workflow_editor_ensure_tool_form_open(node)
+        caret = editor.collapse_icon(name=parameter)
+        caret.wait_for_visible()
+        if not editor.parameter_field(name=parameter).is_absent:
+            caret.wait_for_and_click()
+            editor.parameter_field(name=parameter).wait_for_absent()
+
     def workflow_editor_ensure_tool_form_open(self, node: EditorNodeReference | None = None):
         # if node is_empty just assume current tool step is open
         editor = self.components.workflow_editor
