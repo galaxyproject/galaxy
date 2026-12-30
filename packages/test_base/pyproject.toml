@@ -16,7 +16,9 @@ authors = [
     {name = "Galaxy Project and Community", email = "galaxy-committers@lists.galaxyproject.org"},
 ]
 dependencies = [
+    "galaxy-schema",
     "galaxy-tool-util",
+    "galaxy-tool-util-models",
     "galaxy-util",
     "bioblend",
     "cwltest>=2.5.20240906231108",
@@ -25,6 +27,10 @@ dependencies = [
     "pytest-celery",
     "PyYAML",
     "requests",
+    "pydantic>=2.7.4",
+    "referencing",
+    "rocrate<0.15.0",
+    "typing-extensions",
     "jsonschema",
 ]
 classifiers = [
