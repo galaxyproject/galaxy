@@ -724,7 +724,11 @@ class TestToolBox(BaseToolBoxTestCase):
 
         The cache hashes tool files lazily (the toolbox watcher's thread starts hashing), and only compares hashes
         when the file's mtime moved, so hash the old content first and give the new one a later mtime.
+
+        Stops the watchers first, or their thread could notice the edit and reload the toolbox as well as the test.
+        The test's own reload starts them again.
         """
+        self.app.watchers.shutdown()
         self.app.tool_cache.assert_hashes_initialized()
         mtime = path.stat().st_mtime
         path.write_text(text)
