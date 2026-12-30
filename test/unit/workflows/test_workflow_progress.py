@@ -90,12 +90,14 @@ class TestWorkflowProgress(TestCase):
             jobs_per_scheduling_iteration=jobs_per_scheduling_iteration,
         )
 
-    def _setup_subworkflow_invocation(self, hda: model.HistoryDatasetAssociation) -> model.WorkflowInvocation:
+    def _setup_subworkflow_invocation(
+        self, hda: model.HistoryDatasetAssociation, subworkflow_step_outputs=UNSCHEDULED_STEP
+    ) -> model.WorkflowInvocation:
         self._setup_workflow(TEST_SUBWORKFLOW_YAML)
         self._set_previous_progress(
             [
                 (100, {"output": hda}),
-                (101, UNSCHEDULED_STEP),
+                (101, subworkflow_step_outputs),
             ]
         )
         subworkflow_invocation = self.invocation.create_subworkflow_invocation_for_step(
@@ -250,6 +252,19 @@ class TestWorkflowProgress(TestCase):
         assert subworkflow_progress.maximum_jobs_to_schedule_or_none == 0
         # The steps after the subworkflow step have nothing left to schedule in this iteration.
         assert progress.maximum_jobs_to_schedule_or_none == 0
+
+    def test_scheduled_subworkflow_step_remains_while_subworkflow_has_steps_left(self):
+        subworkflow_invocation = self._setup_subworkflow_invocation(
+            model.HistoryDatasetAssociation(), subworkflow_step_outputs={}
+        )
+        subworkflow_invocation.state = model.WorkflowInvocation.states.READY
+        ((subworkflow_step, subworkflow_invocation_step),) = self._new_workflow_progress().remaining_steps()
+        assert subworkflow_step.type == "subworkflow"
+        assert subworkflow_invocation_step is not None
+        assert subworkflow_invocation_step.state == "scheduled"
+
+        subworkflow_invocation.state = model.WorkflowInvocation.states.SCHEDULED
+        assert self._new_workflow_progress().remaining_steps() == []
 
     def test_subworkflow_without_job_limit(self):
         subworkflow_invocation = self._setup_subworkflow_invocation(model.HistoryDatasetAssociation())
