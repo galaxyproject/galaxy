@@ -495,6 +495,18 @@ class TestUserManager(BaseTestCase):
             == ignore_email_capitalization_user
         )
 
+    def test_logins_resolve_accounts_by_email(self):
+        assert not self.user_manager.logins_resolve_accounts_by_email()
+        for option in (
+            "use_remote_user",
+            "disable_local_accounts",
+            "fixed_delegated_auth",
+            "oidc_logins_associate_by_email",
+        ):
+            setattr(self.app.config, option, True)
+            assert self.user_manager.logins_resolve_accounts_by_email()
+            setattr(self.app.config, option, False)
+
 
 # =============================================================================
 class TestUserSerializer(BaseTestCase):
@@ -628,6 +640,21 @@ class TestUserDeserializer(BaseTestCase):
         new_name = "double-plus-good"
         self.deserializer.deserialize(user, {"username": new_name}, trans=self.trans)
         assert self.user_manager.by_id(user.id).username == new_name
+
+    def test_active_requires_admin(self):
+        user = self.user_manager.create(**user2_data)
+        user.active = False
+
+        self.log("a non-admin cannot re-activate an account")
+        self.mock_trans.user_is_admin = False
+        with self.assertRaises(exceptions.AdminRequiredException):
+            self.deserializer.deserialize(user, {"active": True}, trans=self.trans)
+        assert user.active is False
+
+        self.log("an admin can")
+        self.mock_trans.user_is_admin = True
+        self.deserializer.deserialize(user, {"active": True}, trans=self.trans)
+        assert user.active is True
 
 
 # =============================================================================

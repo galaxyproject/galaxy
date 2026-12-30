@@ -2,6 +2,7 @@
 Manager and Serializer for Users.
 """
 
+import calendar
 import hashlib
 import logging
 import random
@@ -380,6 +381,23 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return trans and trans.user_is_admin
         return self.app.config.is_admin_user(user)
 
+    def logins_resolve_accounts_by_email(self) -> bool:
+        """
+        Whether a login can land in an existing account by its email address alone, so that a self-chosen
+        address would claim the account that someone else's first login lands in. Remote user logins look
+        accounts up by email, accounts come only from external logins when local accounts are disabled, and
+        a first OIDC login is associated with the account that has its email when there is a single OIDC
+        provider and no other authenticators (``fixed_delegated_auth``) or when the provider is handled by
+        python-social-auth (``oidc_logins_associate_by_email``).
+        """
+        config = self.app.config
+        return (
+            config.use_remote_user
+            or config.disable_local_accounts
+            or config.fixed_delegated_auth
+            or config.oidc_logins_associate_by_email
+        )
+
     def admins(self, filters=None, **kwargs):
         """
         Return a list of admin Users.
@@ -485,7 +503,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             if not isinstance(id, int):
                 id = self.app.security.decode_id(id)
             user = self.by_id(id)
-            if user:
+            if user and not user.deleted:
                 message = self.app.auth_manager.check_change_password(user, current, trans.request)
                 if message:
                     return None, message
@@ -494,7 +512,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                     return None, message
                 return user, "Password has been changed."
             else:
-                return user, "User not found."
+                return None, "User not found."
 
     def set_password(self, trans, user, password, confirm=None) -> None:
         """Set a password for an authorized caller; raise RequestParameterInvalidException if invalid."""
@@ -687,6 +705,24 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         session = self.session()
         session.commit()
 
+    def is_login_allowed(self, user) -> bool:
+        """
+        Whether a user who proved their password may log in: not deleted or purged, and activated
+        or still within the activation grace period. The login form also refuses external users,
+        this check deliberately does not.
+        """
+        if user.deleted or user.purged:
+            return False
+        if self.app.config.user_activation_on and not user.active:
+            return self._is_within_activation_grace_period(user)
+        return True
+
+    def _is_within_activation_grace_period(self, user) -> bool:
+        grace_period_hours = int(self.app.config.activation_grace_period)
+        # create_time is a naive UTC timestamp
+        seconds_since_created = time.time() - calendar.timegm(user.create_time.timetuple())
+        return grace_period_hours != 0 and seconds_since_created <= grace_period_hours * 3600
+
     def may_obtain_api_key(self, user) -> bool:
         """
         Whether a user may be handed an API key: not deleted or purged, and activated when
@@ -830,11 +866,19 @@ class UserDeserializer(base.ModelDeserializer):
     def add_deserializers(self):
         super().add_deserializers()
         user_deserializers: dict[str, base.Deserializer] = {
-            "active": self.default_deserializer,
+            "active": self.deserialize_active,
             "username": self.deserialize_username,
             "preferred_object_store_id": self.deserialize_preferred_object_store_id,
         }
         self.deserializers.update(user_deserializers)
+
+    def deserialize_active(self, item, key, active, trans=None, **context):
+        # Activation is the email-verification gate under user_activation_on: a user
+        # who could flip it themselves would skip verifying a new address, or the
+        # address they registered with once the grace period ends.
+        if trans is None or not trans.user_is_admin:
+            raise exceptions.AdminRequiredException("Only an administrator can change whether a user is active.")
+        return self.deserialize_bool(item, key, active, **context)
 
     def deserialize_preferred_object_store_id(self, item: Any, key: Any, val: Any, trans=None, **context):
         preferred_object_store_id = val
