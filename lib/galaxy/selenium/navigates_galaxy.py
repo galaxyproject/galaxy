@@ -305,6 +305,11 @@ def galaxy_url(base: str, path: str = "") -> str:
     return urljoin(base.rstrip("/") + "/", path.lstrip("/")) if path else base
 
 
+def workflow_search_term(name: str) -> str:
+    """The longest part of ``name`` free of ``:``, which the workflow list's search reads as ``key:value``."""
+    return max((part.strip() for part in name.split(":")), key=len)
+
+
 class NavigatesGalaxy(HasDriverProxy[WaitType]):
     """Class with helpers methods for driving components of the Galaxy interface.
 
@@ -2288,12 +2293,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.workflow_index_open()
         if tab is not None:
             self.wait_for_and_click(tab)
-        self.workflow_index_search_for(name)
+        search_term = workflow_search_term(name)
+        self.workflow_index_search_for(search_term)
 
         def click_action():
             card = self._wait_on(
                 lambda: self._workflow_card_named(name),
-                f"a workflow titled [{name}], or only one listed and its title containing that",
+                f"a workflow titled [{name}], or only one listed and its title containing that, searching [{search_term}]",
                 wait_type=self.wait_types.DATABASE_OPERATION,
             )
             card.find_element(*action.element_locator).click()
