@@ -104,6 +104,8 @@ def test_user_template_azure_source_refuses_account_name_that_is_not_one(account
 class RedirectsDownloadsToThisServersNetwork(BaseHTTPRequestHandler):
     """Answers like a repository until a file is asked for, then redirects to an internal address."""
 
+    redirect_header = "Location"
+
     def do_HEAD(self):
         self.send_response(200)
         self.send_header("Content-Length", "0")
@@ -117,7 +119,7 @@ class RedirectsDownloadsToThisServersNetwork(BaseHTTPRequestHandler):
         else:
             body = b""
             self.send_response(302)
-            self.send_header("Location", f"http://{INTERNAL}/latest/meta-data")
+            self.send_header(self.redirect_header, f"http://{INTERNAL}/latest/meta-data")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -159,7 +161,11 @@ def test_user_template_source_refuses_redirect_to_this_servers_network(
         file_source.realize_to(path, str(tmp_path / "download"))
 
 
-def test_user_template_elabftw_listing_refuses_redirect_to_this_servers_network(redirecting_server):
+@pytest.mark.parametrize("redirect_header", ["Location", "URI"])
+def test_user_template_elabftw_listing_refuses_redirect_to_this_servers_network(
+    redirect_header, redirecting_server, monkeypatch
+):
+    monkeypatch.setattr(RedirectsDownloadsToThisServersNetwork, "redirect_header", redirect_header)
     allowlisted = FileSourcePluginsConfig(fetch_url_allowlist=[ipaddress.ip_address("127.0.0.1")])
     conf = {"id": "mine", "doc": "d", "scheme": "gxuserfiles", "type": "elabftw", "api_key": "key"}
     file_source = (

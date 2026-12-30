@@ -236,7 +236,9 @@ class eLabFTWFilesSource(BaseFilesSource[eLabFTWFileSourceTemplateConfiguration,
     async def _refuse_private_redirect_async(
         self, session: aiohttp.ClientSession, context, params: aiohttp.TraceRequestRedirectParams
     ) -> None:
-        if location := params.response.headers.get("Location"):
+        # aiohttp follows the URI header when a redirect has no Location
+        headers = params.response.headers
+        if location := headers.get("Location") or headers.get("URI"):
             self.refuse_private_url(urljoin(str(params.url), location))
 
     def _get_session_headers(self, config: eLabFTWFileSourceConfiguration) -> dict:
