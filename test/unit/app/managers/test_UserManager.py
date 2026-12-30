@@ -5,6 +5,7 @@ Executable directly using: python -m test.unit.managers.test_UserManager
 """
 
 import logging
+from datetime import timedelta
 from typing import (
     cast,
     TYPE_CHECKING,
@@ -247,6 +248,26 @@ class TestUserManager(BaseTestCase):
             self.user_manager.set_password(self.trans, user, changed_password, default_password)
         assert check_password(default_password, user.password)
 
+    def test_set_password_without_confirmation(self):
+        user = self.user_manager.create(**user2_data)
+        self.user_manager.set_password(self.trans, user, changed_password)
+        assert check_password(changed_password, user.password)
+
+    def test_redeemed_token_cannot_be_reused(self):
+        user = self.user_manager.create(**user2_data)
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+        redeemed, _ = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert redeemed is user
+        self.trans.sa_session.expire_all()
+
+        _, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=default_password, confirm=default_password
+        )
+        assert message == "Invalid or expired password reset token, please request a new one."
+        assert check_password(changed_password, user.password)
+
     def test_set_password_expires_outstanding_reset_tokens(self):
         user = self.user_manager.create(**user2_data)
         _, prt = self.user_manager.get_reset_token(self.trans, user.email)
@@ -259,19 +280,26 @@ class TestUserManager(BaseTestCase):
         assert message == "Invalid or expired password reset token, please request a new one."
         assert check_password(changed_password, user.password)
 
-    def test_requesting_a_token_expires_the_earlier_ones(self):
+    def test_requesting_a_token_again_returns_the_live_one(self):
         user = self.user_manager.create(**user2_data)
         _, first = self.user_manager.get_reset_token(self.trans, user.email)
         _, second = self.user_manager.get_reset_token(self.trans, user.email)
+        assert second.token == first.token
 
-        _, message = self.user_manager.change_password(
+        redeemed, _ = self.user_manager.change_password(
             self.trans, token=first.token, password=changed_password, confirm=changed_password
         )
-        assert message == "Invalid or expired password reset token, please request a new one."
-        redeemed, _ = self.user_manager.change_password(
-            self.trans, token=second.token, password=changed_password, confirm=changed_password
-        )
         assert redeemed is user
+
+    def test_requesting_a_token_after_expiry_issues_a_new_one(self):
+        user = self.user_manager.create(**user2_data)
+        _, first = self.user_manager.get_reset_token(self.trans, user.email)
+        first.expiration_time = now() - timedelta(minutes=1)
+        self.trans.sa_session.commit()
+
+        _, second = self.user_manager.get_reset_token(self.trans, user.email)
+        assert second.token != first.token
+        assert second.expiration_time > now()
 
     def test_redeeming_a_token_expires_the_others(self):
         user = self.user_manager.create(**user2_data)
@@ -499,6 +527,17 @@ class TestUserManager(BaseTestCase):
             select(model.PasswordResetToken).where(model.PasswordResetToken.user_id == user.id)
         )
         assert prt.expiration_time <= now()
+
+    def test_failed_resend_of_a_password_reset_link_leaves_it_working(self):
+        user = self.user_manager.create(email="user@nopassword.com", username="nopassword")
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+
+        with patch("galaxy.util.send_mail", side_effect=OSError("smtp down")):
+            self.user_manager.request_password_reset(
+                self.trans, user.email, reset_url_for=lambda token: f"https://reset/{token}"
+            )
+
+        assert prt.expiration_time > now()
 
     def test_reset_email_user_deleted(self):
         self.trans.app.config.allow_user_deletion = True

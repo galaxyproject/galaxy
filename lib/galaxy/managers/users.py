@@ -772,7 +772,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             )
         if message := validate_email(trans, email, check_dup=False):
             raise exceptions.RequestParameterInvalidException(message)
-        reset_user, prt = self.get_reset_token(trans, email)
+        reset_user, prt, issued = self._live_reset_token(trans, email)
         if reset_user is None or prt is None:
             log.warning("Password reset requested for an address without an active account.")
             return
@@ -787,11 +787,13 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         try:
             util.send_mail(self.app.config.email_from, email, f"{app_name} Password Reset", body, self.app.config)
         except Exception:
-            # Keep delivery errors private and invalidate the undelivered token.
+            # Keep delivery errors private. Invalidate a token that was never delivered, but leave
+            # a resent link working: an earlier email already carried it.
             log.exception("Failed to send password reset email.")
-            prt.expiration_time = now()
-            trans.sa_session.add(prt)
-            trans.sa_session.commit()
+            if issued:
+                prt.expiration_time = now()
+                trans.sa_session.add(prt)
+                trans.sa_session.commit()
             return
         trans.log_event(f"User reset password: {email}")
         log.info("Sent a password reset email for user %s.", reset_user.id)
@@ -836,17 +838,31 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             trans.sa_session.add(token)
 
     def get_reset_token(self, trans: ProvidesAppContext, email):
+        reset_user, prt, _ = self._live_reset_token(trans, email)
+        return reset_user, prt
+
+    def _live_reset_token(self, trans: ProvidesAppContext, email):
+        """Return the account's user, its live reset token and whether this call issued that token."""
         reset_user = self.by_email(email)
         if not reset_user:
             reset_user = self.by_email(email, case_sensitive=False)
         if reset_user and not reset_user.deleted:
-            # Only the most recent link works, so repeated requests cannot pile up live tokens.
-            self.expire_reset_tokens(trans, reset_user)
-            prt = self.app.model.PasswordResetToken(reset_user)
+            # A repeated request gets the live link again: requests cannot pile up live tokens,
+            # and a request by someone else leaves a link that was already sent working.
+            PasswordResetToken = self.app.model.PasswordResetToken
+            stmt = (
+                select(PasswordResetToken)
+                .where(PasswordResetToken.user_id == reset_user.id, PasswordResetToken.expiration_time > now())
+                .order_by(PasswordResetToken.expiration_time.desc())
+                .limit(1)
+            )
+            if prt := trans.sa_session.scalars(stmt).first():
+                return reset_user, prt, False
+            prt = PasswordResetToken(reset_user)
             trans.sa_session.add(prt)
             trans.sa_session.commit()
-            return reset_user, prt
-        return None, None
+            return reset_user, prt, True
+        return None, None, False
 
     def send_subscription_email(self, email):
         if self.app.config.smtp_server is None:
