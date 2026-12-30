@@ -48,6 +48,7 @@ from galaxy.model.db.user import (
     get_user_by_email,
     get_user_by_username,
 )
+from galaxy.model.orm.now import now
 from galaxy.security.validate_user_input import (
     VALID_EMAIL_RE,
     validate_email,
@@ -479,8 +480,6 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             message = self.__set_password(trans, user, password, confirm)
             if message:
                 return None, message
-            token_result.expiration_time = datetime.utcnow()
-            trans.sa_session.add(token_result)
             return user, "Password has been changed. Token has been invalidated."
         else:
             if not isinstance(id, int):
@@ -497,6 +496,11 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             else:
                 return user, "User not found."
 
+    def set_password(self, trans, user, password, confirm=None) -> None:
+        """Set a password for an authorized caller; raise RequestParameterInvalidException if invalid."""
+        if message := self.__set_password(trans, user, password, password if confirm is None else confirm):
+            raise exceptions.RequestParameterInvalidException(message)
+
     def __set_password(self, trans, user, password, confirm):
         if not password:
             return "Please provide a new password."
@@ -508,21 +512,23 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             else:
                 # Save new password
                 user.set_password_cleartext(password)
-                # Invalidate all other sessions
-                if trans.galaxy_session:
-                    stmt = select(self.app.model.GalaxySession).where(
-                        and_(
-                            self.app.model.GalaxySession.user_id == user.id,
-                            self.app.model.GalaxySession.is_valid == true(),
-                            self.app.model.GalaxySession.id != trans.galaxy_session.id,
-                        )
+                # Preserve the caller's session, if any.
+                stmt = select(self.app.model.GalaxySession).where(
+                    and_(
+                        self.app.model.GalaxySession.user_id == user.id,
+                        self.app.model.GalaxySession.is_valid == true(),
                     )
-                    for other_galaxy_session in trans.sa_session.scalars(stmt):
-                        other_galaxy_session.is_valid = False
-                        trans.sa_session.add(other_galaxy_session)
+                )
+                if trans.galaxy_session:
+                    stmt = stmt.where(self.app.model.GalaxySession.id != trans.galaxy_session.id)
+                for other_galaxy_session in trans.sa_session.scalars(stmt):
+                    other_galaxy_session.is_valid = False
+                    trans.sa_session.add(other_galaxy_session)
+                self.expire_reset_tokens(trans, user)
                 trans.sa_session.add(user)
                 trans.sa_session.commit()
                 trans.log_event("User change password")
+                log.info("Password changed for user %s.", user.id)
         else:
             return "Failed to determine user, access denied."
 
@@ -628,14 +634,36 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return urlparse(instance_access_url).netloc or None
         return None
 
+    def expire_reset_tokens(self, trans, user) -> None:
+        stmt = select(self.app.model.PasswordResetToken).where(
+            and_(
+                self.app.model.PasswordResetToken.user_id == user.id,
+                self.app.model.PasswordResetToken.expiration_time > now(),
+            )
+        )
+        for token in trans.sa_session.scalars(stmt):
+            token.expiration_time = now()
+            trans.sa_session.add(token)
+
     def get_reset_token(self, trans, email):
         reset_user = get_user_by_email(trans.sa_session, email, self.app.model.User)
         if not reset_user:
             reset_user = self._get_user_by_email_case_insensitive(trans.sa_session, email)
         if reset_user and not reset_user.deleted:
-            prt = self.app.model.PasswordResetToken(reset_user)
-            trans.sa_session.add(prt)
-            trans.sa_session.commit()
+            # A repeated request gets the live link again: requests cannot pile up live tokens,
+            # and a request by someone else leaves a link that was already sent working.
+            PasswordResetToken = self.app.model.PasswordResetToken
+            stmt = (
+                select(PasswordResetToken)
+                .where(PasswordResetToken.user_id == reset_user.id, PasswordResetToken.expiration_time > now())
+                .order_by(PasswordResetToken.expiration_time.desc())
+                .limit(1)
+            )
+            prt = trans.sa_session.scalars(stmt).first()
+            if prt is None:
+                prt = PasswordResetToken(reset_user)
+                trans.sa_session.add(prt)
+                trans.sa_session.commit()
             return reset_user, prt
         return None, None
 
