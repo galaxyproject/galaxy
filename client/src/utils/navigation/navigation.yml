@@ -1189,6 +1189,7 @@ workflows:
     external_link: '[id^="g-card-indicator-workflow-source-url-"]'
     trs_icon: '[id^="g-card-indicator-workflow-source-trs-"]'
     dropdown: '[id="g-card-extra-actions-${id}"]'
+    published_owner_badge: '#g-card-badge-owner-published-${id}'
     share_button: '[id^="g-card-action-workflow-share-"]'
     download_button: '[id^="g-card-action-workflow-download-"]'
     run_button: '[id^="g-card-action-workflow-run-"]'
