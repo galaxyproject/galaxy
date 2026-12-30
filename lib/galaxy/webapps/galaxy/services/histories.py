@@ -357,6 +357,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         payload: CreateHistoryFromStore,
     ) -> AsyncTaskResultSummary:
         self._ensure_can_create_history(trans)
+        # Before a store sent with the request becomes a temporary file:// URI.
+        self.ensure_store_source_allowed(trans, payload)
         source_uri = payload_to_source_uri(payload)
         request = ImportModelStoreTaskRequest(
             user=trans.async_request_user,
