@@ -10,6 +10,7 @@ from galaxy.exceptions import (
     AuthenticationRequired,
     ObjectNotFound,
 )
+from galaxy.files.models import FileSourcePluginsConfig
 from galaxy.files.sources.dataverse import (
     DataverseRDMFilesSource,
     DataverseRepositoryInteractor,
@@ -17,9 +18,12 @@ from galaxy.files.sources.dataverse import (
 
 
 def _source():
-    return DataverseRepositoryInteractor("https://example.com", object.__new__(DataverseRDMFilesSource))
+    plugin = object.__new__(DataverseRDMFilesSource)
+    plugin._file_sources_config = FileSourcePluginsConfig()
+    return DataverseRepositoryInteractor("https://example.com", plugin)
 
 
+@pytest.mark.usefixtures("fake_public_dns")
 @responses.activate
 def test_dataverse_streams_download_and_closes_response(tmp_path):
     url = "https://example.com/download/1"
@@ -46,6 +50,7 @@ def test_dataverse_streams_download_and_closes_response(tmp_path):
         (404, ObjectNotFound, "File not found"),
     ),
 )
+@pytest.mark.usefixtures("fake_public_dns")
 @responses.activate
 def test_dataverse_maps_download_errors(tmp_path, status, exception, message):
     url = "https://example.com/download/1"

@@ -429,7 +429,9 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, collection_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_collection_url(parent_alias), data=collection_payload, headers=headers)
+        response = self._request(
+            "POST", self.create_collection_url(parent_alias), data=collection_payload, headers=headers
+        )
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -437,7 +439,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, dataset_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
+        response = self._request("POST", self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -467,7 +469,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         with open(file_path, "rb") as file:
             files = {"file": (filename, file)}
             add_files_url = self.add_files_to_dataset_url(dataset_id)
-            response = requests.post(add_files_url, files=files, headers=headers)
+            response = self._request("POST", add_files_url, files=files, headers=headers)
             # Dataverse's message is often just "Failed to add file to dataset.", so name the file.
             self._ensure_response_has_expected_status_code(
                 response, 200, action=f"add file '{filename}' to dataset {dataset_id}"
@@ -502,7 +504,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             # pass the token as a header only when using the API
             headers.update(self._get_request_headers(context))
         try:
-            with requests.Session() as session:
+            with self._session() as session:
                 with session.get(
                     download_file_content_url,
                     headers=headers,
@@ -614,7 +616,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         auth_required: bool = False,
     ) -> dict:
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(request_url, params=params, headers=headers)
+        response = self._request("GET", request_url, params=params, headers=headers)
         self._ensure_response_has_expected_status_code(response, 200)
         return response.json()
 

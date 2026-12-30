@@ -4,7 +4,14 @@ from typing import (
     NamedTuple,
 )
 
+import requests
+
 from galaxy.exceptions import RequestParameterInvalidException
+from galaxy.files.checked_http import (
+    checked_request,
+    checked_session,
+    IpAllowlist,
+)
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
     BaseFileSourceTemplateConfiguration,
@@ -71,6 +78,14 @@ class RDMRepositoryInteractor:
         Example: https://zenodo.org
         """
         return self._repository_url
+
+    def _request(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+        """Send a request to the repository, or to a URL the repository named."""
+        return checked_request(method, url, self.plugin.fetch_url_allowlist, **kwargs)
+
+    def _session(self) -> requests.Session:
+        """Return a session for requests to the repository, or to URLs the repository named; close it after use."""
+        return checked_session(self.plugin.fetch_url_allowlist)
 
     def to_plugin_uri(self, container_id: str, filename: str | None = None) -> str:
         """Creates a valid plugin URI to reference the given container_id.
@@ -178,6 +193,10 @@ class RDMFilesSource(BaseFilesSource[RDMFileSourceTemplateConfiguration, RDMFile
     @property
     def repository(self) -> RDMRepositoryInteractor:
         return self._repository_interactor
+
+    @property
+    def fetch_url_allowlist(self) -> IpAllowlist:
+        return self._file_sources_config.fetch_url_allowlist
 
     def get_url(self) -> str | None:
         return self.template_config.url

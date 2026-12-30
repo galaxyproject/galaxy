@@ -17,6 +17,7 @@ from galaxy.util.unittest_utils.local_hosts import (  # noqa: F401
     fake_dns,
     local_http_server,
     local_https_server,
+    public_address_served_locally,
 )
 from galaxy.util.unittest_utils.test_http_server import test_http_server  # noqa: F401
 

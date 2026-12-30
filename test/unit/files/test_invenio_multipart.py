@@ -1,5 +1,6 @@
 """Unit tests for Invenio multipart upload functionality."""
 
+from contextlib import contextmanager
 from unittest.mock import (
     MagicMock,
     patch,
@@ -139,6 +140,18 @@ def _mock_response(status_code=200, json_data=None, text=""):
     return response
 
 
+@contextmanager
+def _patch_requests(interactor):
+    """Send the requests of ``interactor`` to a mock that has one method per HTTP method."""
+    mock_requests = MagicMock()
+
+    def request(method, url, **kwargs):
+        return getattr(mock_requests, method.lower())(url, **kwargs)
+
+    with patch.object(interactor, "_request", side_effect=request):
+        yield mock_requests
+
+
 def _make_interactor():
     """Create an InvenioRepositoryInteractor with a minimal mock plugin."""
     plugin = MagicMock()
@@ -203,7 +216,7 @@ class TestUploadFileSingle:
         with (
             patch.object(interactor, "_get_draft_record", return_value=_make_draft_record()),
             patch.object(interactor, "_get_request_headers", return_value={"Authorization": "Bearer x"}),
-            patch("galaxy.files.sources.invenio.requests") as mock_requests,
+            _patch_requests(interactor) as mock_requests,
         ):
             mock_requests.post.side_effect = [
                 _mock_response(201, {"entries": [_make_single_upload_entry()]}),  # metadata
@@ -227,7 +240,7 @@ class TestUploadFileSingle:
         with (
             patch.object(interactor, "_get_draft_record", return_value=_make_draft_record()),
             patch.object(interactor, "_get_request_headers", return_value={"Authorization": "Bearer x"}),
-            patch("galaxy.files.sources.invenio.requests") as mock_requests,
+            _patch_requests(interactor) as mock_requests,
         ):
             mock_requests.post.return_value = _mock_response(201, {"entries": [_make_single_upload_entry()]})
             mock_requests.put.return_value = _mock_response(413)
@@ -264,7 +277,7 @@ class TestUploadFileMultipart:
             patch.object(interactor, "_get_draft_record", return_value=_make_draft_record()),
             patch.object(interactor, "_get_request_headers", return_value={"Authorization": "Bearer x"}),
             patch.object(interactor, "_upload_single_part") as mock_upload_part,
-            patch("galaxy.files.sources.invenio.requests") as mock_requests,
+            _patch_requests(interactor) as mock_requests,
         ):
             mock_requests.post.side_effect = [
                 _mock_response(201, {"entries": [entries]}),  # initial POST
@@ -310,7 +323,7 @@ class TestUploadFileMultipart:
         with (
             patch.object(interactor, "_get_draft_record", return_value=_make_draft_record()),
             patch.object(interactor, "_get_request_headers", return_value={"Authorization": "Bearer x"}),
-            patch("galaxy.files.sources.invenio.requests") as mock_requests,
+            _patch_requests(interactor) as mock_requests,
         ):
             mock_requests.post.return_value = _mock_response(201, {"entries": [entries]})
 
@@ -337,7 +350,7 @@ class TestUploadSinglePart:
             captured_data.extend(data.read())
             return _mock_response(200)
 
-        with patch("galaxy.files.sources.invenio.requests") as mock_requests:
+        with _patch_requests(interactor) as mock_requests:
             mock_requests.put.side_effect = fake_put
 
             interactor._upload_single_part(str(file_path), len(data), part_size, 2, part_info, {})
@@ -463,7 +476,7 @@ class TestUploadFileToDraftContainerRouting:
         with (
             patch.object(interactor, "_get_draft_record", return_value=_make_draft_record()),
             patch.object(interactor, "_get_request_headers", return_value={"Authorization": "Bearer x"}),
-            patch("galaxy.files.sources.invenio.requests") as mock_requests,
+            _patch_requests(interactor) as mock_requests,
         ):
             mock_requests.post.return_value = _mock_response(201, {"entries": [_make_single_upload_entry()]})
             mock_requests.put.return_value = _mock_response(413)
