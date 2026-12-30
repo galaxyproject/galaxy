@@ -36,6 +36,7 @@ from pulsar.client.tes import (
 )
 
 from galaxy import model
+from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
     ConfigurationError,
     InsufficientPermissionsException,
@@ -424,11 +425,46 @@ def test_rejected_job_fails_without_resubmission():
         fail=lambda message, **kwargs: failures.append(message),
     )
 
-    command_line, *_ = runner._PulsarJobRunner__prepare_job(job_wrapper, None)
+    command_line, *_ = runner._PulsarJobRunner__prepare_job(job_wrapper, SimpleNamespace(params={}))
 
     assert command_line is None
     assert failures == ["Container 'busybox' is not allowed"]
     assert runner.work_queue.empty()
+
+
+class JobKeysConfig(SimpleNamespace):
+    # The real check, it only reads id_secret_is_default.
+    check_job_keys_allowed = GalaxyAppConfiguration.check_job_keys_allowed
+
+
+@pytest.mark.parametrize("id_secret_is_default", [True, False])
+@pytest.mark.parametrize("default_file_action", ["remote_transfer", "remote_transfer_tus"])
+def test_job_files_api_job_fails_while_id_secret_is_default(default_file_action, id_secret_is_default):
+    runner = cast(Any, object.__new__(PulsarJobRunner))
+    runner.work_queue = queue.Queue()
+    runner.app = SimpleNamespace(config=JobKeysConfig(id_secret_is_default=id_secret_is_default))
+    runner._job_state = lambda job, job_wrapper: SimpleNamespace()
+    clients_requested = []
+
+    def get_client_from_wrapper(job_wrapper):
+        # Stop preparing the job here; a job whose job key Galaxy accepts gets this far.
+        clients_requested.append(job_wrapper)
+        raise Exception("Pulsar not reachable")
+
+    runner.get_client_from_wrapper = get_client_from_wrapper
+    job_wrapper = SimpleNamespace(job_id=1, get_job=lambda: SimpleNamespace())
+    job_destination = SimpleNamespace(params={"default_file_action": default_file_action})
+
+    command_line, *_ = runner._PulsarJobRunner__prepare_job(job_wrapper, job_destination)
+
+    assert command_line is None
+    method, job_state = runner.work_queue.get_nowait()
+    assert method == runner.fail_job
+    if id_secret_is_default:
+        assert clients_requested == []
+        assert "id_secret" in job_state.fail_message
+    else:
+        assert clients_requested == [job_wrapper]
 
 
 @pytest.mark.parametrize(

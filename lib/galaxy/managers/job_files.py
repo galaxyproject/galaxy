@@ -117,6 +117,7 @@ class JobFilesManager:
             raise exceptions.ObjectAttributeMissingException("Job files action requires a valid 'path'.")
         if job_key is None:
             raise exceptions.ObjectAttributeMissingException("Job files action requires a valid 'job_key'.")
+        self._config.check_job_keys_allowed()
         job_id = self._security.decode_id(encoded_job_id)
         if not util.safe_str_cmp(job_key, self._security.encode_id(job_id, kind="jobs_files")):
             raise exceptions.ItemAccessibilityException("Invalid job_key supplied.")

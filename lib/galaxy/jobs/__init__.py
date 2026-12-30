@@ -3204,6 +3204,8 @@ class MinimalJobWrapper(HasResourceParameters):
             "connection_configuration": container.connection_configuration,
         }
         if result == "callback":
+            # The callback is authorized by the job key, fail the job here if Galaxy is going to refuse it.
+            self.app.config.check_job_keys_allowed()
             job_id = self.job_id
             encoded_job_id = self.app.security.encode_id(job_id)
             job_key = self.app.security.encode_id(job_id, kind="jobs_files")

@@ -40,12 +40,17 @@ def job(tmp_path):
     return job
 
 
-@pytest.fixture
-def manager(tmp_path, security, job):
-    config = SimpleNamespace(
+class FakeConfig(SimpleNamespace):
+    # The real check, it only reads id_secret_is_default.
+    check_job_keys_allowed = GalaxyAppConfiguration.check_job_keys_allowed
+
+
+def _manager(tmp_path, security, job, id_secret_is_default=False):
+    config = FakeConfig(
         new_file_path=str(tmp_path / "new_files"),
         nginx_upload_job_files_store=str(tmp_path / "nginx"),
         job_files_tus_upload_dir=str(tmp_path / "tus"),
+        id_secret_is_default=id_secret_is_default,
     )
     return JobFilesManager(
         cast(GalaxyAppConfiguration, config),
@@ -53,6 +58,12 @@ def manager(tmp_path, security, job):
         cast(BaseObjectStore, None),
         cast(galaxy_scoped_session, FakeSession(job)),
     )
+
+
+@pytest.fixture
+def manager(tmp_path, security, job):
+    # id_secret is set, as on any production server.
+    return _manager(tmp_path, security, job)
 
 
 def _keys(security, job_id=JOB_ID):
@@ -120,3 +131,13 @@ def test_missing_params(manager, security, job):
         manager.authorize_write(job_id, None, job_key)
     with pytest.raises(exceptions.ObjectAttributeMissingException):
         manager.authorize_write(job_id, path, None)
+
+
+def test_job_keys_refused_while_id_secret_is_default(tmp_path, security, job):
+    manager = _manager(tmp_path, security, job, id_secret_is_default=True)
+    job_id, job_key = _keys(security)
+    path = os.path.join(_working_directory(job), "out")
+    with pytest.raises(exceptions.ConfigDoesNotAllowException, match="id_secret"):
+        manager.authorize_write(job_id, path, job_key)
+    with pytest.raises(exceptions.ConfigDoesNotAllowException, match="id_secret"):
+        manager.readable_path(job_id, path, job_key)
