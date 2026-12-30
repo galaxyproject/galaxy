@@ -1118,6 +1118,7 @@ steps:
         # TODO: hook up best practice panel, disable save when "when" not connected
         # assert save_button.has_class("disabled")
 
+    @selenium_test
     def test_conditional_subworkflow_step(self):
         child_workflow_name = self.setup_subworkflow()
         editor = self.components.workflow_editor

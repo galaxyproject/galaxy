@@ -186,8 +186,19 @@ def validate_non_local(
     return url
 
 
+# Addresses that providers and overlay networks hand out behind address translation (RFC 6598).
+# ``is_private`` is false for them, and they are no more public than the private ranges.
+SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _is_local(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Tell whether ``ip`` is an address of a local network, which needs an entry in the allowlist."""
+    ipv4 = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else ip
+    return ip.is_private or (ipv4 is not None and ipv4 in SHARED_ADDRESS_SPACE)
+
+
 def resolve_allowed_addresses(host: str, port: int | None, ip_allowlist: list[IpAllowedListEntryT]) -> list[str]:
-    """Resolve ``host`` and return its addresses, or refuse if one of them is private and not in ``ip_allowlist``.
+    """Resolve ``host`` and return its addresses, or refuse if one of them is local and not in ``ip_allowlist``.
 
     Connecting to a returned address, instead of to ``host``, rules out that a second lookup names another one.
     """
@@ -203,10 +214,10 @@ def resolve_allowed_addresses(host: str, port: int | None, ip_allowlist: list[Ip
     # could resolve to a local addresses (and could be returned by chance),
     # therefore we must check them all.
     for raw_ip in addrinfo_results:
-        # Convert to an IP object so we can tell if it is in private space.
+        # Convert to an IP object so we can tell if it is in local address space.
         ip = ipaddress.ip_address(unicodify(raw_ip))
-        # If this is a private address
-        if ip.is_private:
+        # If this is a local address
+        if _is_local(ip):
             results = []
             # If this IP is not anywhere in the allowlist
             for allowlisted in ip_allowlist:

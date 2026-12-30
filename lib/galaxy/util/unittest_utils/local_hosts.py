@@ -1,8 +1,10 @@
-"""Test helpers that put a local web server behind a hostname: a fake DNS and a server that can speak TLS."""
+"""Test helpers that put a local web server behind a hostname: a fake DNS and a server that can speak TLS.
+
+The fixture for an HTTPS server, which makes its certificate, is in :mod:`galaxy.util.unittest_utils.local_https`.
+"""
 
 from __future__ import annotations
 
-import datetime
 import json
 import socket
 import ssl
@@ -16,17 +18,9 @@ from http.server import (
     BaseHTTPRequestHandler,
     ThreadingHTTPServer,
 )
-from pathlib import Path
 from typing import Any
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import (
-    hashes,
-    serialization,
-)
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
 
 PUBLIC_ADDRESS = "8.8.8.8"
 LOCAL_ADDRESS = "127.0.0.1"
@@ -104,17 +98,17 @@ class LocalServer:
     It answers a request with the reply set in ``replies`` for its path (without the query string),
     and with ``BODY`` when there is none.
 
-    With ``tls_hostname`` it speaks HTTPS with a self-signed certificate for that hostname only, written
-    to ``ca_path`` so that clients can trust it.
+    With ``ca_path`` and ``key_path`` it speaks HTTPS with that self-signed certificate, which clients
+    can trust through ``ca_path``.
     """
 
     BODY = b"local data"
 
-    def __init__(self, tls_hostname: str | None = None, directory: Path | None = None) -> None:
+    def __init__(self, ca_path: str | None = None, key_path: str | None = None) -> None:
         self.requests: list[ReceivedRequest] = []
         # The server names that TLS clients asked for.
         self.server_names: list[str | None] = []
-        self.ca_path: str | None = None
+        self.ca_path = ca_path
         self.replies: dict[str, Reply] = {}
         received = self.requests
         replies = self.replies
@@ -153,13 +147,9 @@ class LocalServer:
 
         self._server = ThreadingHTTPServer((LOCAL_ADDRESS, 0), Handler)
         self.port = self._server.server_address[1]
-        if tls_hostname:
-            assert directory, "a directory is needed to write the certificate to"
-            self.ca_path = str(directory / "certificate.pem")
-            key_path = str(directory / "key.pem")
-            _write_self_signed_certificate(tls_hostname, self.ca_path, key_path)
+        if ca_path:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(self.ca_path, key_path)
+            context.load_cert_chain(ca_path, key_path)
             context.sni_callback = lambda sock, server_name, context: self.server_names.append(server_name)
             self._server.socket = context.wrap_socket(self._server.socket, server_side=True)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
@@ -183,43 +173,6 @@ class LocalServer:
         self._server.server_close()
 
 
-def _write_self_signed_certificate(hostname: str, certificate_path: str, key_path: str) -> None:
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    certificate = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-        .add_extension(
-            x509.KeyUsage(
-                digital_signature=True,
-                key_cert_sign=True,
-                content_commitment=False,
-                key_encipherment=False,
-                data_encipherment=False,
-                key_agreement=False,
-                crl_sign=False,
-                encipher_only=False,
-                decipher_only=False,
-            ),
-            critical=True,
-        )
-        .sign(key, hashes.SHA256())
-    )
-    Path(certificate_path).write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
-    Path(key_path).write_bytes(
-        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    )
-
-
 @pytest.fixture
 def local_http_server() -> Iterator[LocalServer]:
     server = LocalServer()
@@ -230,13 +183,3 @@ def local_http_server() -> Iterator[LocalServer]:
 
 
 TLS_HOSTNAME = "secure.example"
-
-
-@pytest.fixture
-def local_https_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[LocalServer]:
-    """An HTTPS server whose certificate is valid for ``TLS_HOSTNAME``."""
-    server = LocalServer(tls_hostname=TLS_HOSTNAME, directory=tmp_path_factory.mktemp("tls"))
-    try:
-        yield server
-    finally:
-        server.stop()
