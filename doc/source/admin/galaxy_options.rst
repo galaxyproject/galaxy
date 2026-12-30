@@ -4042,19 +4042,26 @@
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    List of allowed local network addresses for "Upload from URL"
-    dialog and for file sources that users create from templates, such
-    as an FTP, S3 or WebDAV server on the local network. That includes
-    templates in which the administrator set the address; file sources
-    in the file sources configuration are not checked. An address on
-    this list is open to both uses, on every port. By default, Galaxy
-    will deny access to the local network address space, to prevent
-    users making requests to services which the administrator did not
-    intend to expose. Previously, you could request any network
-    service that Galaxy might have had access to, even if the user
-    could not normally access it. It should be a comma-separated list
-    of IP addresses or IP address/mask, e.g.
+    List of allowed local network addresses for server-side URL
+    fetches: the "Upload from URL" dialog, http(s) and ftp URLs
+    fetched through file sources, DRS servers and their access URLs,
+    remote ZIP archives and TRS servers given by URL. It also covers
+    file sources that users create from templates, such as an FTP, S3
+    or WebDAV server on the local network. That includes templates in
+    which the administrator set the address; file sources in the file
+    sources configuration are not checked. An address on this list is
+    open to all of these uses, on every port. By default, Galaxy will
+    deny access to the local network address space, to prevent users
+    making requests to services which the administrator did not intend
+    to expose. Previously, you could request any network service that
+    Galaxy might have had access to, even if the user could not
+    normally access it. It should be a comma-separated list of IP
+    addresses or IP address/mask, e.g.
     10.10.10.10,10.0.1.0/24,fd00::/8
+    Data source tools are covered as well: the URL a data source sends
+    back is fetched by the job, so it is checked on the node that runs
+    the job, with the name lookup of that node. A data source on a
+    private address needs that address in this list.
 :Default: ``None``
 :Type: str
 

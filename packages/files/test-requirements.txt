@@ -1,3 +1,4 @@
+cryptography
 pytest
 pyftpdlib
 fs-gcsfs
