@@ -64,6 +64,19 @@ class TestUploadActivityRemoteFiles(PosixFileSourceSetup, SeleniumIntegrationTes
         assert content == "gene\tstart\tend\nORF1ab\t266\t21555\n"
 
     @selenium_test
+    @managed_history
+    def test_upload_from_remote_file_source_deferred(self) -> None:
+        uploader = self.upload_context("remote-files")
+        uploader.stage_remote_file("Posix", "a", {"deferred": True})
+        self.upload_screenshot_when_startable("upload_remote_files_deferred_staged")
+        assert uploader.start_and_wait_for_uploaded_hids() == [1]
+
+        hda = self.dataset_populator.get_history_dataset_details(self.current_history_id(), hid=1)
+        assert hda["state"] == "deferred", hda
+        # a deferred dataset is never fetched, so its source is all that says which file was picked
+        assert [source["source_uri"] for source in hda["sources"]] == ["gxfiles://posix_test/a"], hda
+
+    @selenium_test
     def test_long_remote_file_name_stays_in_its_column(self) -> None:
         long_name = "m84091_230808_224522_s2.hifi_reads.bc2001.default_long_unbroken_run_name" * 2
         with open(os.path.join(self.root_dir, long_name), "w") as f:
