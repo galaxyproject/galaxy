@@ -909,3 +909,84 @@ class TestUsersApi(ApiTestCase):
                 self._assert_status_code_is(response, 403)
                 builds = self._get(f"users/{user_id}/custom_builds").json()
                 assert "inaccessible_build" not in [build["id"] for build in builds]
+
+    @requires_admin
+    @requires_new_user
+    def test_change_password_requires_an_encoded_user_id(self):
+        email = "change_password_raw_id@bx.psu.edu"
+        user = self._setup_user(email)
+        raw_id = self._get(f"configuration/decode/{user['id']}", admin=True).json()["decoded_id"]
+        for user_id in (raw_id, str(raw_id), True):
+            messages = set()
+            for current in ("testpass", "not the password"):
+                response = self._change_password(id=user_id, current=current)
+                self._assert_status_code_is(response, 400)
+                messages.add(response.json()["err_msg"])
+            # The answer must not tell whether the password was right.
+            assert len(messages) == 1, messages
+        assert self._password_is(email, "testpass")
+
+    @requires_new_user
+    def test_change_password_with_encoded_user_id_and_current_password(self):
+        email = "change_password_encoded_id@bx.psu.edu"
+        user = self._setup_user(email)
+        response = self._change_password(id=user["id"], current="not the password")
+        self._assert_status_code_is(response, 400)
+        assert self._password_is(email, "testpass")
+
+        response = self._change_password(id=user["id"], current="testpass")
+        self._assert_status_code_is(response, 200)
+        assert self._password_is(email, "newtestpass")
+        # The form for expired passwords relies on the user being logged in afterwards.
+        current_user = requests.get(self._api_url("users/current"), cookies=response.cookies)
+        assert current_user.json()["id"] == user["id"]
+
+    @requires_admin
+    @requires_new_user
+    def test_change_password_refused_for_deleted_user(self):
+        email = "change_password_deleted@bx.psu.edu"
+        user = self._setup_user(email)
+        self._assert_status_code_is_ok(self._delete(f"users/{user['id']}", admin=True))
+        response = self._change_password(id=user["id"], current="testpass")
+        self._assert_status_code_is(response, 400)
+        assert requests.get(self._api_url("whoami"), cookies=response.cookies).json() is None
+        self._assert_status_code_is_ok(self._post(f"users/deleted/{user['id']}/undelete", admin=True))
+        assert self._password_is(email, "testpass")
+
+    @requires_new_user
+    def test_set_password(self):
+        email = "set_password_own@bx.psu.edu"
+        user = self._setup_user(email)
+        with self._different_user(email=email):
+            self._assert_status_code_is(self._set_password(user), 200)
+        assert self._password_is(email, "newtestpass")
+
+    @requires_new_user
+    def test_set_password_of_another_user(self):
+        email = "set_password_other@bx.psu.edu"
+        user = self._setup_user(email)
+        with self._different_user(email="set_password_caller@bx.psu.edu"):
+            self._assert_status_code_is(self._set_password(user), 403)
+        assert self._password_is(email, "testpass")
+
+    @requires_new_user
+    def test_set_password_ignores_user_id_in_payload(self):
+        email = "set_password_payload_id@bx.psu.edu"
+        user = self._setup_user(email)
+        other_email = "set_password_payload_id_other@bx.psu.edu"
+        other = self._setup_user(other_email)
+        with self._different_user(email=email):
+            self._assert_status_code_is(self._set_password(user, id=other["id"]), 200)
+        assert self._password_is(email, "newtestpass")
+        assert self._password_is(other_email, "testpass")
+
+    def _change_password(self, **payload):
+        payload = {"password": "newtestpass", "confirm": "newtestpass", **payload}
+        return requests.post(urljoin(self.url, "user/change_password"), json=payload)
+
+    def _set_password(self, user, **payload):
+        payload = {"current": "testpass", "password": "newtestpass", "confirm": "newtestpass", **payload}
+        return self._put(f"users/{user['id']}/password/inputs", data=payload, json=True)
+
+    def _password_is(self, email: str, password: str) -> bool:
+        return requests.get(self._api_url("authenticate/baseauth"), auth=(email, password)).ok

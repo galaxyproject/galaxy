@@ -1,5 +1,7 @@
 """Integration tests for user config options."""
 
+import requests
+
 from galaxy.exceptions import error_codes
 from galaxy_test.driver import integration_util
 
@@ -90,6 +92,15 @@ class TestAccountInterfaceDisabledIntegration(integration_util.IntegrationTestCa
                 json=True,
             )
             self._assert_config_does_not_allow(response)
+
+    def test_change_password_with_current_password_rejected(self):
+        email = "accountiface-changepassword@bx.psu.edu"
+        user = self._setup_user(email)
+        payload = {"id": user["id"], "current": "testpass", "password": "newtestpass", "confirm": "newtestpass"}
+        response = requests.post(f"{self.url}user/change_password", json=payload)
+        self._assert_status_code_is(response, 400)
+        assert "not allowed" in response.json()["err_msg"]
+        assert requests.get(self._api_url("authenticate/baseauth"), auth=(email, "testpass")).ok
 
     def test_update_identity_rejected_for_non_admin(self):
         with self._different_user("accountiface-update@bx.psu.edu"):

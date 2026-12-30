@@ -2,6 +2,7 @@
 Manager and Serializer for Users.
 """
 
+import calendar
 import hashlib
 import logging
 import random
@@ -650,7 +651,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             if not isinstance(id, int):
                 id = self.app.security.decode_id(id)
             user = self.by_id(id)
-            if user:
+            if user and not user.deleted:
                 message = self.app.auth_manager.check_change_password(user, current, trans.request)
                 if message:
                     return None, message
@@ -659,7 +660,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                     return None, message
                 return user, "Password has been changed."
             else:
-                return user, "User not found."
+                return None, "User not found."
 
     def __set_password(self, trans: ProvidesUserContext, user, password, confirm):
         if not password:
@@ -916,6 +917,24 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         if user.deleted or user.purged:
             return False
         return not self.app.config.user_activation_on or bool(user.active)
+
+    def is_login_allowed(self, user) -> bool:
+        """
+        Whether a user who proved their password may log in: not deleted or purged, and activated
+        or still within the activation grace period. The login form also refuses external users,
+        this check deliberately does not.
+        """
+        if user.deleted or user.purged:
+            return False
+        if self.app.config.user_activation_on and not user.active:
+            return self._is_within_activation_grace_period(user)
+        return True
+
+    def _is_within_activation_grace_period(self, user) -> bool:
+        grace_period_hours = int(self.app.config.activation_grace_period)
+        # create_time is a naive UTC timestamp
+        seconds_since_created = time.time() - calendar.timegm(user.create_time.timetuple())
+        return grace_period_hours != 0 and seconds_since_created <= grace_period_hours * 3600
 
     def get_or_create_remote_user(self, remote_user_email):
         """

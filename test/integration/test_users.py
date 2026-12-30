@@ -198,3 +198,26 @@ class TestUnclaimedAdminEmailIntegration(integration_util.IntegrationTestCase):
         response = self._put(f"users/{user['id']}", data={"email": self.assigned_admin_email}, json=True, admin=True)
         self._assert_status_code_is(response, 200)
         assert response.json()["is_admin"] is True
+
+
+class TestChangePasswordActivationIntegration(integration_util.IntegrationTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["user_activation_on"] = True
+        config["activation_grace_period"] = 0
+
+    def test_change_password_does_not_log_in_an_inactive_user(self):
+        email = "inactive-change-password@test.gx"
+        user = self._setup_user(email)
+        payload = {"id": user["id"], "current": "testpass", "password": "newtestpass", "confirm": "newtestpass"}
+        response = requests.post(f"{self.url}user/change_password", json=payload)
+        self._assert_status_code_is(response, 200)
+        assert requests.get(self._api_url("whoami"), cookies=response.cookies).json() is None
+
+        activate_response = self._put(f"users/{user['id']}", data={"active": True}, admin=True, json=True)
+        self._assert_status_code_is(activate_response, 200)
+        payload = {"id": user["id"], "current": "newtestpass", "password": "testpass", "confirm": "testpass"}
+        response = requests.post(f"{self.url}user/change_password", json=payload)
+        self._assert_status_code_is(response, 200)
+        assert requests.get(self._api_url("whoami"), cookies=response.cookies).json()["id"] == user["id"]
