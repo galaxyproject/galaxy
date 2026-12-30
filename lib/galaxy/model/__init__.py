@@ -5495,8 +5495,19 @@ class Dataset(Base, StorableObject, Serializable):
             and len(self.history_associations) == len(self.purged_history_associations)
         )
 
-    def full_delete(self, user=None):
-        """Remove the file and extra files, marks deleted and purged"""
+    def full_delete(self, user=None, remove_files: bool = True):
+        """Remove the file and extra files, marks deleted and purged
+
+        With ``remove_files=False`` the files are left in the object store.
+        """
+        if remove_files:
+            self._remove_files(user=user)
+        # Metadata files belong to the dataset's HDAs, purge_metadata_files() removes them.
+        self.deleted = True
+        self.purged = True
+
+    def _remove_files(self, user=None) -> None:
+        assert self.object_store
         try:
             self.object_store.delete(self, auth=ObjectStoreAuth(user=user) if user else None)
         except galaxy.exceptions.ObjectNotFound:
@@ -5507,16 +5518,15 @@ class Dataset(Base, StorableObject, Serializable):
                     self.object_store.delete(self, entire_dir=True, extra_dir=rel_path, dir_only=True)
                 except galaxy.exceptions.ObjectNotFound:
                     pass
-        # Metadata files belong to the dataset's HDAs, purge_metadata_files() removes them.
-        self.deleted = True
-        self.purged = True
 
-    def purge_metadata_files(self, user=None) -> None:
+    def purge_metadata_files(self, user=None, remove_files: bool = True) -> None:
         """Remove the metadata files of this dataset's HDAs once no HDA or LDDA uses the dataset any more.
 
         An HDA's metadata can name the metadata files of another HDA of the same dataset: job cache hits made
         before each output got its own copies share the source output's. So no file is removed while any HDA of
         the dataset isn't purged, or while a library uses it.
+
+        With ``remove_files=False`` they are marked purged, but left in the object store.
         """
         session = required_object_session(self)
         session.flush()
@@ -5537,7 +5547,7 @@ class Dataset(Base, StorableObject, Serializable):
         )
         auth = ObjectStoreAuth(user=user) if user else None
         for metadata_file in session.scalars(stmt).all():
-            metadata_file.purge(auth=auth)
+            metadata_file.purge(auth=auth, remove_file=remove_files)
 
     def get_access_roles(self, security_agent):
         return self._roles_for_action(security_agent.permitted_actions.DATASET_ACCESS.action)
@@ -11997,11 +12007,11 @@ class MetadataFile(Base, StorableObject, Serializable):
         identifier = getattr(self, store_by)
         return object_store, f"metadata_{identifier}.dat"
 
-    def purge(self, auth: ObjectStoreAuth | None = None) -> None:
+    def purge(self, auth: ObjectStoreAuth | None = None, remove_file: bool = True) -> None:
         """Remove this metadata file from the object store and mark it purged.
 
         A missing file still marks the row purged. If the file can't be removed the row is left as it was, so a
-        later purge retries it.
+        later purge retries it. With ``remove_file=False`` the row is marked purged and the file is left alone.
         """
         previous_flags = (self.deleted, self.purged)
         self.deleted = True
@@ -12009,6 +12019,8 @@ class MetadataFile(Base, StorableObject, Serializable):
         session = required_object_session(self)
         # Flush now so that a row sharing this file, purged after this one, sees this one purged.
         session.flush([self])
+        if not remove_file:
+            return
         object_store, alt_name = self._object_store_and_alt_name()
         if alt_name == f"metadata_{self.uuid}.dat":
             # The file is named by uuid, and importing a model store can give several rows the same uuid.

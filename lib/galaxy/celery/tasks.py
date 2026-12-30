@@ -200,10 +200,14 @@ def recalculate_user_disk_usage(
 
 @galaxy_task(action="purge a history dataset")
 def purge_hda(
-    hda_manager: HDAManager, hda_id: int, task_user_id: int | None = None, preserve_owner_update_time: bool = False
+    hda_manager: HDAManager,
+    hda_id: int,
+    task_user_id: int | None = None,
+    preserve_owner_update_time: bool = False,
+    cleanup_event_id: int | None = None,
 ):
     hda = hda_manager.by_id(hda_id)
-    hda_manager._purge(hda, preserve_owner_update_time=preserve_owner_update_time)
+    hda_manager._purge(hda, preserve_owner_update_time=preserve_owner_update_time, cleanup_event_id=cleanup_event_id)
 
 
 @galaxy_task(ignore_result=True, action="completely removes a set of datasets from the object_store")
@@ -281,7 +285,9 @@ def purge_history_datasets(
             user.update_time = now()
             sa_session.commit()
     # Remove underlying dataset files from object store
-    dataset_manager.purge_datasets(PurgeDatasetsTaskRequest(dataset_ids=dataset_ids))
+    dataset_manager.purge_datasets(
+        PurgeDatasetsTaskRequest(dataset_ids=dataset_ids, cleanup_event_id=request.cleanup_event_id)
+    )
 
 
 @galaxy_task(ignore_result=True, action="materializing dataset instance")

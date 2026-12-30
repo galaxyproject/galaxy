@@ -4,6 +4,7 @@ from collections.abc import Callable
 from sqlalchemy import select
 
 from galaxy import model
+from galaxy.managers.cleanup_events import create_cleanup_event
 from galaxy_test.base.populators import (
     DatasetCollectionPopulator,
     DatasetPopulator,
@@ -199,6 +200,67 @@ class TestPurgeDatasetsWithoutCeleryIntegration(TestPurgeDatasetsIntegration):
     # Datasets are purged during the request.
     expected_purge_task_count = 0
 
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["enable_celery_tasks"] = False
+        config["metadata_strategy"] = "directory"
+
+
+class TestSystemPurgeIntegration(integration_util.IntegrationTestCase):
+    """Purge a history on Galaxy's own behalf, on a server where users can't purge."""
+
+    dataset_populator: DatasetPopulator
+
+    def setUp(self):
+        super().setUp()
+        self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["allow_user_dataset_purge"] = False
+
+    def test_system_purge_of_history_removes_and_records_files(self):
+        history_id = self.dataset_populator.new_history()
+        hda = self._get_hda(self.dataset_populator.new_dataset(history_id, wait=True))
+        self._expect_system_purge_removes(hda)
+
+    def test_system_purge_of_history_removes_metadata_files(self):
+        history_id = self.dataset_populator.new_history()
+        hda = self._get_hda(self.dataset_populator.new_bam_dataset(history_id, self.test_data_resolver))
+        self._expect_system_purge_removes(hda, hda.metadata.bam_index.get_file_name())
+
+    def _get_hda(self, dataset: dict) -> model.HistoryDatasetAssociation:
+        hda_id = self._app.security.decode_id(dataset["id"])
+        hda = self._app.model.session.get(model.HistoryDatasetAssociation, hda_id)
+        assert hda
+        return hda
+
+    def _expect_system_purge_removes(self, hda: model.HistoryDatasetAssociation, *metadata_paths: str):
+        assert hda.dataset
+        paths = [hda.dataset.get_file_name(), *metadata_paths]
+        assert all(os.path.isfile(path) for path in paths)
+        session = self._app.model.session
+        dataset_id = hda.dataset.id
+        event_id = create_cleanup_event(session, "integration test").id
+
+        self._app.history_manager.purge(hda.history, cleanup_event_id=event_id)
+
+        def recorded_dataset_ids():
+            session.expire_all()
+            Association = model.CleanupEventDatasetAssociation
+            stmt = select(Association.dataset_id).where(Association.cleanup_event_id == event_id)
+            return session.scalars(stmt).all() or None
+
+        assert wait_on(recorded_dataset_ids, "purged dataset to be recorded", timeout=30) == [dataset_id]
+        dataset = session.get(model.Dataset, dataset_id)
+        assert dataset
+        assert dataset.purged
+        assert not any(os.path.exists(path) for path in paths)
+
+
+class TestSystemPurgeWithoutCeleryIntegration(TestSystemPurgeIntegration):
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)

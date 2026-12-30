@@ -1,10 +1,16 @@
+import os
 from typing import (
     Any,
 )
 
+from galaxy.managers.cleanup_events import create_cleanup_event
+from galaxy.model import History
 from galaxy.objectstore.templates.examples import get_example
 from galaxy_test.base import api_asserts
-from galaxy_test.base.populators import WorkflowPopulator
+from galaxy_test.base.populators import (
+    wait_on,
+    WorkflowPopulator,
+)
 from galaxy_test.driver import integration_util
 from ._base import BaseObjectStoreIntegrationTestCase
 from .test_selection_with_resource_parameters import DISTRIBUTED_OBJECT_STORE_CONFIG_TEMPLATE
@@ -264,6 +270,31 @@ class TestPerUserObjectStoreIntegration(BaseUserObjectStoreIntegration):
             # ... but datasets already stored in it remain readable.
             contents = self.dataset_populator.get_history_dataset_content(history_id, dataset=output)
             assert contents.startswith("1 2 3")
+
+    def test_system_purge_leaves_files_in_user_object_store(self):
+        object_store_id = self._create_simple_object_store()
+        with self.dataset_populator.test_history() as history_id:
+            storage_info, output = self._run_tool_with_object_store_id_and_then_revert(history_id, object_store_id)
+            assert storage_info["object_store_id"] == object_store_id
+            user_store_path = self._get_dataset_filename(history_id, output)
+            input_dataset = self.dataset_populator.get_history_dataset_details(history_id, hid=1)
+            server_store_path = self._get_dataset_filename(history_id, input_dataset)
+            assert os.path.isfile(user_store_path)
+            assert os.path.isfile(server_store_path)
+            session = self._app.model.session
+            history = session.get(History, self._app.security.decode_id(history_id))
+            assert history
+            event_id = create_cleanup_event(session, "integration test").id
+
+            self._app.history_manager.purge(history, cleanup_event_id=event_id)
+
+            def all_datasets_purged():
+                session.expire_all()
+                return all(hda.dataset and hda.dataset.purged for hda in history.datasets) or None
+
+            wait_on(all_datasets_purged, "datasets to become purged", timeout=30)
+            assert os.path.isfile(user_store_path)
+            assert not os.path.exists(server_store_path)
 
     def test_running_with_inaccessible_object_store_not_allowed(self):
         object_store_id = self._create_simple_object_store()

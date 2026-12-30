@@ -251,7 +251,12 @@ class HDAManager(
         return copy
 
     # .... deletion and purging
-    def purge(self, item, flush=True, **kwargs):
+    def purge(self, item, flush=True, *, cleanup_event_id: int | None = None, **kwargs):
+        """
+        Purge this HDA and the dataset underlying it, in a Celery task if those are enabled.
+
+        See ``DatasetManager.purge`` for ``cleanup_event_id``.
+        """
         preserve_owner_update_time = kwargs.get("preserve_owner_update_time", False)
         if self.app.config.enable_celery_tasks:
             from galaxy.celery.tasks import purge_hda
@@ -264,23 +269,36 @@ class HDAManager(
                     hda_id=item.id,
                     task_user_id=getattr(user, "id", None),
                     preserve_owner_update_time=preserve_owner_update_time,
+                    cleanup_event_id=cleanup_event_id,
                 ),
                 ignore_result=not kwargs.get("store_task_result", True),
             )
         else:
-            self._purge(item, flush=flush, preserve_owner_update_time=preserve_owner_update_time)
+            self._purge(
+                item,
+                flush=flush,
+                preserve_owner_update_time=preserve_owner_update_time,
+                cleanup_event_id=cleanup_event_id,
+            )
 
-    def _purge(self, hda: HistoryDatasetAssociation, flush: bool = True, preserve_owner_update_time: bool = False):
+    def _purge(
+        self,
+        hda: HistoryDatasetAssociation,
+        flush: bool = True,
+        preserve_owner_update_time: bool = False,
+        cleanup_event_id: int | None = None,
+    ):
         """
         Purge this HDA and the dataset underlying it.
         """
         # super().purge() checks this too, but only after the usage has been decreased
-        self.dataset_manager.error_unless_dataset_purge_allowed()
+        self.dataset_manager.error_unless_dataset_purge_allowed(cleanup_event_id=cleanup_event_id)
         user = hda.history.user if hda.history is not None else None
         self.mark_purged(user, [hda], preserve_owner_update_time=preserve_owner_update_time)
-        super().purge(hda, flush=flush)
+        super().purge(hda, flush=flush, cleanup_event_id=cleanup_event_id)
         assert hda.dataset
-        hda.dataset.purge_metadata_files(user=user)
+        remove_files = self.dataset_manager.removes_files(hda.dataset, cleanup_event_id)
+        hda.dataset.purge_metadata_files(user=user, remove_files=remove_files)
         if flush:
             self.session().commit()
 
