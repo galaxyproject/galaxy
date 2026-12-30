@@ -31,7 +31,7 @@ class TestHistorySharing(SeleniumTestCase):
         self.home()
         self.click_history_option_sharing()
         sharing = self.components.histories.sharing
-        self.share_unshare_with_user(sharing, user2_email)
+        self.share_unshare_with_user(sharing, user2_email, "histories", history_id)
 
         self.home()
         self.click_history_option_sharing()

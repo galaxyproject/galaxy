@@ -59,13 +59,14 @@ class TestWorkflowSharing(SeleniumTestCase, UsesWorkflowAssertions):
     def test_unsharing_workflow(self):
         user1_email, user2_email = self.setup_two_users_with_one_shared_workflow(share_by_id=True)
         self.submit_login(user1_email)
+        workflow_id = self.api_get("workflows")[0]["id"]
         self.workflow_index_open()
         # refine this to restrict checking for that workflow so published workflow don't break this test
         self._assert_showing_n_workflows(1)
         self.workflow_share_click()
 
         sharing = self.components.histories.sharing
-        self.share_unshare_with_user(sharing, user2_email)
+        self.share_unshare_with_user(sharing, user2_email, "workflows", workflow_id)
 
         self.home()
         self.workflow_index_open()
