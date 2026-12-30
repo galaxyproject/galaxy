@@ -40,19 +40,19 @@ const NODE_WIDTH = 200;
 export const NODE_TYPE_LABELS: Record<string, string> = {
     hda: "Dataset",
     hdca: "Collection",
-    tool_request: "Tool Execution",
+    tool_execution: "Tool Execution",
 };
 
 const NODE_ICONS: Record<string, typeof faFile> = {
     hda: faFile,
     hdca: faLayerGroup,
-    tool_request: faBolt,
+    tool_execution: faBolt,
 };
 
 const NODE_CSS_CLASS: Record<string, string> = {
     hda: "node-dataset",
     hdca: "node-collection",
-    tool_request: "node-tool-request",
+    tool_execution: "node-tool-execution",
 };
 
 /** Stable string key for the generic renderer, derived from the (src, id) ref. */
@@ -69,7 +69,7 @@ function resolveNodeLabel(node: ApiGraphNode, executionIndex?: number): string {
             return `${hid}${node.name ?? node.extension ?? "Dataset"}`;
         case "hdca":
             return `${hid}${node.name ?? node.collection_type ?? "Collection"}`;
-        case "tool_request": {
+        case "tool_execution": {
             const idx = executionIndex !== undefined ? `${executionIndex}: ` : "";
             return `${idx}${node.tool_name ?? shortenToolId(node.tool_id)}`;
         }
@@ -82,7 +82,7 @@ function resolveNodeBadge(node: ApiGraphNode): string | null {
             return node.extension ?? null;
         case "hdca":
             return node.collection_type ?? null;
-        case "tool_request":
+        case "tool_execution":
             return null;
     }
 }
@@ -135,7 +135,7 @@ function resolveDisplayState(node: ApiGraphNode): string | null {
             return (
                 stateFromPopulatedState(node.state) ?? stateFromJobSummary(node.job_state_summary) ?? node.state ?? null
             );
-        case "tool_request":
+        case "tool_execution":
             return null;
     }
 }
@@ -179,14 +179,14 @@ export function mapNodes(apiNodes: ApiGraphNode[], apiEdges: ApiGraphEdge[]): Hi
         outputVariants.get(sourceKey)!.push(edgeEndVariant(edge.source, edge));
     }
 
-    // Position-based execution index for tool_request nodes. The graph response
-    // is sorted by db_id (creation order), so the n-th tool_request here is
+    // Position-based execution index for tool execution nodes. The graph response
+    // is sorted by db_id (creation order), so the n-th tool execution here is
     // the n-th execution in the response — stable when the graph covers the
     // whole history, drifts when truncated or seed-filtered.
     const executionIndices = new Map<string, number>();
     let execCounter = 0;
     for (const node of apiNodes) {
-        if (node.src === "tool_request") {
+        if (node.src === "tool_execution") {
             execCounter += 1;
             executionIndices.set(node.id, execCounter);
         }
@@ -194,8 +194,8 @@ export function mapNodes(apiNodes: ApiGraphNode[], apiEdges: ApiGraphEdge[]): Hi
 
     return apiNodes.map((node) => {
         const key = nodeKey(node);
-        const isToolRequest = node.src === "tool_request";
-        const executionIndex = isToolRequest ? executionIndices.get(node.id) : undefined;
+        const isToolExecution = node.src === "tool_execution";
+        const executionIndex = isToolExecution ? executionIndices.get(node.id) : undefined;
         const inputs = inputVariants.get(key) ?? [];
         const outputs = outputVariants.get(key) ?? [];
 
@@ -205,7 +205,7 @@ export function mapNodes(apiNodes: ApiGraphNode[], apiEdges: ApiGraphEdge[]): Hi
         const stateRep: StateRepresentation | null = stateKey && stateKey in STATES ? STATES[stateKey] : null;
 
         // Tool nodes summarise their connections; data nodes show their state text.
-        const bodyText = isToolRequest
+        const bodyText = isToolExecution
             ? toolConnectionSummary(inputs.length, outputs.length)
             : (stateRep?.text ?? null);
 
@@ -226,7 +226,7 @@ export function mapNodes(apiNodes: ApiGraphNode[], apiEdges: ApiGraphEdge[]): Hi
                 typeLabel: NODE_TYPE_LABELS[node.src] ?? node.src,
                 /** Encoded id of the underlying item (no prefix). */
                 itemId: node.id,
-                toolId: isToolRequest ? node.tool_id : null,
+                toolId: isToolExecution ? node.tool_id : null,
                 executionIndex,
                 inputCount: inputs.length,
                 outputCount: outputs.length,

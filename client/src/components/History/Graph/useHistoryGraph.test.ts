@@ -111,20 +111,20 @@ describe("useHistoryGraph", () => {
             expect(isTruncated.value).toBe(false);
         });
 
-        it("maps nodes and filters tool_request nodes for the executions list", () => {
+        it("maps nodes and filters tool execution nodes for the executions list", () => {
             mockGraphData.value = {
                 nodes: [
                     { id: "1", src: "hda" },
-                    { id: "2", src: "tool_request" },
+                    { id: "2", src: "tool_execution" },
                     { id: "3", src: "hdca" },
-                    { id: "4", src: "tool_request" },
+                    { id: "4", src: "tool_execution" },
                 ],
                 edges: [],
                 truncated: { item_count_capped: false },
             };
             const { graphNodes, toolExecutionNodes } = useHistoryGraph(ref("h1"), ref(undefined), ref(undefined));
             expect(graphNodes.value).toHaveLength(4);
-            expect(toolExecutionNodes.value.map((n) => n.id)).toEqual(["tool_request:2", "tool_request:4"]);
+            expect(toolExecutionNodes.value.map((n) => n.id)).toEqual(["tool_execution:2", "tool_execution:4"]);
         });
 
         it("surfaces the truncation flag from the API payload", () => {

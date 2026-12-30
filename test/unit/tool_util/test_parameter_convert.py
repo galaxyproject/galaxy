@@ -22,6 +22,7 @@ from galaxy.tool_util.parameters import (
     LandingRequestToolState,
     MappedCollectionInput,
     RelaxedRequestToolState,
+    replace_batches_with_job_values,
     RequestInternalDereferencedToolState,
     RequestInternalToolState,
     RequestToolState,
@@ -392,6 +393,25 @@ def test_from_workflow_execution_state_keeps_nested_input_named_like_a_mapped_on
     request_internal = from_workflow_execution_state(resolved_state, {"f1": MAPPED_HDCA}, bundle)
 
     assert request_internal.input_state == resolved_state
+
+
+def test_replace_batches_with_job_values_at_any_depth():
+    batch = {"__class__": "Batch", "values": [{"src": "hda", "id": 1}, {"src": "hda", "id": 2}]}
+    request_state = {"section": {"input": batch, "threshold": 4}, "repeat": [{"input": batch}], "flag": True}
+    job_state = {
+        "section": {"input": {"src": "hda", "id": 2}, "threshold": 4},
+        "repeat": [{"input": {"src": "hda", "id": 2}}],
+        "flag": True,
+    }
+
+    assert replace_batches_with_job_values(request_state, job_state) == job_state
+
+
+def test_replace_batches_with_job_values_keeps_request_values_outside_batches():
+    request_state = {"input": {"src": "hda", "id": 1}, "threshold": 4, "optional": None}
+    job_state = {"input": {"src": "hda", "id": 1}, "threshold": 4, "optional": None, "default_filled": 3}
+
+    assert replace_batches_with_job_values(request_state, job_state) == request_state
 
 
 def test_fill_defaults():

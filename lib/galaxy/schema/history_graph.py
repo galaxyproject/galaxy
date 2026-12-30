@@ -9,9 +9,9 @@ from pydantic import (
 
 # Graph-local src vocabulary. Scoped to this context exactly as src is
 # scoped elsewhere in Galaxy (DataItemSourceType, src: Literal["job"],
-# etc.). "hda"/"hdca" align with the rest of the codebase; "tool_request"
+# etc.). "hda"/"hdca" align with the rest of the codebase; "tool_execution"
 # is the graph's tool-execution node.
-NodeSrc = Literal["hda", "hdca", "tool_request"]
+NodeSrc = Literal["hda", "hdca", "tool_execution"]
 
 
 class NodeRef(BaseModel):

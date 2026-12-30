@@ -445,6 +445,24 @@ def from_workflow_execution_state(
     return internal_state
 
 
+def replace_batches_with_job_values(request_state: Any, job_state: Any) -> Any:
+    result = request_state
+    if isinstance(request_state, dict) and request_state.get("__class__") == "Batch":
+        result = job_state
+    elif isinstance(request_state, dict):
+        job_dict = job_state if isinstance(job_state, dict) else {}
+        result = {
+            key: replace_batches_with_job_values(value, job_dict.get(key)) for key, value in request_state.items()
+        }
+    elif isinstance(request_state, list):
+        job_list = job_state if isinstance(job_state, list) else []
+        result = [
+            replace_batches_with_job_values(value, job_list[index] if index < len(job_list) else None)
+            for index, value in enumerate(request_state)
+        ]
+    return result
+
+
 def encode_test(
     test_case_state: TestCaseToolState,
     input_models: ToolParameterBundle,

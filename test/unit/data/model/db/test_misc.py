@@ -508,3 +508,15 @@ def test_ok_to_edit_metadata_ldda_in_use(session, make_ldda, make_job, add_assoc
     session.commit()
 
     assert ldda.ok_to_edit_metadata()
+
+
+def test_job_is_not_part_of_a_foreign_key_cycle():
+    tables = m.mapper_registry.metadata.tables
+    reachable: set[str] = set()
+    pending = {foreign_key.column.table.name for foreign_key in tables["job"].foreign_keys} - {"job"}
+    while pending:
+        name = pending.pop()
+        reachable.add(name)
+        pending |= {foreign_key.column.table.name for foreign_key in tables[name].foreign_keys} - reachable
+    assert "tool_execution" in reachable
+    assert "job" not in reachable

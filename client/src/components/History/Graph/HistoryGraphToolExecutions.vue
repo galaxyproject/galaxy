@@ -38,7 +38,7 @@ function isExpanded(id: string): boolean {
 <template>
     <div class="history-graph-tool-executions p-2">
         <GAlert v-if="nodes.length === 0" show variant="info" class="mb-0">
-            No tool executions to show. Galaxy started capturing tool execution data with release 26.1.
+            No tool executions to show. Galaxy started capturing tool execution data with release 27.0.
         </GAlert>
         <template v-else>
             <div v-for="node in nodes" :key="node.id" class="ui-portlet-section mb-2">

@@ -18,7 +18,7 @@ EncodedId = Annotated[str, Field(pattern="^[0-9a-f]+$")]
 NODE_SRC_TITLES = {
     "hda": ("Dataset", "A history dataset."),
     "hdca": ("Collection", "A history dataset collection."),
-    "tool_request": ("Tool run", "A tool request, i.e. one tool execution."),
+    "tool_execution": ("Tool run", "One execution of a tool."),
 }
 
 SeedSrc = Annotated[

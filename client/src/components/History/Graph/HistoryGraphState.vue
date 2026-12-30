@@ -26,7 +26,7 @@ withDefaults(
     <GAlert v-else-if="nodeCount === 0" show variant="info" class="m-3">{{ emptyMessage }}</GAlert>
     <GAlert v-else-if="executionCount === 0" show variant="info" class="m-3">
         No History Graph available. Please ensure that the History contains tool executions, and note that Galaxy
-        started capturing the required tool execution data with release 26.1.
+        started capturing the required tool execution data with release 27.0.
     </GAlert>
     <slot v-else />
 </template>

@@ -5663,6 +5663,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tool_executions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a tool execution and its jobs. */
+        get: operations["get_tool_execution_api_tool_executions__id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tool_landings": {
         parameters: {
             query?: never;
@@ -14797,7 +14814,7 @@ export interface components {
              * Src
              * @enum {string}
              */
-            src: "hda" | "hdca" | "tool_request";
+            src: "hda" | "hdca" | "tool_execution";
             /** State */
             state?: string | null;
             /** Tool Id */
@@ -21054,7 +21071,7 @@ export interface components {
              * Src
              * @enum {string}
              */
-            src: "hda" | "hdca" | "tool_request";
+            src: "hda" | "hdca" | "tool_execution";
         };
         /**
          * NotificationBroadcastUpdateRequest
@@ -26552,6 +26569,37 @@ export interface components {
              * @example value	dbkey	name	path
              */
             values: string;
+        };
+        /** ToolExecutionModel */
+        ToolExecutionModel: {
+            /**
+             * ID
+             * @description Encoded ID of the tool execution.
+             * @example 0123456789ABCDEF
+             */
+            id: string;
+            /**
+             * Jobs
+             * @default []
+             */
+            jobs: components["schemas"]["ToolRequestJobReference"][];
+            /**
+             * Tool Request Id
+             * @description Encoded ID of the tool request the execution belongs to.
+             */
+            tool_request_id?: string | null;
+            /**
+             * Tool State
+             * @description The tool state the execution ran with, null if none was recorded.
+             */
+            tool_state: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Tool State Validated
+             * @description Whether the tool state validated against the tool's model.
+             */
+            tool_state_validated: boolean;
         };
         /**
          * ToolInstallationRequestCreateContent
@@ -44627,7 +44675,7 @@ export interface operations {
                 /** @description Include deleted datasets and collections. */
                 include_deleted?: boolean;
                 /** @description Optional: src of the node to focus the subgraph on. Provide with seed_id. */
-                seed_src?: ("hda" | "hdca" | "tool_request") | null;
+                seed_src?: ("hda" | "hdca" | "tool_execution") | null;
                 /** @description Optional: encoded id of the node to focus the subgraph on. Provide with seed_src. */
                 seed_id?: string | null;
                 /** @description Direction for seed-based subgraph extraction. */
@@ -52406,6 +52454,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ToolDataDetails"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    get_tool_execution_api_tool_executions__id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolExecutionModel"];
                 };
             };
             /** @description Request Error */

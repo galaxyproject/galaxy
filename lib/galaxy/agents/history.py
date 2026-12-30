@@ -131,7 +131,7 @@ class HistoryAgent(BaseGalaxyAgent):
         async def get_history_graph(
             ctx: RunContext[GalaxyAgentDependencies],
             history_id: str,
-            seed_src: Literal["hda", "hdca", "tool_request"] | None = None,
+            seed_src: Literal["hda", "hdca", "tool_execution"] | None = None,
             seed_id: str | None = None,
             direction: Literal["backward", "forward", "both"] = "both",
             depth: int = 5,
@@ -141,13 +141,13 @@ class HistoryAgent(BaseGalaxyAgent):
 
             Use this for questions about LINEAGE, PROVENANCE, or HOW a dataset was
             produced, and when summarizing an analysis end-to-end. Returns nodes
-            (datasets, collections, tool_requests) and edges showing producer/consumer
+            (datasets, collections, tool executions) and edges showing producer/consumer
             relationships, plus truncation info indicating whether the graph was capped.
 
             Args:
                 history_id: encoded id from list_user_histories.
                 seed_src: optional node src to anchor the graph around. One of
-                    "hda" (dataset), "hdca" (collection), "tool_request"
+                    "hda" (dataset), "hdca" (collection), "tool_execution"
                     (tool execution). Provide with seed_id.
                 seed_id: optional encoded node id paired with seed_src. Omit
                     both for a recent overview of the whole history.

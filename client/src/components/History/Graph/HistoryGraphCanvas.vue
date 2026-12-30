@@ -32,8 +32,8 @@ const emit = defineEmits<{ (e: "nodeSelected", node: HistoryGraphNode | null): v
 <style lang="scss" scoped>
 @import "@/style/scss/theme/blue.scss";
 
-/* Tool request nodes use the primary header colour (no dataset state). */
-:deep(.node-tool-request) .graph-node-header {
+/* Tool execution nodes use the primary header colour (no dataset state). */
+:deep(.node-tool-execution) .graph-node-header {
     background: $brand-primary;
     color: $white;
 }

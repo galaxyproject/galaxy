@@ -34,7 +34,7 @@ const { jobId: creatingJobId, loading: lookupLoading, error: lookupError } = use
 
 <template>
     <ToolExecutionJobs
-        v-if="nodeSrc === 'tool_request' && itemId"
+        v-if="nodeSrc === 'tool_execution' && itemId"
         :tool-execution-id="itemId"
         :info-title="infoTitle"
         :info-icon="infoIcon" />
