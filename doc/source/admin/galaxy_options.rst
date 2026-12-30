@@ -4401,7 +4401,11 @@
     remote ZIP archives, TRS servers given by URL, and the servers of
     Invenio, Zenodo, Dataverse, eLabFTW, RSpace, Onedata, Hugging Face
     (custom endpoint), BaseSpace and AnVIL file sources, whether a
-    user or an administrator configured them. By default, Galaxy will
+    user or an administrator configured them. It also covers every
+    file source that users create from templates, such as an FTP, S3
+    or WebDAV server on the local network. That includes templates in
+    which the administrator set the address. An address on this list
+    is open to all these uses, on every port. By default, Galaxy will
     deny access to the local network address space, to prevent users
     making requests to services which the administrator did not intend
     to expose. Previously, you could request any network service that
