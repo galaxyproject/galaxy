@@ -2288,14 +2288,9 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self._workflow_card_action(name, self.navigation.workflows.view_button, tab=tab)
         return self.components.workflows.workflow_preview_container.wait_for_visible()
 
-    def _workflow_card_action(self, name: str, action: Target, tab: Target | None = None):
-        """Search the workflow list (``tab``, default My workflows), click ``action`` and return its card."""
-
-        def click_action(card: WebElementProtocol) -> WebElementProtocol:
-            card.find_element(*action.element_locator).click()
-            return card
-
-        return self._with_workflow_card(name, click_action, tab=tab)
+    def _workflow_card_action(self, name: str, action: Target, tab: Target | None = None) -> None:
+        """Search the workflow list (``tab``, default My workflows) and click ``action`` on the card for ``name``."""
+        self._with_workflow_card(name, lambda card: card.find_element(*action.element_locator).click(), tab=tab)
 
     def _with_workflow_card(self, name: str, use: Callable[[WebElementProtocol], T], tab: Target | None = None) -> T:
         """Search the workflow list (``tab``, default My workflows) and return ``use`` of the card for ``name``."""
@@ -2391,13 +2386,19 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def workflow_delete_by_name(self, name: str):
         """Delete the workflow titled ``name`` (else the only one whose title contains it)."""
         workflows = self.navigation.workflows
-        card = self._workflow_card_action(name, workflows.workflow_drop_down)
-        # Every card renders its own (hidden) menu, so the item must come from this card.
-        delete_item = card.find_element(*workflows.delete_button.element_locator)
-        self._wait_on(
-            delete_item.is_displayed, f"delete item of workflow [{name}]", wait_type=self.wait_types.UX_RENDER
-        )
-        delete_item.click()
+
+        def click_delete(card: WebElementProtocol) -> None:
+            # Every card renders its own (hidden) menu, so the item must come from this card.
+            delete_item = card.find_element(*workflows.delete_button.element_locator)
+            # A retry finds the menu already open, and a second click would close it.
+            if not delete_item.is_displayed():
+                card.find_element(*workflows.workflow_drop_down.element_locator).click()
+                self._wait_on(
+                    delete_item.is_displayed, f"delete item of workflow [{name}]", wait_type=self.wait_types.UX_RENDER
+                )
+            delete_item.click()
+
+        self._with_workflow_card(name, click_delete)
         self.components.confirm_dialog.ok_button.wait_for_and_click()
 
     def workflow_bookmark_by_name(self, name: str):
