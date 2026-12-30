@@ -10,8 +10,12 @@ from galaxy.files.models import (
     FilesSourceRuntimeContext,
 )
 from galaxy.files.uris import (
+    CheckedAddressSession,
     get_reusable_http_session,
+    get_validating_redirects,
     validate_non_local,
+    ValidatingFTPHandler,
+    ValidatingRedirectHandler,
 )
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
@@ -27,6 +31,8 @@ from . import (
 )
 
 log = logging.getLogger(__name__)
+
+FETCH_SCHEMES = ("http", "https", "ftp")
 
 # ASCII control characters, space, and DEL must be percent-encoded in a URL;
 # same character set http.client refuses in a request line.
@@ -77,6 +83,7 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
         self, source_path: str, native_path: str, context: FilesSourceRuntimeContext[HTTPFileSourceConfiguration]
     ):
         config = context.config
+        allowlist = self._allowlist or config.fetch_url_allowlist
         scheme = urlparse(source_path).scheme.lower()
         if scheme in ("http", "https") and _DISALLOWED_URL_CHARACTERS.search(source_path):
             raise ValueError(
@@ -84,15 +91,21 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
                 "The URL source should properly percent-encode the path."
             )
 
+        validate_non_local(source_path, allowlist, schemes=FETCH_SCHEMES)
         with ExitStack() as stack:
             if scheme == "ftp":
                 req = urllib.request.Request(source_path, headers=config.http_headers)
-                page = stack.enter_context(urllib.request.urlopen(req, timeout=DEFAULT_SOCKET_TIMEOUT))
+                opener = urllib.request.build_opener(
+                    ValidatingRedirectHandler(allowlist, schemes=FETCH_SCHEMES), ValidatingFTPHandler(allowlist)
+                )
+                page = stack.enter_context(opener.open(req, timeout=DEFAULT_SOCKET_TIMEOUT))
             else:
-                session = get_reusable_http_session() or stack.enter_context(requests.Session())
+                session = get_reusable_http_session(allowlist) or stack.enter_context(CheckedAddressSession(allowlist))
                 page = stack.enter_context(
-                    session.get(
+                    get_validating_redirects(
+                        session,
                         source_path,
+                        allowlist,
                         headers=config.http_headers,
                         stream=True,
                         timeout=DEFAULT_SOCKET_TIMEOUT,
@@ -104,7 +117,7 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
                 page.raw.decode_content = True
             # Verify url post-redirects is still allowlisted
             final_url = page.geturl() if scheme == "ftp" else page.url
-            validate_non_local(final_url, self._allowlist or config.fetch_url_allowlist)
+            validate_non_local(final_url, allowlist, schemes=FETCH_SCHEMES)
             return stream_to_path(
                 page if scheme == "ftp" else page.raw,
                 native_path,

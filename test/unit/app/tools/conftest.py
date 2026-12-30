@@ -1,3 +1,5 @@
+import ipaddress
+import socket
 from tempfile import mkdtemp
 from unittest.mock import Mock
 
@@ -7,7 +9,26 @@ from galaxy.model import tool_shed_install
 from galaxy.model.tool_shed_install import mapping
 from galaxy.tool_shed.cache import ToolShedRepositoryCache
 from galaxy.tool_util.toolbox.base import ToolConfRepository
+from galaxy.util.unittest_utils.local_hosts import (  # noqa: F401
+    fake_dns,
+    local_http_server,
+)
 from galaxy.util.unittest_utils.test_http_server import test_http_server  # noqa: F401
+
+
+@pytest.fixture
+def fake_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve hostnames to a fixed public address instead of querying DNS; IP literals resolve normally."""
+    real_getaddrinfo = socket.getaddrinfo
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        try:
+            ipaddress.ip_address(host.strip("[]"))
+        except ValueError:
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", port or 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
 
 
 @pytest.fixture

@@ -2,6 +2,11 @@ import pytest
 
 from galaxy.schema.fields import Security
 from galaxy.security.idencoding import IdEncodingHelper
+from galaxy.util.unittest_utils.local_hosts import (  # noqa: F401
+    fake_dns,
+    local_http_server,
+    local_https_server,
+)
 
 
 @pytest.fixture(scope="session", autouse=True)

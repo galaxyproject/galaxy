@@ -3442,17 +3442,20 @@ class OutputParameterJSONTool(Tool):
                 rval[key] = str(value)
         return rval
 
+    def _output_parameter_job_config(self, param_dict) -> dict[str, Any]:
+        return dict(
+            GALAXY_DATATYPES_CONF_FILE=param_dict.get("GALAXY_DATATYPES_CONF_FILE"),
+            GALAXY_ROOT_DIR=param_dict.get("GALAXY_ROOT_DIR"),
+            TOOL_PROVIDED_JOB_METADATA_FILE=self.provided_metadata_file,
+        )
+
     def output_parameter_json(self, out_data: OutDataDictT, param_dict) -> tuple[str, str]:
         json_params = {}
         json_params["param_dict"] = self._prepare_json_param_dict(
             param_dict
         )  # it would probably be better to store the original incoming parameters here, instead of the Galaxy modified ones?
         json_params["output_data"] = []
-        json_params["job_config"] = dict(
-            GALAXY_DATATYPES_CONF_FILE=param_dict.get("GALAXY_DATATYPES_CONF_FILE"),
-            GALAXY_ROOT_DIR=param_dict.get("GALAXY_ROOT_DIR"),
-            TOOL_PROVIDED_JOB_METADATA_FILE=self.provided_metadata_file,
-        )
+        json_params["job_config"] = self._output_parameter_job_config(param_dict)
         json_filename = None
         for out_name, data in out_data.items():
             # use wrapped dataset to access certain values
@@ -3666,6 +3669,14 @@ class DataSourceTool(OutputParameterJSONTool):
         if "GALAXY_URL" not in self.inputs:
             self.inputs["GALAXY_URL"] = self._build_GALAXY_URL_parameter()
             self.inputs_by_page[0]["GALAXY_URL"] = self.inputs["GALAXY_URL"]
+
+    def _output_parameter_job_config(self, param_dict) -> dict[str, Any]:
+        job_config = super()._output_parameter_job_config(param_dict)
+        # The download script checks the addresses it requests against this list. The configuration of
+        # remote tool evaluation has none, and a job without one is checked against an empty list.
+        ip_allowlist = getattr(self.app.config, "fetch_url_allowlist_ips", None) or []
+        job_config["FETCH_URL_ALLOWLIST"] = [str(ip) for ip in ip_allowlist]
+        return job_config
 
     def exec_before_job(self, app, inp_data: InpDataDictT, out_data: OutDataDictT, param_dict=None):
         if param_dict is None:

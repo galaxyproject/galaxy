@@ -7,6 +7,7 @@ from unittest import (
 )
 
 import pytest
+import responses
 import yaml
 
 from galaxy.config import GalaxyAppConfiguration
@@ -14,12 +15,14 @@ from galaxy.exceptions import (
     ConfigDoesNotAllowException,
     GatewayTimeoutException,
     MessageException,
+    RequestParameterInvalidException,
 )
 from galaxy.util import requests
 from galaxy.util.unittest_utils import (
     skip_if_dockstore_down,
     skip_if_workflowhub_down,
 )
+from galaxy.version import VERSION
 from galaxy.workflow import trs_proxy
 from galaxy.workflow.trs_proxy import (
     GA4GH_GALAXY_DESCRIPTOR,
@@ -135,6 +138,68 @@ def test_match_url():
     assert expected_exception, "matching url against localhost should fail"
 
 
+@pytest.mark.parametrize("url", ["file:///ga4gh/trs/v2/tools/x/versions/1", "FILE:///ga4gh/trs/v2/tools/x/versions/1"])
+def test_match_url_rejects_file_uri(url):
+    with pytest.raises(RequestParameterInvalidException):
+        get_trs_proxy().match_url(url, [])
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_server_from_url_refuses_redirect_to_private_address():
+    responses.get(
+        "https://trs.example/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "http://127.0.0.1/tools/x"}
+    )
+    redirect_target = responses.get("http://127.0.0.1/tools/x", json={"id": "x"})
+    with pytest.raises(ConfigDoesNotAllowException):
+        get_trs_proxy().server_from_url("https://trs.example").get_tool("x")
+    assert redirect_target.call_count == 0
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_server_from_url_follows_redirect_to_public_host():
+    responses.get(
+        "https://trs.example/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "https://other.example/tools/x"}
+    )
+    redirect_target = responses.get("https://other.example/tools/x", json={"id": "x"})
+    assert get_trs_proxy().server_from_url("https://trs.example").get_tool("x") == {"id": "x"}
+    assert redirect_target.call_count == 1
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_server_from_url_follows_allowlisted_redirect():
+    responses.get(
+        "https://trs.example/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "http://127.0.0.1/tools/x"}
+    )
+    redirect_target = responses.get("http://127.0.0.1/tools/x", json={"id": "x"})
+    proxy = TrsProxy(GalaxyAppConfiguration(fetch_url_allowlist="127.0.0.1", override_tempdir=False))
+    assert proxy.server_from_url("https://trs.example").get_tool("x") == {"id": "x"}
+    assert redirect_target.call_count == 1
+
+
+@responses.activate
+def test_configured_server_follows_redirect_unchecked():
+    responses.get(
+        "https://dockstore.org/api/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "http://127.0.0.1/tools/x"}
+    )
+    redirect_target = responses.get("http://127.0.0.1/tools/x", json={"id": "x"})
+    assert get_trs_proxy().get_server("dockstore").get_tool("x") == {"id": "x"}
+    assert redirect_target.call_count == 1
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_trs_requests_send_galaxy_user_agent():
+    responses.get("https://trs.example/ga4gh/trs/v2/tools/x", json={"id": "x"})
+    responses.get("https://dockstore.org/api/ga4gh/trs/v2/tools/x", json={"id": "x"})
+    proxy = get_trs_proxy()
+    proxy.server_from_url("https://trs.example").get_tool("x")
+    proxy.get_server("dockstore").get_tool("x")
+    assert [call.request.headers["User-Agent"] for call in responses.calls] == [f"galaxy/{VERSION}"] * 2
+
+
 @skip_if_workflowhub_down
 def test_server_from_url():
     proxy = get_trs_proxy()
@@ -199,14 +264,15 @@ def _response(status_code, text, headers=None):
 
 
 def _mock_get(trs_response):
-    def get(url, **kwargs):
+    def request(method, url, **kwargs):
         if url == "https://workflowhub.eu/":
             return _response(200, "<html>WorkflowHub</html>")
         if isinstance(trs_response, Exception):
             raise trs_response
         return trs_response
 
-    return mock.patch.object(requests, "get", side_effect=get)
+    # Session.request is shared by requests.get and the session TrsServer opens.
+    return mock.patch("requests.Session.request", side_effect=request)
 
 
 def test_non_trs_error_page_reports_status_without_body():
@@ -297,7 +363,8 @@ def test_slow_server_reported_as_timeout():
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         host, port = listener.getsockname()
-        server = get_trs_proxy().server_from_url(f"http://{host}:{port}")
+        proxy = TrsProxy(GalaxyAppConfiguration(fetch_url_allowlist="127.0.0.1", override_tempdir=False))
+        server = proxy.server_from_url(f"http://{host}:{port}")
         with mock.patch.object(trs_proxy, "TRS_REQUEST_TIMEOUT", (1, 0.1)):
             with pytest.raises(MessageException, match=r"did not respond in time"):
                 server.get_tool("138")

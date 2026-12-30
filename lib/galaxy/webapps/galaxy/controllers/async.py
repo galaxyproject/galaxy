@@ -7,6 +7,7 @@ from typing import cast
 from urllib.parse import urlencode
 
 from galaxy import web
+from galaxy.files.uris import ValidatingSession
 from galaxy.model import (
     History,
     HistoryDatasetAssociation,
@@ -236,12 +237,15 @@ class ASync(BaseUIController):
                 url = f"{url}{url_join_char}{urlencode(params.flatten())}"
                 log.debug(f"connecting to -> {url}")
                 trans.log_event(f"Async connecting to -> {url}")
-                text = requests.get(url, timeout=DEFAULT_SOCKET_TIMEOUT).text.strip()
+                session: requests.Session = ValidatingSession(trans.app.config.fetch_url_allowlist_ips)
+                with session:
+                    text = session.get(url, timeout=DEFAULT_SOCKET_TIMEOUT).text.strip()
                 if not text.endswith("OK"):
                     raise Exception(text)
                 data.state = data.blurb = data.states.RUNNING
             except Exception as e:
                 data.info = unicodify(e)
+                data.set_size()
                 data.state = data.blurb = data.states.ERROR
 
             trans.sa_session.commit()

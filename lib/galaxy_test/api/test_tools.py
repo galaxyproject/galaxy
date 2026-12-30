@@ -15,6 +15,7 @@ import pytest
 from jsonschema import validate
 from jsonschema.exceptions import ValidationError
 from openpyxl import Workbook
+from pytest_httpserver import HTTPServer
 from requests import get
 
 from galaxy.tool_util.verify.interactor import ValidToolTestDict
@@ -58,6 +59,28 @@ MINIMAL_TOOL_NO_ID = {
     "inputs": [],
     "outputs": {"output1": {"format": "txt", "type": "data", "from_work_dir": "output.txt"}},
 }
+DATA_SOURCE_DATA = "data from the data source\n"
+DATA_SOURCE_REFUSED = "not permitted by server configuration"
+
+
+def _local_http_server():
+    # The test driver allows fetching from 127.0.0.0/24.
+    server = HTTPServer(host="127.0.0.1", port=0)
+    server.start()
+    try:
+        yield server
+    finally:
+        server.clear()
+        server.stop()
+
+
+data_source_server = pytest.fixture(_local_http_server)
+other_data_source_server = pytest.fixture(_local_http_server)
+
+
+def _url_outside_allowlist(server: HTTPServer, path: str) -> str:
+    # 0.0.0.0 reaches a server that listens on 127.0.0.1 and is not one of the addresses the test driver allows.
+    return f"http://0.0.0.0:{server.port}{path}"
 
 
 class TestsTools:
@@ -935,6 +958,55 @@ class TestToolsApi(ApiTestCase, TestsTools):
             output_details = self.dataset_populator.get_history_dataset_details(history_id, dataset=output, wait=False)
             assert output_details["state"] == "error", output_details
             assert "has not sent back a URL parameter" in output_details["misc_info"], output_details
+
+    def _run_data_source(self, history_id: str, url: str) -> dict[str, Any]:
+        payload = self.dataset_populator.run_tool_payload(
+            tool_id="test_data_source",
+            inputs={"URL": url, "URL_method": "get", "data_type": "txt"},
+            history_id=history_id,
+        )
+        create_response = self._post("tools", data=payload)
+        self._assert_status_code_is(create_response, 200)
+        (output,) = create_response.json()["outputs"]
+        self.dataset_populator.wait_for_history(history_id, assert_ok=False)
+        details = self.dataset_populator.get_history_dataset_details(history_id, dataset=output, wait=False)
+        details["content"] = self.dataset_populator.get_history_dataset_content(history_id, dataset=output, wait=False)
+        return details
+
+    @skip_without_tool("test_data_source")
+    def test_data_source_address_outside_allowlist_is_not_requested(self, data_source_server):
+        data_source_server.expect_request("/data").respond_with_data(DATA_SOURCE_DATA)
+        with self.dataset_populator.test_history() as history_id:
+            output = self._run_data_source(history_id, _url_outside_allowlist(data_source_server, "/data"))
+            assert output["state"] == "error", output
+            assert DATA_SOURCE_REFUSED in output["misc_info"], output
+            assert output["content"] == ""
+            assert data_source_server.log == []
+
+    @skip_without_tool("test_data_source")
+    def test_data_source_redirect_outside_allowlist_is_not_followed(self, data_source_server, other_data_source_server):
+        data_source_server.expect_request("/moved").respond_with_data(
+            "", status=302, headers={"Location": _url_outside_allowlist(other_data_source_server, "/data")}
+        )
+        other_data_source_server.expect_request("/data").respond_with_data(DATA_SOURCE_DATA)
+        with self.dataset_populator.test_history() as history_id:
+            output = self._run_data_source(history_id, data_source_server.url_for("/moved"))
+            assert output["state"] == "error", output
+            assert DATA_SOURCE_REFUSED in output["misc_info"], output
+            assert output["content"] == ""
+            assert len(data_source_server.log) == 1
+            assert other_data_source_server.log == []
+
+    @skip_without_tool("test_data_source")
+    def test_data_source_redirect_inside_allowlist_is_followed(self, data_source_server, other_data_source_server):
+        data_source_server.expect_request("/moved").respond_with_data(
+            "", status=302, headers={"Location": other_data_source_server.url_for("/data")}
+        )
+        other_data_source_server.expect_request("/data").respond_with_data(DATA_SOURCE_DATA)
+        with self.dataset_populator.test_history() as history_id:
+            output = self._run_data_source(history_id, data_source_server.url_for("/moved"))
+            assert output["state"] == "ok", output
+            assert output["content"] == DATA_SOURCE_DATA
 
     def _show_valid_tool(self, tool_id, tool_version=None):
         data = dict(io_details=True)
