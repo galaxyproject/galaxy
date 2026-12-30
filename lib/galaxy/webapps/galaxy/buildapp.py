@@ -103,7 +103,7 @@ def app_pair(global_conf, load_app_kwds=None, wsgi_preflight=True, **kwargs):
         webapp.add_route("/authnz/{provider}/login", controller="authnz", action="login", provider=None)
         webapp.add_route("/authnz/{provider}/callback", controller="authnz", action="callback", provider=None)
         webapp.add_route(
-            "/authnz/{provider}/disconnect/{email}", controller="authnz", action="disconnect", provider=None, email=None
+            "/authnz/{provider}/disconnect/{id}", controller="authnz", action="disconnect", provider=None, id=None
         )
         webapp.add_route("/authnz/{provider}/logout", controller="authnz", action="logout", provider=None)
         webapp.add_route("/authnz/{provider}/create_user", controller="authnz", action="create_user")
