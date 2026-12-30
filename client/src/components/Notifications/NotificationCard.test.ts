@@ -1,14 +1,19 @@
 import { createTestingPinia } from "@pinia/testing";
 import { getFakeRegisteredUser } from "@tests/test-data";
-import { getLocalVue } from "@tests/vitest/helpers";
-import { mount, RouterLinkStub, type VueWrapper } from "@vue/test-utils";
+import { getLocalVue, nth, withPlugins } from "@tests/vitest/helpers";
+import { enableAutoUnmount, mount, RouterLinkStub, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { type Pinia, setActivePinia } from "pinia";
+import { setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick } from "vue";
 
+import type { RegisteredUser } from "@/api";
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
-import type { StorageOperationNotification, ToolCompletionNotification } from "@/api/notifications";
+import type {
+    StorageOperationNotification,
+    ToolCompletionNotification,
+    ToolInstallationRequestNotification,
+    UserNotification,
+} from "@/api/notifications";
 import {
     generateMessageNotification,
     generateNewSharedItemNotification,
@@ -36,138 +41,122 @@ const localVue = getLocalVue(true);
 
 const { server, http } = useServerMock();
 
-async function mountComponent(
-    component: object,
-    propsData: object = {},
-    setupStores?: (pinia: Pinia) => void,
+enableAutoUnmount(afterEach);
+
+async function mountNotificationCard(
+    notification: UserNotification,
+    { currentUser = null }: { currentUser?: RegisteredUser | null } = {},
 ): Promise<VueWrapper> {
     const pinia = createTestingPinia({ createSpy: vi.fn });
     setActivePinia(pinia);
-    setupStores?.(pinia);
+    useUserStore(pinia).currentUser = currentUser;
 
-    const wrapper = mount(component, {
-        global: localVue,
-        props: propsData,
-        pinia,
-        // No router is installed in this harness; the stub exposes the `to` prop so links can be asserted.
-        stubs: { RouterLink: RouterLinkStub },
+    // Render GCard's slots and action buttons so interactions exercise the card's real UI.
+    const wrapper = mount(NotificationCard, {
+        props: { notification },
+        global: {
+            ...withPlugins(localVue, pinia),
+            stubs: { ...localVue.stubs, RouterLink: RouterLinkStub },
+        },
     });
 
     await flushPromises();
     return wrapper;
 }
 
-describe("Notifications categories", () => {
-    it("render markdown in message notification", async () => {
-        const notification = generateMessageNotification();
-        notification.content.message = "This is a **markdown** message to test _rendering_";
-
-        const wrapper = await mountComponent(NotificationCard, {
-            notification,
+describe("NotificationCard", () => {
+    it("renders markdown in message notifications", async () => {
+        const notification = generateMessageNotification({
+            content: { message: "This is a **markdown** message to test _rendering_" },
         });
+
+        const wrapper = await mountNotificationCard(notification);
 
         expect(wrapper.find(`#g-card-description-${notification.id}`).html()).toContain(
             "This is a <strong>markdown</strong> message to test <em>rendering</em>",
         );
     });
 
-    it("shared item notification show subject and message", async () => {
-        const notification = generateNewSharedItemNotification();
+    it.each([
+        { variant: "urgent", iconClass: "text-danger" },
+        { variant: "warning", iconClass: "text-warning" },
+        { variant: "info", iconClass: "text-info" },
+    ] as const)("colors the title icon $iconClass for $variant notifications", async ({ variant, iconClass }) => {
+        const notification = generateMessageNotification({ variant });
 
-        const wrapper = await mountComponent(NotificationCard, {
-            notification,
-        });
+        const wrapper = await mountNotificationCard(notification);
 
-        expect(wrapper.text()).toContain(notification.content.item_type);
-        expect(wrapper.text()).toContain(`The user ${notification.content.owner_name} shared`);
-
-        expect(wrapper.find(`#g-card-description-${notification.id}`).text()).toContain(
-            `The user ${notification.content.owner_name} shared`,
-        );
-        expect(wrapper.find(`#g-card-description-${notification.id}`).text()).toContain(
-            `${notification.content.item_type}  with you`,
-        );
+        expect(wrapper.get(`#g-card-title-${notification.id} svg`).classes()).toContain(iconClass);
     });
 
-    it("mark as read", async () => {
-        const notification = Math.random() > 0.5 ? generateMessageNotification() : generateNewSharedItemNotification();
+    it.each(["history", "workflow", "visualization", "page"] as const)(
+        "shows the shared %s type and owner",
+        async (itemType) => {
+            const notification = generateNewSharedItemNotification({ content: { item_type: itemType } });
 
-        const wrapper = await mountComponent(NotificationCard, {
-            notification: {
-                ...notification,
-                seen_time: null,
-            },
-        });
+            const wrapper = await mountNotificationCard(notification);
 
-        const notificationsStore = useNotificationsStore();
+            expect(wrapper.text()).toContain(notification.content.item_type);
+            expect(wrapper.text()).toContain(`The user ${notification.content.owner_name} shared`);
 
-        const spyOnUpdateNotification = vi.spyOn(notificationsStore, "updateNotification");
-        spyOnUpdateNotification.mockImplementation(async (notification, changes) => {
-            if (changes.deleted) {
-                wrapper.setProps({
-                    notification: null,
-                });
-            } else {
-                wrapper.setProps({
+            const description = wrapper.find(`#g-card-description-${notification.id}`).text();
+            expect(description).toContain(`The user ${notification.content.owner_name} shared`);
+            expect(description).toContain(`${notification.content.item_type}  with you`);
+        },
+    );
+
+    describe.each([
+        { category: "message", createNotification: generateMessageNotification },
+        { category: "new_shared_item", createNotification: generateNewSharedItemNotification },
+    ])("$category notification actions", ({ createNotification }) => {
+        it("marks an unread notification as read and shows its expiration action", async () => {
+            const notification = createNotification({ seen_time: null });
+            const wrapper = await mountNotificationCard(notification);
+            const notificationsStore = useNotificationsStore();
+            const updateNotification = vi.spyOn(notificationsStore, "updateNotification");
+            updateNotification.mockImplementation(async (updatedNotification) => {
+                await wrapper.setProps({
                     notification: {
-                        ...notification,
-                        ...changes,
+                        ...updatedNotification,
+                        seen_time: "2024-01-01T12:00:00.000Z",
                     },
                 });
-            }
-        });
-
-        await flushPromises();
-
-        spyOnUpdateNotification.mockImplementation(async (notification) => {
-            wrapper.setProps({
-                notification: {
-                    ...notification,
-                    seen_time: new Date().toISOString(),
-                },
             });
+
+            const markAsReadButton = wrapper.find(`#g-card-action-mark-as-read-button-${notification.id}`);
+            expect(markAsReadButton.exists()).toBe(true);
+            await markAsReadButton.trigger("click");
+            await flushPromises();
+
+            expect(updateNotification).toHaveBeenCalledTimes(1);
+            expect(updateNotification).toHaveBeenCalledWith(notification, { seen: true });
+            expect(wrapper.find(`#g-card-action-mark-as-read-button-${notification.id}`).exists()).toBe(false);
+            expect(wrapper.find(`#g-card-action-expiration-time-button-${notification.id}`).exists()).toBe(true);
         });
 
-        const markAsReadButton = wrapper.find(`#g-card-action-mark-as-read-button-${notification.id}`);
-        expect(markAsReadButton.exists()).toBe(true);
-        await markAsReadButton.trigger("click");
+        it("deletes a notification when its delete action is clicked", async () => {
+            const notification = createNotification({ seen_time: "2024-01-01T12:00:00.000Z" });
+            const wrapper = await mountNotificationCard(notification);
+            const notificationsStore = useNotificationsStore();
+            const updateNotification = vi.spyOn(notificationsStore, "updateNotification");
 
-        await nextTick();
+            const deleteButton = wrapper.find(`#g-card-action-delete-button-${notification.id}`);
+            expect(deleteButton.exists()).toBe(true);
+            await deleteButton.trigger("click");
+            await flushPromises();
 
-        expect(spyOnUpdateNotification).toHaveBeenCalledTimes(1);
-
-        expect(wrapper.find(`#g-card-action-expiration-time-button-${notification.id}`).exists()).toBe(true);
-    });
-
-    it("delete notification", async () => {
-        const notification = Math.random() > 0.5 ? generateMessageNotification() : generateNewSharedItemNotification();
-
-        const wrapper = await mountComponent(NotificationCard, {
-            notification,
+            expect(updateNotification).toHaveBeenCalledTimes(1);
+            expect(updateNotification).toHaveBeenCalledWith(notification, { deleted: true });
         });
-
-        const notificationsStore = useNotificationsStore();
-
-        const spyOnUpdateNotification = vi.spyOn(notificationsStore, "updateNotification");
-
-        await flushPromises();
-
-        const deleteButton = wrapper.find(`#g-card-action-delete-button-${notification.id}`);
-        expect(deleteButton.exists()).toBe(true);
-        await deleteButton.trigger("click");
-
-        await nextTick();
-
-        expect(spyOnUpdateNotification).toHaveBeenCalledTimes(1);
-        expect(spyOnUpdateNotification).toHaveBeenCalledWith(notification, { deleted: true });
     });
 
     it("renders the message markdown through v-sanitize-html", async () => {
         vi.mocked(sanitizeHtml).mockClear();
-        const notification = generateMessageNotification();
-        notification.content.message = "A [link](/histories/list) and <b>raw</b>";
+        const notification = generateMessageNotification({
+            content: { message: "A [link](/histories/list) and <b>raw</b>" },
+        });
 
-        await mountComponent(NotificationCard, { notification });
+        await mountNotificationCard(notification);
 
         const call = vi.mocked(sanitizeHtml).mock.calls.find(([html]) => html?.includes("/histories/list"));
         expect(call?.[1]).toBe("default");
@@ -191,47 +180,8 @@ describe("Notifications categories", () => {
             };
         }
 
-        async function clickMessageLink(notification: object) {
-            routerPush.mockClear();
-            const wrapper = await mountComponent(NotificationCard, { notification });
-            const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-            wrapper.find(".notification-message a").element.dispatchEvent(click);
-            return click;
-        }
-
-        afterEach(() => {
-            appRoot.value = "/";
-        });
-
-        it("routes a run completion link in-app", async () => {
-            const click = await clickMessageLink(toolCompletionNotification("/histories/view?id=abc"));
-            expect(click.defaultPrevented).toBe(true);
-            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
-        });
-
-        it("routes a run completion link stored with another origin in-app", async () => {
-            // Notifications sent before the links became relative point at galaxy_infrastructure_url.
-            const click = await clickMessageLink(
-                toolCompletionNotification("http://localhost:8080/histories/view?id=abc"),
-            );
-            expect(click.defaultPrevented).toBe(true);
-            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
-        });
-
-        it("drops the app root from a link to a Galaxy served under a prefix", async () => {
-            appRoot.value = "/galaxy/";
-            await clickMessageLink(
-                toolCompletionNotification("https://galaxy.example.org/galaxy/histories/view?id=abc"),
-            );
-            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
-        });
-
-        it.each([
-            ["/histories/h1/storage/runs/r1"],
-            // Notifications sent before the link became relative point at galaxy_infrastructure_url.
-            ["http://localhost:8080/histories/h1/storage/runs/r1"],
-        ])("links the storage operation run %s in-app", async (runUrl) => {
-            const notification: StorageOperationNotification = {
+        function storageOperationNotification(runUrl: string): StorageOperationNotification {
+            return {
                 ...generateMessageNotification(),
                 source: "galaxy",
                 category: "storage_operation",
@@ -250,35 +200,113 @@ describe("Notifications categories", () => {
                     skipped_count: 0,
                 },
             };
-            const wrapper = await mountComponent(NotificationCard, { notification });
+        }
+
+        async function clickMessageLink(notification: UserNotification) {
+            const wrapper = await mountNotificationCard(notification);
+            const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+            wrapper.get(".notification-message a").element.dispatchEvent(click);
+            return click;
+        }
+
+        beforeEach(() => {
+            routerPush.mockClear();
+        });
+
+        afterEach(() => {
+            appRoot.value = "/";
+        });
+
+        it("routes a run completion link in-app", async () => {
+            const click = await clickMessageLink(toolCompletionNotification("/histories/view?id=abc"));
+
+            expect(click.defaultPrevented).toBe(true);
+            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
+        });
+
+        it("routes a run completion link stored with another origin in-app", async () => {
+            // Notifications sent before the links became relative point at galaxy_infrastructure_url.
+            const click = await clickMessageLink(
+                toolCompletionNotification("http://localhost:8080/histories/view?id=abc"),
+            );
+
+            expect(click.defaultPrevented).toBe(true);
+            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
+        });
+
+        it("drops the app root from a link to a Galaxy served under a prefix", async () => {
+            appRoot.value = "/galaxy/";
+
+            await clickMessageLink(
+                toolCompletionNotification("https://galaxy.example.org/galaxy/histories/view?id=abc"),
+            );
+
+            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
+        });
+
+        it.each([
+            ["/histories/h1/storage/runs/r1"],
+            // Notifications sent before the link became relative point at galaxy_infrastructure_url.
+            ["http://localhost:8080/histories/h1/storage/runs/r1"],
+        ])("links the storage operation run %s in-app", async (runUrl) => {
+            const wrapper = await mountNotificationCard(storageOperationNotification(runUrl));
+
             expect(wrapper.findComponent(RouterLinkStub).props("to")).toBe("/histories/h1/storage/runs/r1");
         });
 
         it("follows a message's link to another site", async () => {
-            const notification = generateMessageNotification();
-            notification.content.message = "Read the [news](https://galaxyproject.org/news/)";
+            const notification = generateMessageNotification({
+                content: { message: "Read the [news](https://galaxyproject.org/news/)" },
+            });
+
             const click = await clickMessageLink(notification);
+
             expect(click.defaultPrevented).toBe(false);
             expect(routerPush).not.toHaveBeenCalled();
         });
     });
 
-    describe("tool_installation_request", () => {
-        /** A request as the "Request missing tools" button of an imported workflow submits it. */
-        function workflowToolRequest(toolCount: number) {
-            const notification = generateToolInstallationRequestNotification();
-            notification.content.tools = Array.from({ length: toolCount }, (_, index) => ({
-                name: `tool_${index}`,
-                tool_shed_id: `toolshed.g2.bx.psu.edu/repos/iuc/repository_${index}`,
+    describe("tool installation requests", () => {
+        type RequestedTool = ToolInstallationRequestNotification["content"]["tools"][number];
+
+        function requestedTool(overrides: Partial<RequestedTool>): RequestedTool {
+            return {
+                name: null,
+                tool_shed_id: null,
                 tool_url: null,
                 description: null,
                 scientific_domain: null,
+                requested_version: null,
+                ...overrides,
+            };
+        }
+
+        function toolFromShed(index: number) {
+            return requestedTool({
+                name: `tool_${index}`,
+                tool_shed_id: `toolshed.g2.bx.psu.edu/repos/iuc/repository_${index}`,
                 requested_version: `1.${index}+galaxy0`,
-            }));
-            notification.content.workflow_id = "encoded-workflow-id-abc";
-            notification.content.requester_email = "jane@example.org";
-            notification.content.additional_remarks = "Needed for the course.";
-            return notification;
+            });
+        }
+
+        /** A request as the "Request missing tools" button of an imported workflow submits it. */
+        function workflowToolRequest(
+            tools: RequestedTool[],
+            content: Partial<ToolInstallationRequestNotification["content"]> = {},
+        ) {
+            return generateToolInstallationRequestNotification({
+                content: {
+                    tools,
+                    workflow_id: "encoded-workflow-id-abc",
+                    requester_email: "jane@example.org",
+                    additional_remarks: "Needed for the course.",
+                    ...content,
+                },
+            });
+        }
+
+        function toolsFromShed(count: number) {
+            return Array.from({ length: count }, (_, index) => toolFromShed(index));
         }
 
         beforeEach(() => {
@@ -292,22 +320,21 @@ describe("Notifications categories", () => {
             );
         });
 
-        function description(wrapper: VueWrapper, notificationId: string) {
-            return wrapper.find(`#g-card-description-${notificationId}`);
-        }
-
         it("says who asked and for which workflow before listing the tools", async () => {
-            const notification = workflowToolRequest(9);
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            const notification = workflowToolRequest(toolsFromShed(9));
+
+            const wrapper = await mountNotificationCard(notification);
 
             expect(wrapper.find(`#g-card-title-${notification.id}`).text()).toBe("Tool request: 9 tools");
-            const summary = wrapper.find(".tool-request-summary");
-            expect(summary.text()).toBe("Requested by jane@example.org for workflow RNA-seq paired-end");
-            const text = description(wrapper, notification.id).text();
-            expect(text.startsWith(summary.text())).toBe(true);
-            expect(text.indexOf("jane@example.org")).toBeGreaterThanOrEqual(0);
-            expect(text.indexOf("RNA-seq paired-end")).toBeGreaterThan(text.indexOf("jane@example.org"));
-            expect(text.indexOf("tool_0")).toBeGreaterThan(text.indexOf("RNA-seq paired-end"));
+            const summary = wrapper.find(".tool-request-summary").text();
+            expect(summary).toBe("Requested by jane@example.org for workflow RNA-seq paired-end");
+            const description = wrapper.find(`#g-card-description-${notification.id}`).text();
+            expect(description.startsWith(summary)).toBe(true);
+            expect(description.indexOf("tool_0")).toBeGreaterThan(description.indexOf("RNA-seq paired-end"));
+        });
+
+        it("links the requester's email and the workflow's run page", async () => {
+            const wrapper = await mountNotificationCard(workflowToolRequest(toolsFromShed(9)));
 
             const workflowLink = wrapper.findComponent(RouterLinkStub);
             expect(workflowLink.props("to")).toBe("/workflows/run?id=encoded-workflow-id-abc");
@@ -316,9 +343,9 @@ describe("Notifications categories", () => {
         });
 
         it("names the workflow by its id when it cannot be loaded", async () => {
-            const notification = workflowToolRequest(2);
-            notification.content.workflow_id = "deleted-workflow-id";
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            const notification = workflowToolRequest(toolsFromShed(2), { workflow_id: "deleted-workflow-id" });
+
+            const wrapper = await mountNotificationCard(notification);
 
             expect(wrapper.find(".tool-request-summary").text()).toBe(
                 "Requested by jane@example.org for workflow deleted-workflow-id",
@@ -326,8 +353,7 @@ describe("Notifications categories", () => {
         });
 
         it("shows a tool shed tool compactly, keeping the full repository id in its tooltip", async () => {
-            const notification = workflowToolRequest(1);
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            const wrapper = await mountNotificationCard(workflowToolRequest([toolFromShed(0)]));
 
             const tool = wrapper.find(".tool-request-tool");
             expect(tool.find(".tool-request-tool-name").text()).toBe("tool_0");
@@ -339,9 +365,12 @@ describe("Notifications categories", () => {
         });
 
         it("names the host of a repository outside the main Tool Shed", async () => {
-            const notification = workflowToolRequest(1);
-            notification.content.tools[0]!.tool_shed_id = "testtoolshed.g2.bx.psu.edu/repos/iuc/repository_0";
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            const testShedTool = requestedTool({
+                name: "tool_0",
+                tool_shed_id: "testtoolshed.g2.bx.psu.edu/repos/iuc/repository_0",
+            });
+
+            const wrapper = await mountNotificationCard(workflowToolRequest([testShedTool]));
 
             expect(wrapper.find(".tool-request-tool-repository").text()).toBe(
                 "iuc/repository_0 (testtoolshed.g2.bx.psu.edu)",
@@ -349,18 +378,16 @@ describe("Notifications categories", () => {
         });
 
         it("shows an unparsable tool shed id once, as the label of a tool without a name", async () => {
-            const notification = workflowToolRequest(1);
-            notification.content.tools[0]!.name = null;
-            notification.content.tools[0]!.tool_shed_id = "some-shed-id";
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            const unnamedTool = requestedTool({ name: null, tool_shed_id: "some-shed-id" });
+
+            const wrapper = await mountNotificationCard(workflowToolRequest([unnamedTool]));
 
             expect(wrapper.find(".tool-request-tool-name").text()).toBe("some-shed-id");
             expect(wrapper.find(".tool-request-tool-repository").exists()).toBe(false);
         });
 
         it("folds a long tool list behind a show-all button and keeps the remarks visible", async () => {
-            const notification = workflowToolRequest(9);
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            const wrapper = await mountNotificationCard(workflowToolRequest(toolsFromShed(9)));
 
             expect(wrapper.findAll(".tool-request-tool")).toHaveLength(5);
             expect(wrapper.find(".tool-request-remarks").text()).toContain("Needed for the course.");
@@ -368,13 +395,13 @@ describe("Notifications categories", () => {
             const toggle = wrapper.find(".tool-request-toggle");
             expect(toggle.text()).toBe("Show all 9 tools");
             await toggle.trigger("click");
+
             expect(wrapper.findAll(".tool-request-tool")).toHaveLength(9);
             expect(toggle.text()).toBe("Show fewer tools");
         });
 
         it("does not fold a list that would hide a single tool", async () => {
-            const notification = workflowToolRequest(6);
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            const wrapper = await mountNotificationCard(workflowToolRequest(toolsFromShed(6)));
 
             expect(wrapper.findAll(".tool-request-tool")).toHaveLength(6);
             expect(wrapper.find(".tool-request-toggle").exists()).toBe(false);
@@ -382,53 +409,55 @@ describe("Notifications categories", () => {
 
         it("shows the details of a tool requested through the form", async () => {
             const notification = generateToolInstallationRequestNotification();
-            const wrapper = await mountComponent(NotificationCard, { notification });
 
-            const firstTool = notification.content.tools[0]!;
+            const wrapper = await mountNotificationCard(notification);
+
+            const firstTool = nth(notification.content.tools, 0);
             expect(wrapper.find(`#g-card-title-${notification.id}`).text()).toBe(`Tool request: ${firstTool.name}`);
             expect(wrapper.find(".tool-request-summary").text()).toBe("Requested by requester@example.com");
-            const text = description(wrapper, notification.id).text();
-            expect(text).toContain(firstTool.description);
-            expect(text).toContain(firstTool.scientific_domain);
-            expect(text).toContain(firstTool.requested_version);
-            expect(text).toContain(firstTool.tool_url);
+            const description = wrapper.find(`#g-card-description-${notification.id}`).text();
+            expect(description).toContain(firstTool.description);
+            expect(description).toContain(firstTool.scientific_domain);
+            expect(description).toContain(firstTool.requested_version);
+            expect(description).toContain(firstTool.tool_url);
             expect(wrapper.find(".tool-request-toggle").exists()).toBe(false);
         });
 
-        it("keeps each tool's details with that tool", async () => {
-            const notification = generateToolInstallationRequestNotification();
-            notification.content.tools = [
-                {
-                    name: "bwa",
-                    tool_shed_id: null,
-                    tool_url: null,
-                    description: "Aligner for short reads",
-                    scientific_domain: null,
-                    requested_version: null,
+        it("associates each tool with its own details in requests for multiple tools", async () => {
+            const notification = generateToolInstallationRequestNotification({
+                content: {
+                    tools: [
+                        requestedTool({ name: "bwa", description: "Aligner for short reads" }),
+                        requestedTool({
+                            name: "samtools",
+                            description: "SAM/BAM utilities",
+                            requested_version: "1.13",
+                        }),
+                    ],
                 },
-                {
-                    name: "samtools",
-                    tool_shed_id: null,
-                    tool_url: null,
-                    description: "SAM/BAM utilities",
-                    scientific_domain: null,
-                    requested_version: "1.13",
-                },
-            ];
-            const wrapper = await mountComponent(NotificationCard, { notification });
+            });
+
+            const wrapper = await mountNotificationCard(notification);
 
             const toolItems = wrapper.findAll(".tool-request-tool");
             expect(toolItems).toHaveLength(2);
-            expect(toolItems.at(0)!.text()).toContain("Aligner for short reads");
-            expect(toolItems.at(0)!.text()).not.toContain("SAM/BAM utilities");
-            expect(toolItems.at(1)!.text()).toContain("SAM/BAM utilities");
-            expect(toolItems.at(1)!.text()).toContain("1.13");
+            const bwaDetails = nth(toolItems, 0).text();
+            expect(bwaDetails).toContain("bwa");
+            expect(bwaDetails).toContain("Aligner for short reads");
+            expect(bwaDetails).not.toContain("SAM/BAM utilities");
+
+            const samtoolsDetails = nth(toolItems, 1).text();
+            expect(samtoolsDetails).toContain("samtools");
+            expect(samtoolsDetails).toContain("SAM/BAM utilities");
+            expect(samtoolsDetails).toContain("1.13");
+            expect(samtoolsDetails).not.toContain("Aligner for short reads");
         });
 
         it("calls the requester's own copy their request", async () => {
-            const notification = workflowToolRequest(2);
-            const wrapper = await mountComponent(NotificationCard, { notification }, (pinia) => {
-                useUserStore(pinia).currentUser = getFakeRegisteredUser({ email: "jane@example.org" });
+            const notification = workflowToolRequest(toolsFromShed(2));
+
+            const wrapper = await mountNotificationCard(notification, {
+                currentUser: getFakeRegisteredUser({ email: "jane@example.org" }),
             });
 
             expect(wrapper.find(`#g-card-title-${notification.id}`).text()).toBe("Your tool request: 2 tools");

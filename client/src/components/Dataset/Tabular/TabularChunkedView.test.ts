@@ -1,5 +1,6 @@
 import { getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { VisibleIntersectionObserver } from "@tests/vitest/visibleIntersectionObserver";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import axios from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,39 +11,26 @@ vi.mock("@/onload/loadConfig", () => ({
     getAppRoot: () => "/",
 }));
 
-const localVue = getLocalVue();
+enableAutoUnmount(afterEach);
+afterEach(() => vi.unstubAllGlobals());
 
 const EOF_CHUNK = { data: { ck_data: "", offset: 0, data_line_offset: 0 } };
 
-// jsdom has no IntersectionObserver; report every observed element as visible.
-class VisibleIntersectionObserver {
-    constructor(private callback: IntersectionObserverCallback) {}
-    observe(target: Element) {
-        this.callback([{ isIntersecting: true, time: 1, target } as IntersectionObserverEntry], this as never);
-    }
-    unobserve() {}
-    disconnect() {}
+interface ChunkOptions {
+    ckData?: string;
+    metadataColumnNames?: string[];
+    chunkColumnNames?: (string | null)[];
 }
 
-// Mounted views keep loading chunks after a test ends; unmount them so they can't take the next test's responses.
-const mounted: { unmount: () => void }[] = [];
-
-function mountChunkedView(
-    fileExt: string,
-    {
-        ckData,
-        metadataColumnNames,
-        chunkColumnNames,
-    }: { ckData?: string; metadataColumnNames?: string[]; chunkColumnNames?: (string | null)[] } = {},
-) {
+function mountChunkedView(fileExt: string, { ckData, metadataColumnNames, chunkColumnNames }: ChunkOptions = {}) {
     if (ckData !== undefined) {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: { ck_data: ckData, offset: ckData.length, data_line_offset: 0, column_names: chunkColumnNames },
         });
     }
-    const wrapper = mount(TabularChunkedView as object, {
-        localVue,
-        propsData: {
+    return mount(TabularChunkedView as object, {
+        global: getLocalVue(),
+        props: {
             options: {
                 id: "dataset-id",
                 file_ext: fileExt,
@@ -51,8 +39,6 @@ function mountChunkedView(
             },
         },
     });
-    mounted.push(wrapper);
-    return wrapper;
 }
 
 async function renderedItems(fileExt: string, ckData: string) {
@@ -61,7 +47,7 @@ async function renderedItems(fileExt: string, ckData: string) {
     return wrapper.findComponent({ name: "GTable" }).props("items");
 }
 
-async function renderedView(fileExt: string, options: Parameters<typeof mountChunkedView>[1] = {}) {
+async function renderedView(fileExt: string, options: ChunkOptions = {}) {
     const wrapper = mountChunkedView(fileExt, { ckData: "chr1\t100\n", ...options });
     await vi.waitFor(() => expect(wrapper.findAll("tbody td")).not.toHaveLength(0));
     return wrapper;
@@ -79,10 +65,6 @@ describe("TabularChunkedView", () => {
     beforeEach(() => {
         vi.stubGlobal("IntersectionObserver", VisibleIntersectionObserver);
         vi.mocked(axios.get).mockReset().mockResolvedValue(EOF_CHUNK);
-    });
-
-    afterEach(() => {
-        mounted.splice(0).forEach((wrapper) => wrapper.unmount());
     });
 
     it.each(["tabular", "csv"])("numbers the columns of %s datasets", async (fileExt) => {
@@ -124,6 +106,7 @@ describe("TabularChunkedView", () => {
             vi.mocked(axios.get).mock.calls.map(([, config]) => (config?.params as { offset: number }).offset),
         ).toEqual([0, 8, 12]);
         await vi.waitFor(() => expect(wrapper.findComponent({ name: "GTable" }).props("items")).toHaveLength(3));
+        // Wait beyond the infinite-scroll retry interval to verify that the terminal state stops fetching.
         await new Promise((resolve) => setTimeout(resolve, 250));
         expect(axios.get).toHaveBeenCalledTimes(3);
     });
@@ -148,6 +131,7 @@ describe("TabularChunkedView", () => {
         const wrapper = mountChunkedView("tabular");
 
         await vi.waitFor(() => expect(wrapper.text()).toContain("chunk request failed"));
+        // Wait beyond the infinite-scroll retry interval to verify that the terminal state stops fetching.
         await new Promise((resolve) => setTimeout(resolve, 250));
         expect(axios.get).toHaveBeenCalledTimes(1);
     });

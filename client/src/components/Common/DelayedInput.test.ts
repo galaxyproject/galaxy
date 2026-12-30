@@ -1,32 +1,22 @@
-import { getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { composeStories } from "@storybook/vue3-vite";
+import { useStoryMount } from "@tests/vitest/stories";
 import { describe, expect, it } from "vitest";
-import { nextTick } from "vue";
+
+import * as DelayedInputStories from "./DelayedInput.stories";
 
 import DelayedInput from "./DelayedInput.vue";
 
-const localVue = getLocalVue();
-
-function mountDelayedInput(props = {}) {
-    return mount(DelayedInput as object, {
-        localVue,
-        propsData: {
-            modelValue: "test query",
-            ...props,
-        },
-    });
-}
+const stories = composeStories(DelayedInputStories);
+const mountStory = useStoryMount();
 
 describe("DelayedInput.vue", () => {
-    it("clears search and refocuses without error", async () => {
-        const wrapper = mountDelayedInput();
+    // The ClearsSearch play covers the emptied field and its focus.
+    it("reports the cleared search to its parent at once", async () => {
+        const input = mountStory(stories.WithQuery).getComponent(DelayedInput);
 
-        await wrapper.find("button.search-clear").trigger("click");
-        await nextTick();
+        await input.get("button.search-clear").trigger("click");
 
-        expect(wrapper.find("input.g-form-input").exists()).toBe(true);
-        expect((wrapper.find("input.g-form-input").element as HTMLInputElement).value).toBe("");
-        expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([""]);
-        expect(wrapper.emitted("change")?.at(-1)).toEqual([""]);
+        expect(input.emitted("update:modelValue")?.at(-1)).toEqual([""]);
+        expect(input.emitted("change")?.at(-1)).toEqual([""]);
     });
 });

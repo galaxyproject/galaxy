@@ -1,11 +1,13 @@
-import { flushPromises, mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
 import { defineComponent, ref } from "vue";
 
 import GCollapse from "./GCollapse.vue";
 import GPagination from "./GPagination.vue";
 import GTab from "./GTab.vue";
 import GTabs from "./GTabs.vue";
+
+enableAutoUnmount(afterEach);
 
 // v-model has to mean modelValue/update:modelValue in both consumers. These guard the client side, which runs
 // @vue/compat with COMPONENT_V_MODEL off; the Tool Shed's galaxyUi.test.ts covers plain Vue 3. In neither does
@@ -22,9 +24,9 @@ describe("galaxy-ui v-model", () => {
 
         expect(wrapper.get(".nav-link.active").text()).toBe("Two");
 
-        await wrapper.findAll(".nav-link")[0]!.trigger("click");
+        await wrapper.get(".nav-link").trigger("click");
 
-        expect((wrapper.vm as unknown as { active: number }).active).toBe(0);
+        expect(wrapper.vm.active).toBe(0);
     });
 
     it("opens and closes GCollapse from its v-model", async () => {
@@ -37,7 +39,7 @@ describe("galaxy-ui v-model", () => {
         await flushPromises();
         expect(wrapper.classes()).not.toContain("g-collapse-open");
 
-        (wrapper.vm as unknown as { open: boolean }).open = true;
+        wrapper.vm.open = true;
         await flushPromises();
 
         expect(wrapper.classes()).toContain("g-collapse-open");

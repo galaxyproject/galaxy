@@ -1,7 +1,8 @@
+import { deferred } from "@tests/vitest/deferred";
 import { emittedArg, getLocalVue, nth } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 import { useSelectItems } from "@/composables/useSelectItems";
@@ -21,36 +22,33 @@ vi.mock("@/utils/localization", async (importOriginal) => {
     return { ...actual, default: localize, localize };
 });
 
-const mockOptions = {
-    callback: () => {},
-    modalShow: true,
-};
+afterEach(() => {
+    vi.useRealTimers();
+    Object.keys(translations).forEach((text) => delete translations[text]);
+});
+enableAutoUnmount(afterEach);
+
+function mountSelectionDialog(props = {}, options = {}) {
+    return mount(SelectionDialog, {
+        props: { modalShow: true, ...props },
+        global: getLocalVue(),
+        ...options,
+    });
+}
+
+function rowLabels(wrapper) {
+    return wrapper.findAll("td[id^='g-table-cell-label-']").map((cell) => cell.text());
+}
 
 describe("SelectionDialog.vue", () => {
-    let wrapper;
-    let localVue;
-
-    beforeEach(() => {
-        localVue = getLocalVue();
-        wrapper = mount(SelectionDialog, {
-            props: mockOptions,
-            global: localVue,
-        });
-    });
-
-    afterEach(() => {
-        vi.useRealTimers();
-    });
-
-    it("loads correctly in loading state, shows options when optionsShow becomes true", async () => {
-        expect(wrapper.find("[data-description='selection dialog spinner']").exists()).toBeTruthy();
-        expect(wrapper.findComponent(GTable).exists()).toBeFalsy();
-        await wrapper.setProps({ optionsShow: true });
-        expect(wrapper.find("[data-description='selection dialog spinner']").exists()).toBeFalsy();
-        expect(wrapper.findComponent(GTable).exists()).toBeTruthy();
+    it("names the search and its clear button", () => {
+        const wrapper = mountSelectionDialog();
+        expect(wrapper.get("input[type='text']").attributes("aria-label")).toContain("search");
+        expect(wrapper.get("button[aria-label='Clear search']").exists()).toBe(true);
     });
 
     it("opens a folder without also selecting its row", async () => {
+        const wrapper = mountSelectionDialog();
         const folder = { id: "folder", label: "Results", url: "gxfiles://results", isLeaf: false };
         await wrapper.setProps({ optionsShow: true, selectable: true, items: [folder] });
         const open = wrapper.get("button.selection-dialog-folder");
@@ -61,38 +59,35 @@ describe("SelectionDialog.vue", () => {
         expect(wrapper.emitted("onClick")).toBeUndefined();
     });
 
-    afterEach(() => {
-        Object.keys(translations).forEach((text) => delete translations[text]);
+    it("replaces the loading spinner with options when optionsShow becomes true", async () => {
+        const wrapper = mountSelectionDialog();
+        expect(wrapper.find("[data-description='selection dialog spinner']").exists()).toBe(true);
+        expect(wrapper.findComponent(GTable).exists()).toBe(false);
+        await wrapper.setProps({ optionsShow: true });
+        expect(wrapper.find("[data-description='selection dialog spinner']").exists()).toBe(false);
+        expect(wrapper.findComponent(GTable).exists()).toBe(true);
     });
 
-    it("names the search and its clear button", () => {
-        expect(wrapper.get("input[type='text']").attributes("aria-label")).toContain("search");
-        expect(wrapper.get("button[aria-label='Clear search']").exists()).toBe(true);
-    });
-
-    it("loads header correctly", async () => {
-        await nextTick();
-        expect(wrapper.findComponent(DataDialogSearch).exists()).toBeTruthy();
+    it("renders the search header", () => {
+        const wrapper = mountSelectionDialog();
+        expect(wrapper.findComponent(DataDialogSearch).exists()).toBe(true);
     });
 
     it.each([true, false])("dialog open matches modalShow %s on mount", async (modalShow) => {
-        const dialogWrapper = mount(SelectionDialog, {
-            props: { ...mockOptions, modalShow },
-            global: localVue,
-            attachTo: document.body,
-        });
+        const wrapper = mountSelectionDialog({ modalShow }, { attachTo: document.body });
         await nextTick();
-        expect(dialogWrapper.find("dialog").element.open).toBe(modalShow);
-        dialogWrapper.unmount();
+        expect(wrapper.find("dialog").element.open).toBe(modalShow);
     });
 
-    it("hideModal called on click cancel", async () => {
-        expect(wrapper.emitted("onCancel")).toBeFalsy();
-        wrapper.find("[data-description='selection dialog cancel']").trigger("click");
-        expect(wrapper.emitted("onCancel")).toBeTruthy();
+    it("emits onCancel when the cancel button is clicked", async () => {
+        const wrapper = mountSelectionDialog();
+        expect(wrapper.emitted("onCancel")).toBeUndefined();
+        await wrapper.find("[data-description='selection dialog cancel']").trigger("click");
+        expect(wrapper.emitted("onCancel")).toHaveLength(1);
     });
 
     it("names each row's selection checkbox after the row's label", async () => {
+        const wrapper = mountSelectionDialog();
         await wrapper.setProps({
             optionsShow: true,
             selectable: true,
@@ -107,6 +102,7 @@ describe("SelectionDialog.vue", () => {
     });
 
     it("localizes the row selection checkbox name", async () => {
+        const wrapper = mountSelectionDialog();
         translations["Select"] = "Auswählen";
         await wrapper.setProps({
             optionsShow: true,
@@ -118,6 +114,7 @@ describe("SelectionDialog.vue", () => {
     });
 
     it("syncs row selection state from incoming items", async () => {
+        const wrapper = mountSelectionDialog();
         await wrapper.setProps({
             optionsShow: true,
             selectable: true,
@@ -133,6 +130,7 @@ describe("SelectionDialog.vue", () => {
     });
 
     it("shows select-all as checked when all incoming items are selected", async () => {
+        const wrapper = mountSelectionDialog();
         await wrapper.setProps({
             optionsShow: true,
             selectable: true,
@@ -148,6 +146,7 @@ describe("SelectionDialog.vue", () => {
     });
 
     it("renders a MIXED row as an indeterminate checkbox", async () => {
+        const wrapper = mountSelectionDialog();
         await wrapper.setProps({
             optionsShow: true,
             selectable: true,
@@ -163,6 +162,7 @@ describe("SelectionDialog.vue", () => {
     });
 
     it("emits onClick for the row when its checkbox is toggled", async () => {
+        const wrapper = mountSelectionDialog();
         await wrapper.setProps({
             optionsShow: true,
             selectable: true,
@@ -175,11 +175,12 @@ describe("SelectionDialog.vue", () => {
         const rowCheckbox = wrapper.find("tbody tr[aria-rowindex='1'] .g-table-select-column input");
         await rowCheckbox.trigger("change");
 
-        expect(wrapper.emitted("onClick")).toBeTruthy();
+        expect(wrapper.emitted("onClick")).toBeDefined();
         expect(emittedArg(wrapper, "onClick").id).toBe("1");
     });
 
     it("emits onClick exactly once when a selectable row is clicked", async () => {
+        const wrapper = mountSelectionDialog();
         await wrapper.setProps({
             optionsShow: true,
             selectable: true,
@@ -190,11 +191,12 @@ describe("SelectionDialog.vue", () => {
         // SelectionDialog must not toggle selection twice.
         await wrapper.find("tbody tr[aria-rowindex='1']").trigger("click");
 
-        expect(wrapper.emitted("onClick")).toBeTruthy();
+        expect(wrapper.emitted("onClick")).toBeDefined();
         expect(wrapper.emitted("onClick")).toHaveLength(1);
     });
 
     it("formats the time column from the item's updateTime and shows - when it is missing", async () => {
+        const wrapper = mountSelectionDialog();
         const updateTime = new Date("2026-10-17T09:30:00");
         await wrapper.setProps({
             optionsShow: true,
@@ -227,6 +229,7 @@ describe("SelectionDialog.vue", () => {
         ["the raw entry", "object"],
         ["the selection state", "unselected"],
     ])("does not search %s (%j)", async (_field, text) => {
+        const wrapper = mountSelectionDialog();
         vi.useFakeTimers();
         await wrapper.setProps({
             optionsShow: true,
@@ -246,8 +249,7 @@ describe("SelectionDialog.vue", () => {
         await wrapper.get("input[type='text']").setValue(text);
         await vi.advanceTimersByTimeAsync(500);
 
-        const labels = wrapper.findAll("td[id^='g-table-cell-label-']").map((cell) => cell.text());
-        expect(labels).toEqual([`${text}.txt`]);
+        expect(rowLabels(wrapper)).toEqual([`${text}.txt`]);
     });
 });
 
@@ -270,20 +272,9 @@ describe("SelectionDialog.vue with a provider", () => {
         return { provider: { load, map }, load };
     }
 
-    function mountWith(provider, props = {}) {
-        return mount(SelectionDialog, {
-            props: { provider, ...props },
-            global: getLocalVue(),
-        });
-    }
-
-    function rowLabels(wrapper) {
-        return wrapper.findAll("td[id^='g-table-cell-label-']").map((cell) => cell.text());
-    }
-
     it("shows the spinner until the first page loads, then the rows", async () => {
         const { provider } = serverProvider(3);
-        const wrapper = mountWith(provider);
+        const wrapper = mountSelectionDialog({ provider });
         expect(wrapper.find("[data-description='selection dialog spinner']").exists()).toBe(true);
         await flushPromises();
         expect(wrapper.find("[data-description='selection dialog spinner']").exists()).toBe(false);
@@ -292,7 +283,7 @@ describe("SelectionDialog.vue with a provider", () => {
 
     it("pages through the provider with the footer pagination", async () => {
         const { provider, load } = serverProvider(30);
-        const wrapper = mountWith(provider);
+        const wrapper = mountSelectionDialog({ provider });
         await flushPromises();
         expect(rowLabels(wrapper)).toHaveLength(25);
 
@@ -304,7 +295,7 @@ describe("SelectionDialog.vue with a provider", () => {
 
     it("searches through the provider", async () => {
         const { provider, load } = serverProvider(30);
-        const wrapper = mountWith(provider);
+        const wrapper = mountSelectionDialog({ provider });
         await flushPromises();
 
         wrapper.findComponent(DataDialogSearch).vm.$emit("update:modelValue", "file 3");
@@ -315,7 +306,7 @@ describe("SelectionDialog.vue with a provider", () => {
 
     it("opens a folder and goes back with the Back button", async () => {
         const { provider, load } = serverProvider(3);
-        const wrapper = mountWith(provider);
+        const wrapper = mountSelectionDialog({ provider });
         await flushPromises();
         expect(wrapper.find("[data-description='selection dialog undo']").exists()).toBe(false);
 
@@ -335,7 +326,7 @@ describe("SelectionDialog.vue with a provider", () => {
     it("selects rows into the shared state when selectable", async () => {
         const { provider } = serverProvider(3);
         const state = useSelectItems(provider);
-        const wrapper = mount(SelectionDialog, { props: { state, selectable: true }, global: getLocalVue() });
+        const wrapper = mountSelectionDialog({ state, selectable: true });
         await flushPromises();
 
         await wrapper.find("tbody tr[aria-rowindex='2']").trigger("click");
@@ -345,30 +336,26 @@ describe("SelectionDialog.vue with a provider", () => {
 
     it("shows the provider's error", async () => {
         const provider = { load: () => Promise.reject(new Error("Bad error")), map: (raw) => raw };
-        const wrapper = mountWith(provider);
+        const wrapper = mountSelectionDialog({ provider });
         await flushPromises();
         expect(wrapper.findComponent(GAlert).text()).toBe("Bad error");
     });
 
     it("shows none of the previous level's rows while a folder loads", async () => {
-        let resolveFolder;
+        const folderPage = deferred();
         const load = vi.fn(({ path }) =>
-            path.length
-                ? new Promise((resolve) => {
-                      resolveFolder = resolve;
-                  })
-                : Promise.resolve({ items: [{ id: "folder" }, { id: "file" }], total: 2 }),
+            path.length ? folderPage.promise : Promise.resolve({ items: [{ id: "folder" }, { id: "file" }], total: 2 }),
         );
         const map = (raw) => ({ id: raw.id, label: raw.id, details: "", isLeaf: raw.id !== "folder", url: "" });
         const state = useSelectItems({ load, map });
-        const wrapper = mount(SelectionDialog, { props: { state, selectable: true }, global: getLocalVue() });
+        const wrapper = mountSelectionDialog({ state, selectable: true });
         await flushPromises();
 
         await wrapper.get("button.selection-dialog-folder").trigger("click");
         expect(wrapper.findAll("tbody tr[aria-rowindex]")).toHaveLength(0);
         expect(wrapper.emitted("onClick")).toBeUndefined();
 
-        resolveFolder({ items: [{ id: "inner" }], total: 1 });
+        folderPage.resolve({ items: [{ id: "inner" }], total: 1 });
         await flushPromises();
         expect(rowLabels(wrapper)).toEqual(["inner"]);
         expect(state.selected.value).toEqual([]);
@@ -378,7 +365,7 @@ describe("SelectionDialog.vue with a provider", () => {
         const load = vi.fn(async () => ({ items: [{ id: "a" }, { id: "b" }] }));
         const map = (raw) => ({ id: raw.id, label: raw.id, details: "", isLeaf: true, url: "" });
         const fields = [{ key: "label", label: "Name", formatter: (value) => (value === "a" ? "z" : value) }];
-        const wrapper = mountWith({ load, map }, { fields });
+        const wrapper = mountSelectionDialog({ provider: { load, map }, fields });
         await flushPromises();
 
         wrapper.findComponent(GTable).vm.$emit("sort-changed", "label", false);
@@ -392,7 +379,10 @@ describe("SelectionDialog.vue with a provider", () => {
             return { items, total: items.length };
         });
         const map = (raw) => ({ id: raw.id, label: raw.id, details: "", isLeaf: raw.id.endsWith("-file"), url: "" });
-        const wrapper = mountWith({ load, map }, { fields: [{ key: "label", label: "Name" }] });
+        const wrapper = mountSelectionDialog({
+            provider: { load, map },
+            fields: [{ key: "label", label: "Name" }],
+        });
         await flushPromises();
         const nameSort = () => wrapper.get("thead th").attributes("aria-sort");
         const openFolder = async (index) => {

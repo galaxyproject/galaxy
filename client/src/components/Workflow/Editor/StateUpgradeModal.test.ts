@@ -1,5 +1,5 @@
-import { mount, type VueWrapper } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 import { sanitizeHtml } from "@/directives/sanitizeHtml";
@@ -9,8 +9,18 @@ import type { UpgradeMessage } from "./modules/utilities";
 import StateUpgradeModal from "./StateUpgradeModal.vue";
 
 const MODAL_CONTENT_SELECTOR = '[data-description="workflow state upgrade modal content"]';
+const REVIEW_SELECTOR = '[data-description="workflow state upgrade review"]';
+const FILLED_DEFAULTS_SELECTOR = '[data-description="workflow state upgrade filled defaults"]';
+const FILLED_DEFAULTS_TOGGLE_SELECTOR = '[data-description="workflow state upgrade filled defaults toggle"]';
+const OK_BUTTON_SELECTOR = '[data-description="workflow state upgrade modal ok"]';
 
-function upgradeMessage(overrides: Partial<UpgradeMessage> = {}): UpgradeMessage {
+enableAutoUnmount(afterEach);
+afterEach(() => {
+    vi.mocked(sanitizeHtml).mockReset();
+    vi.mocked(sanitizeHtml).mockImplementation((html) => html ?? "");
+});
+
+function makeMessage(overrides: Partial<UpgradeMessage> = {}): UpgradeMessage {
     return {
         stepIndex: "2",
         name: "step name",
@@ -21,144 +31,129 @@ function upgradeMessage(overrides: Partial<UpgradeMessage> = {}): UpgradeMessage
     };
 }
 
-describe("StateUpgradeModal.vue", () => {
-    let wrapper: VueWrapper;
+const FILLED_DEFAULTS = [
+    makeMessage({
+        stepIndex: "1",
+        name: "FastQC",
+        details: ["Default for 'Adapter list': no value.", "Default for 'Kmers': '7'."],
+    }),
+    makeMessage({ stepIndex: "4", name: "MultiQC", details: ["Default for 'Report title': no value."] }),
+];
 
-    async function mountWith(stateMessages: UpgradeMessage[], filledDefaults: UpgradeMessage[] = []) {
-        wrapper = mount(StateUpgradeModal as object, {
-            propsData: {
-                stateMessages,
-                filledDefaults,
-            },
-        });
-        await nextTick();
-    }
+async function mountWith(stateMessages: UpgradeMessage[], filledDefaults: UpgradeMessage[] = []) {
+    const wrapper = mount(StateUpgradeModal, { props: { stateMessages, filledDefaults } });
+    await nextTick();
+    return wrapper;
+}
 
-    const FILLED = '[data-description="workflow state upgrade filled defaults"]';
-    const REVIEW = '[data-description="workflow state upgrade review"]';
-    const filledDefaults = [
-        upgradeMessage({
-            stepIndex: "1",
-            name: "FastQC",
-            details: ["Default for 'Adapter list': no value.", "Default for 'Kmers': '7'."],
-        }),
-        upgradeMessage({ stepIndex: "4", name: "MultiQC", details: ["Default for 'Report title': no value."] }),
-    ];
-    const toReview = [upgradeMessage({ name: "step", details: ["Tool version changed"] })];
+async function dismiss(wrapper: VueWrapper) {
+    wrapper.find("dialog").element.dispatchEvent(new Event("close"));
+    await nextTick();
+    expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(false);
+}
 
-    it("should not render if there are no messages", async () => {
-        const stateMessages: UpgradeMessage[] = [];
-        await mountWith(stateMessages);
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
+describe("StateUpgradeModal", () => {
+    it("hides the content when there are no upgrade messages", async () => {
+        const wrapper = await mountWith([]);
+        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(false);
     });
 
-    it("should render if there are messages", async () => {
-        const stateMessages = [upgradeMessage()];
-        await mountWith(stateMessages);
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeTruthy();
+    it("renders upgrade messages", async () => {
+        const wrapper = await mountWith([makeMessage()]);
+        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(true);
+        expect(wrapper.find(".workflow-state-upgrade-step-summaries b").text()).toBe("Step 3: step name");
+        expect(wrapper.findAll(".workflow-state-upgrade-step-details li").map((item) => item.text())).toEqual([
+            "my message 1",
+            "my message 2",
+        ]);
     });
 
-    async function mountSomeInitialMessagesAndDismiss() {
-        const stateMessages = [upgradeMessage()];
-        await mountWith(stateMessages);
+    it.each([
+        {
+            name: "reopens for new messages",
+            newProps: { stateMessages: [makeMessage({ stepIndex: "3" })] },
+            visible: true,
+        },
+        { name: "stays closed for empty messages", newProps: { stateMessages: [] }, visible: false },
+        // The editor assigns filled defaults once the versions request returns, possibly after the dismissal.
+        { name: "stays closed for empty filled defaults", newProps: { filledDefaults: [] }, visible: false },
+    ])("$name after dismissal", async ({ newProps, visible }) => {
+        const wrapper = await mountWith([makeMessage()]);
+        await dismiss(wrapper);
 
-        // Close the modal by dispatching a "close" event on the dialog element
-        wrapper.find("dialog").element.dispatchEvent(new Event("close"));
+        await wrapper.setProps(newProps);
 
-        await nextTick();
-
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
-    }
-
-    it("should re-render when passed new messages", async () => {
-        await mountSomeInitialMessagesAndDismiss();
-        const stateMessagesNew = [upgradeMessage({ stepIndex: "3" })];
-        await wrapper.setProps({
-            stateMessages: stateMessagesNew,
-        });
-
-        // Even though the modal was closed, it should re-open when new messages are passed in
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeTruthy();
+        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(visible);
     });
 
-    it("should not re-render if sent empty messages", async () => {
-        await mountSomeInitialMessagesAndDismiss();
-        const stateMessagesNew: UpgradeMessage[] = [];
-        await wrapper.setProps({
-            stateMessages: stateMessagesNew,
-        });
+    it("stays closed for empty messages after dismissing filled defaults", async () => {
+        const wrapper = await mountWith([], FILLED_DEFAULTS);
+        await dismiss(wrapper);
 
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
-    });
-
-    it("stays closed when filled defaults are replaced by a new empty list", async () => {
-        // the editor assigns filled defaults after the versions request returns, possibly after the user closed the modal
-        await mountSomeInitialMessagesAndDismiss();
-        await wrapper.setProps({ filledDefaults: [] });
-
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
-    });
-
-    it("stays closed when issues are replaced by a new empty list", async () => {
-        await mountWith([], filledDefaults);
-        wrapper.find("dialog").element.dispatchEvent(new Event("close"));
-        await nextTick();
         await wrapper.setProps({ stateMessages: [] });
 
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
+        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(false);
     });
 
     it("renders upgrade details through v-sanitize-html with the links profile", async () => {
         vi.mocked(sanitizeHtml).mockImplementation((html) => `<span class="sanitized">${html}</span>`);
         const detail =
             'Tool version changed, see <a href="https://toolshed.g2.bx.psu.edu" target="_blank">the Tool Shed</a>';
-        await mountWith([upgradeMessage({ stepIndex: "1", name: "step", details: [detail] })]);
+        const wrapper = await mountWith([makeMessage({ stepIndex: "1", name: "step", details: [detail] })]);
 
         expect(sanitizeHtml).toHaveBeenCalledWith(detail, "links");
         expect(wrapper.find(".workflow-state-upgrade-step-details .sanitized a").exists()).toBe(true);
     });
 
     it("summarizes filled defaults, collapsed, when there is nothing to review", async () => {
-        await mountWith([], filledDefaults);
-        const filled = wrapper.find(FILLED);
-        expect(wrapper.find(REVIEW).exists()).toBe(false);
-        expect(filled.text()).toContain("Galaxy filled in 3 default values in 2 steps");
+        const wrapper = await mountWith([], FILLED_DEFAULTS);
+
         expect(wrapper.text()).toContain("Default values filled in");
-        const toggle = filled.find('[data-description="workflow state upgrade filled defaults toggle"]');
+        expect(wrapper.find(REVIEW_SELECTOR).exists()).toBe(false);
+        expect(wrapper.find(FILLED_DEFAULTS_SELECTOR).text()).toContain("Galaxy filled in 3 default values in 2 steps");
+        const toggle = wrapper.find(FILLED_DEFAULTS_TOGGLE_SELECTOR);
         expect(toggle.attributes("aria-pressed")).toBe("false");
         expect(toggle.text()).toContain("Show values");
 
         await toggle.trigger("click");
+
         expect(toggle.attributes("aria-pressed")).toBe("true");
         expect(toggle.text()).toContain("Hide values");
     });
 
     it("keeps problems to review separate from filled defaults", async () => {
-        await mountWith(toReview, filledDefaults);
+        const wrapper = await mountWith([makeMessage({ details: ["Tool version changed"] })], FILLED_DEFAULTS);
+
         expect(wrapper.text()).toContain("Issues loading this workflow");
-        expect(wrapper.find(REVIEW).text()).toContain("Tool version changed");
-        expect(wrapper.find(REVIEW).text()).not.toContain("Adapter list");
-        expect(wrapper.find(FILLED).exists()).toBe(true);
+        const review = wrapper.find(REVIEW_SELECTOR).text();
+        expect(review).toContain("Tool version changed");
+        expect(review).not.toContain("Adapter list");
+        expect(wrapper.find(FILLED_DEFAULTS_SELECTOR).exists()).toBe(true);
     });
 
     it.each([
-        ["Accept", [], filledDefaults, 1],
-        ["Accept defaults", toReview, filledDefaults, 1],
-        ["OK", toReview, [], undefined],
-    ])("closes on %s and reports acceptance only for filled defaults", async (label, review, filled, accepted) => {
-        await mountWith(review, filled);
-        const ok = wrapper.find('[data-description="workflow state upgrade modal ok"]');
-        expect(ok.text()).toBe(label);
-        await ok.trigger("click");
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(false);
-        expect(wrapper.emitted("accept")?.length).toBe(accepted);
-    });
+        { label: "Accept", messages: [], filledDefaults: FILLED_DEFAULTS, acceptances: 1 },
+        { label: "Accept defaults", messages: [makeMessage()], filledDefaults: FILLED_DEFAULTS, acceptances: 1 },
+        { label: "OK", messages: [makeMessage()], filledDefaults: [], acceptances: undefined },
+    ])(
+        "closes on $label and reports acceptance only for filled defaults",
+        async ({ label, messages, filledDefaults, acceptances }) => {
+            const wrapper = await mountWith(messages, filledDefaults);
+            const okButton = wrapper.find(OK_BUTTON_SELECTOR);
+            expect(okButton.text()).toBe(label);
+
+            await okButton.trigger("click");
+
+            expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(false);
+            expect(wrapper.emitted("accept")?.length).toBe(acceptances);
+        },
+    );
 
     it("does not report acceptance when closed without Accept", async () => {
-        await mountWith([], filledDefaults);
-        wrapper.find("dialog").element.dispatchEvent(new Event("close"));
-        await nextTick();
-        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBe(false);
+        const wrapper = await mountWith([], FILLED_DEFAULTS);
+
+        await dismiss(wrapper);
+
         expect(wrapper.emitted("accept")).toBeUndefined();
     });
 });

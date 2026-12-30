@@ -1,35 +1,30 @@
 import { getFakeRegisteredUser } from "@tests/test-data";
-import { getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { getLocalVue, withPlugins } from "@tests/vitest/helpers";
+import { setupMockConfig } from "@tests/vitest/mockConfig";
+import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { createPinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, ref } from "vue";
+import { afterEach, describe, expect, it } from "vitest";
+import { nextTick } from "vue";
 import Multiselect from "vue-multiselect";
 
 import type { ShareableHistoryWithStatus } from "@/api";
+import { clickModalButton } from "@/components/BaseComponents/test-utils";
 import { useUserStore } from "@/stores/userStore";
 
 import UserSharing from "./UserSharing.vue";
 import GModal from "@/components/BaseComponents/GModal.vue";
 
-vi.mock("axios");
+const SELECTORS = {
+    CANCEL_BUTTON: "button.cancel-sharing-with",
+    PERMISSION_OPTION_SELECT: '[data-description="sharing permissions change required how"]',
+    SAVE_BUTTON: "button.submit-sharing-with",
+    SHARED_EMAIL_TAG: ".remove_sharing_with",
+};
 
-vi.mock("@/composables/config", () => ({
-    useConfig: vi.fn(() => ({
-        config: ref({ expose_user_email: false }),
-        isConfigLoaded: ref(true),
-    })),
-}));
+const localVue = getLocalVue();
 
-const localVue = getLocalVue(true);
-
-async function addCandidateEmail(wrapper: ReturnType<typeof mount>, email: string) {
-    const multiselect = wrapper.findComponent(Multiselect);
-    multiselect.vm.$emit("search-change", email);
-    multiselect.vm.$emit("close");
-    await nextTick();
-}
+enableAutoUnmount(afterEach);
 
 function makeItem(overrides: Partial<ShareableHistoryWithStatus> = {}): ShareableHistoryWithStatus {
     return {
@@ -49,185 +44,201 @@ function makeItem(overrides: Partial<ShareableHistoryWithStatus> = {}): Shareabl
     };
 }
 
-async function mountComponent(item: ShareableHistoryWithStatus, options: { attachTo?: HTMLElement } = {}) {
-    const pinia = createPinia();
-
-    const wrapper = mount(UserSharing as object, {
-        localVue,
-        pinia,
-        propsData: {
-            item,
-            modelClass: "History",
+function makeItemRequiringPermissionChanges() {
+    return makeItem({
+        extra: {
+            can_change: [{ id: "dataset_id", name: "A Dataset" }],
+            cannot_change: [],
+            can_share: false,
+            accessible_count: 0,
         },
-        ...options,
     });
+}
 
-    const userStore = useUserStore();
-    userStore.currentUser = getFakeRegisteredUser({ email: "owner@test.com", id: "owner_id" });
+function makeItemSharedWithExistingUser() {
+    return makeItem({ users_shared_with: [{ email: "existing@test.com", id: "existing_id" }] });
+}
 
+function makeOwner() {
+    return getFakeRegisteredUser({ email: "owner@test.com", id: "owner_id" });
+}
+
+async function mountUserSharing(
+    item: ShareableHistoryWithStatus,
+    {
+        currentUser = makeOwner(),
+        isConfigLoaded = true,
+        attachTo,
+    }: { currentUser?: ReturnType<typeof makeOwner> | null; isConfigLoaded?: boolean; attachTo?: HTMLElement } = {},
+) {
+    setupMockConfig({ expose_user_email: false }, isConfigLoaded);
+    const pinia = createPinia();
+    useUserStore(pinia).currentUser = currentUser;
+
+    const wrapper = mount(UserSharing, {
+        props: { item, modelClass: "History" },
+        global: withPlugins(localVue, pinia),
+        attachTo,
+    });
     await flushPromises();
 
     return wrapper;
 }
 
-describe("UserSharing.vue", () => {
-    beforeEach(() => {
-        vi.clearAllMocks();
-    });
+async function addCandidateEmail(wrapper: VueWrapper, email: string) {
+    const multiselect = wrapper.findComponent(Multiselect);
+    multiselect.vm.$emit("search-change", email);
+    multiselect.vm.$emit("close");
+    await nextTick();
+}
 
-    it("does not show the permissions modal when no permission changes are required", async () => {
-        const wrapper = await mountComponent(makeItem());
+function sharingFormControls(wrapper: VueWrapper) {
+    return {
+        emailSelector: wrapper.findComponent(Multiselect).exists(),
+        saveButton: wrapper.find(SELECTORS.SAVE_BUTTON).exists(),
+        cancelButton: wrapper.find(SELECTORS.CANCEL_BUTTON).exists(),
+    };
+}
 
-        expect(wrapper.findComponent(GModal).props("show")).toBe(false);
-    });
+const FORM_HIDDEN = { emailSelector: false, saveButton: false, cancelButton: false };
+const FORM_SHOWN = { emailSelector: true, saveButton: true, cancelButton: true };
 
-    it("shows the permissions modal when the item requires permission changes", async () => {
-        const item = makeItem({
-            extra: {
-                can_change: [{ id: "dataset_id", name: "A Dataset" }],
-                cannot_change: [],
-                can_share: false,
-                accessible_count: 0,
-            },
+function sharedEmailTags(wrapper: VueWrapper) {
+    return wrapper.findAll(SELECTORS.SHARED_EMAIL_TAG).map((tag) => tag.attributes("data-email"));
+}
+
+function removeButton(wrapper: VueWrapper, email: string) {
+    return wrapper.get<HTMLButtonElement>(
+        `${SELECTORS.SHARED_EMAIL_TAG}[data-email="${email}"] .multiselect__tag-icon`,
+    );
+}
+
+/** Focuses the remove button of a shared email and presses it, as a keyboard user would. */
+async function removeWithKeyboard(wrapper: VueWrapper, email: string) {
+    const button = removeButton(wrapper, email);
+    button.element.focus();
+    await button.trigger("click");
+    await flushPromises();
+}
+
+describe("UserSharing", () => {
+    describe("permissions modal", () => {
+        it("stays closed when no permission changes are required", async () => {
+            const wrapper = await mountUserSharing(makeItem());
+
+            expect(wrapper.findComponent(GModal).props("show")).toBe(false);
         });
 
-        const wrapper = await mountComponent(item);
+        it("opens and lists the datasets when the item requires permission changes", async () => {
+            const wrapper = await mountUserSharing(makeItemRequiringPermissionChanges());
 
-        expect(wrapper.findComponent(GModal).props("show")).toBe(true);
-        expect(wrapper.text()).toContain("A Dataset");
-    });
-
-    it("emits share with the selected permission option when the modal is confirmed", async () => {
-        const item = makeItem({
-            extra: {
-                can_change: [{ id: "dataset_id", name: "A Dataset" }],
-                cannot_change: [],
-                can_share: false,
-                accessible_count: 0,
-            },
+            expect(wrapper.findComponent(GModal).props("show")).toBe(true);
+            expect(wrapper.text()).toContain("A Dataset");
         });
 
-        const wrapper = await mountComponent(item);
+        it("emits share with the selected permission option when confirmed", async () => {
+            const wrapper = await mountUserSharing(makeItemRequiringPermissionChanges());
 
-        wrapper.findComponent(GModal).vm.$emit("ok");
-        await flushPromises();
+            await clickModalButton(wrapper, "Ok");
 
-        expect(wrapper.emitted("share")).toBeTruthy();
-        expect(wrapper.emitted("share")?.[0]).toEqual([[], "make_accessible_to_shared"]);
-    });
-
-    it("emits share with the permission option picked in the select", async () => {
-        const item = makeItem({
-            extra: {
-                can_change: [{ id: "dataset_id", name: "A Dataset" }],
-                cannot_change: [],
-                can_share: false,
-                accessible_count: 0,
-            },
+            expect(wrapper.emitted("share")).toEqual([[[], "make_accessible_to_shared"]]);
+            expect(wrapper.findComponent(GModal).props("show")).toBe(false);
         });
 
-        const wrapper = await mountComponent(item);
-        const select = wrapper.find('[data-description="sharing permissions change required how"]');
+        it("emits share with the permission option picked in the select", async () => {
+            const wrapper = await mountUserSharing(makeItemRequiringPermissionChanges());
+            const select = wrapper.get(SELECTORS.PERMISSION_OPTION_SELECT);
 
-        expect(select.element.tagName).toBe("SELECT");
-        expect((select.element as HTMLSelectElement).value).toBe("make_accessible_to_shared");
+            expect(select.element.tagName).toBe("SELECT");
+            expect((select.element as HTMLSelectElement).value).toBe("make_accessible_to_shared");
 
-        await select.setValue("make_public");
-        wrapper.findComponent(GModal).vm.$emit("ok");
-        await flushPromises();
+            await select.setValue("make_public");
+            await clickModalButton(wrapper, "Ok");
 
-        expect(wrapper.emitted("share")?.[0]).toEqual([[], "make_public"]);
-    });
-
-    it("closes the permissions modal and emits cancel when the modal is cancelled", async () => {
-        const item = makeItem({
-            extra: {
-                can_change: [{ id: "dataset_id", name: "A Dataset" }],
-                cannot_change: [],
-                can_share: false,
-                accessible_count: 0,
-            },
+            expect(wrapper.emitted("share")).toEqual([[[], "make_public"]]);
         });
 
-        const wrapper = await mountComponent(item);
+        it("closes and emits cancel when cancelled", async () => {
+            const wrapper = await mountUserSharing(makeItemRequiringPermissionChanges());
+            expect(wrapper.findComponent(GModal).props("show")).toBe(true);
 
-        expect(wrapper.findComponent(GModal).props("show")).toBe(true);
+            await clickModalButton(wrapper, "Cancel");
 
-        wrapper.findComponent(GModal).vm.$emit("cancel");
-        await flushPromises();
-
-        expect(wrapper.findComponent(GModal).props("show")).toBe(false);
-        expect(wrapper.emitted("cancel")).toBeTruthy();
-    });
-
-    it("emits share with the entered emails when Save is clicked", async () => {
-        const item = makeItem({ users_shared_with: [{ email: "existing@test.com", id: "existing_id" }] });
-        const wrapper = await mountComponent(item);
-
-        await addCandidateEmail(wrapper, "new@test.com");
-
-        const saveButton = wrapper.find("button.submit-sharing-with");
-        await saveButton.trigger("click");
-
-        expect(wrapper.emitted("share")).toBeTruthy();
-        expect(wrapper.emitted("share")?.[0]).toEqual([["existing@test.com", "new@test.com"]]);
-    });
-
-    it("renders the remove control of a shared-with email as a named native button", async () => {
-        const item = makeItem({ users_shared_with: [{ email: "existing@test.com", id: "existing_id" }] });
-        const wrapper = await mountComponent(item);
-
-        const remove = wrapper.find('.remove_sharing_with[data-email="existing@test.com"] .multiselect__tag-icon');
-        expect(remove.element.tagName).toBe("BUTTON");
-        expect(remove.attributes("type")).toBe("button");
-        expect(remove.attributes("aria-label")).toBe("Remove existing@test.com");
-
-        // A native button turns Enter and Space into a click.
-        await remove.trigger("click");
-
-        expect(wrapper.find('.remove_sharing_with[data-email="existing@test.com"]').exists()).toBe(false);
-    });
-
-    it("keeps keyboard focus in the control after removing the last shared-with email", async () => {
-        const item = makeItem({
-            users_shared_with: [
-                { email: "first@test.com", id: "first_id" },
-                { email: "last@test.com", id: "last_id" },
-            ],
+            expect(wrapper.findComponent(GModal).props("show")).toBe(false);
+            expect(wrapper.emitted("cancel")).toEqual([[]]);
         });
-        const wrapper = await mountComponent(item, { attachTo: document.body });
-
-        const remove = wrapper.find('.remove_sharing_with[data-email="last@test.com"] .multiselect__tag-icon');
-        (remove.element as HTMLElement).focus();
-        await remove.trigger("click");
-        await flushPromises();
-
-        expect(wrapper.find('.remove_sharing_with[data-email="last@test.com"]').exists()).toBe(false);
-        expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove first@test.com");
-
-        const removeFirst = wrapper.find('.remove_sharing_with[data-email="first@test.com"] .multiselect__tag-icon');
-        (removeFirst.element as HTMLElement).focus();
-        await removeFirst.trigger("click");
-        await flushPromises();
-
-        expect(wrapper.find(".remove_sharing_with").exists()).toBe(false);
-        expect(document.activeElement).toBe(wrapper.find("input.multiselect__input").element);
-
-        wrapper.unmount();
     });
 
-    it("resets candidates to the current shared list and emits cancel when Cancel is clicked", async () => {
-        const item = makeItem({ users_shared_with: [{ email: "existing@test.com", id: "existing_id" }] });
-        const wrapper = await mountComponent(item);
+    describe("sharing with users", () => {
+        it("shows the sharing form once the current user loads", async () => {
+            const wrapper = await mountUserSharing(makeItem(), { currentUser: null });
+            expect(sharingFormControls(wrapper)).toEqual(FORM_HIDDEN);
 
-        await addCandidateEmail(wrapper, "new@test.com");
+            useUserStore().currentUser = makeOwner();
+            await nextTick();
 
-        const cancelButton = wrapper.find("button.cancel-sharing-with");
-        await cancelButton.trigger("click");
+            expect(sharingFormControls(wrapper)).toEqual(FORM_SHOWN);
+        });
 
-        expect(wrapper.emitted("cancel")).toBeTruthy();
+        it("hides the sharing form until the configuration loads", async () => {
+            const wrapper = await mountUserSharing(makeItem(), { isConfigLoaded: false });
 
-        const saveButton = wrapper.find("button.submit-sharing-with");
-        expect(saveButton.attributes("aria-disabled")).toBe("true");
+            expect(sharingFormControls(wrapper)).toEqual(FORM_HIDDEN);
+        });
+
+        it("emits share with the existing and entered emails when Save is clicked", async () => {
+            const wrapper = await mountUserSharing(makeItemSharedWithExistingUser());
+            await addCandidateEmail(wrapper, "new@test.com");
+
+            await wrapper.find(SELECTORS.SAVE_BUTTON).trigger("click");
+
+            expect(wrapper.emitted("share")).toEqual([[["existing@test.com", "new@test.com"]]]);
+        });
+
+        it("renders the remove control of a shared-with email as a named native button", async () => {
+            const wrapper = await mountUserSharing(makeItemSharedWithExistingUser());
+
+            const remove = removeButton(wrapper, "existing@test.com");
+            expect(remove.element.tagName).toBe("BUTTON");
+            expect(remove.attributes("type")).toBe("button");
+            expect(remove.attributes("aria-label")).toBe("Remove existing@test.com");
+
+            // A native button turns Enter and Space into a click.
+            await remove.trigger("click");
+
+            expect(sharedEmailTags(wrapper)).toEqual([]);
+        });
+
+        it("keeps keyboard focus in the control after removing the last shared-with email", async () => {
+            const item = makeItem({
+                users_shared_with: [
+                    { email: "first@test.com", id: "first_id" },
+                    { email: "last@test.com", id: "last_id" },
+                ],
+            });
+            const wrapper = await mountUserSharing(item, { attachTo: document.body });
+
+            await removeWithKeyboard(wrapper, "last@test.com");
+
+            expect(sharedEmailTags(wrapper)).toEqual(["first@test.com"]);
+            expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove first@test.com");
+
+            await removeWithKeyboard(wrapper, "first@test.com");
+
+            expect(sharedEmailTags(wrapper)).toEqual([]);
+            expect(document.activeElement).toBe(wrapper.find("input.multiselect__input").element);
+        });
+
+        it("resets candidates to the current shared list and emits cancel when Cancel is clicked", async () => {
+            const wrapper = await mountUserSharing(makeItemSharedWithExistingUser());
+            await addCandidateEmail(wrapper, "new@test.com");
+            expect(sharedEmailTags(wrapper)).toEqual(["existing@test.com", "new@test.com"]);
+
+            await wrapper.find(SELECTORS.CANCEL_BUTTON).trigger("click");
+
+            expect(wrapper.emitted("cancel")).toEqual([[]]);
+            expect(sharedEmailTags(wrapper)).toEqual(["existing@test.com"]);
+            expect(wrapper.find(SELECTORS.SAVE_BUTTON).attributes("aria-disabled")).toBe("true");
+        });
     });
 });

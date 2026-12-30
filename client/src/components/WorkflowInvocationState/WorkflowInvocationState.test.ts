@@ -1,468 +1,376 @@
 import { createTestingPinia } from "@pinia/testing";
-import { getLocalVue, withPlugins } from "@tests/vitest/helpers";
-import { shallowMount, type VueWrapper } from "@vue/test-utils";
+import { composeStories } from "@storybook/vue3-vite";
+import { deferred } from "@tests/vitest/deferred";
+import { createTestRouter, getLocalVue, withPlugins } from "@tests/vitest/helpers";
+import { type StoryOf, useStoryMount } from "@tests/vitest/stories";
+import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
-import { createMemoryHistory, createRouter } from "vue-router";
 
-import invocationData from "../Workflow/test/json/invocation.json";
+import invocationData from "@/components/Workflow/test/json/invocation.json";
+import { useInvocationStore } from "@/stores/invocationStore";
+import { useWorkflowStore } from "@/stores/workflowStore";
+
+import * as WorkflowInvocationStateStories from "./WorkflowInvocationState.stories";
 
 import HistoryPageView from "../PageEditor/HistoryPageView.vue";
+import WorkflowInvocationOverview from "./WorkflowInvocationOverview.vue";
 import WorkflowInvocationState from "./WorkflowInvocationState.vue";
+import GAlert from "@/components/BaseComponents/GAlert.vue";
+import LoadingSpan from "@/components/LoadingSpan.vue";
 
-const localVue = getLocalVue();
+const stories = composeStories(WorkflowInvocationStateStories);
+const mountStory = useStoryMount();
 
-const selectors = {
-    invocationSummary: ".invocation-overview",
-    gAlertStub: "g-alert-stub",
-    spanElement: "span",
-    invocationDebugTab: ".invocation-debug-tab",
-    invocationReportTab: ".invocation-report-tab",
-    invocationExportTab: ".invocation-export-tab",
-    fullPageHeading: "anonymous-stub[h1='true']",
-    cancelButton: "[data-description='cancel invocation button']",
-};
+const terminalJobsSummary = { model: "WorkflowInvocation", states: {}, populated_state: "ok" };
+const runningJobsSummary = { ...terminalJobsSummary, states: { running: 1 } };
 
-/** Invocation data to be expected in the store; reactive, so a test can have the server mark one completed */
-const invocationById: Record<string, any> = reactive({
-    [invocationData.id]: invocationData,
-    "not-fetched-invocation": null,
-    "retrying-invocation": null,
-    "non-terminal-id": {
-        ...invocationData,
-        id: "non-terminal-id",
-        state: "new",
-    },
-    "non-terminal-jobs": {
-        ...invocationData,
-        id: "non-terminal-jobs",
-    },
-    "non-terminal-populated-state": {
-        ...invocationData,
-        id: "non-terminal-populated-state",
-    },
-    "non-terminal-error-jobs": {
-        ...invocationData,
-        id: "non-terminal-error-jobs",
-    },
-    "terminal-error-jobs": {
-        ...invocationData,
-        id: "terminal-error-jobs",
-    },
-    "finishing-jobs": {
-        ...invocationData,
-        id: "finishing-jobs",
-    },
-    "scheduling-invocation": {
-        ...invocationData,
-        id: "scheduling-invocation",
-        state: "ready",
-    },
-});
-
-// Jobs summary constants
-const invocationDataJobsSummary = {
-    model: "WorkflowInvocation",
-    states: {},
-    populated_state: "ok",
-};
-/** A jobs summary with a running job, which a test can then finish */
-function runningJobsSummary() {
-    return { ...invocationDataJobsSummary, states: { running: 1 } };
+/** Fakes only what polling uses: the graph in the stories keeps an animation frame loop going, which never runs out. */
+function fakePollTimers() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 }
-// reactive, so a test can finish an invocation's jobs while it's shown
-const invocationJobsSummaryById: Record<string, any> = reactive({
-    [invocationData.id]: invocationDataJobsSummary,
-    "not-fetched-invocation": null,
-    "retrying-invocation": null,
-    "non-terminal-id": invocationDataJobsSummary,
-    "non-terminal-jobs": {
-        ...invocationDataJobsSummary,
-        states: {
-            running: 1,
-        },
-    },
-    "non-terminal-populated-state": {
-        ...invocationDataJobsSummary,
-        populated_state: "new",
-    },
-    "non-terminal-error-jobs": {
-        ...invocationDataJobsSummary,
-        states: {
-            running: 1,
-            error: 1,
-        },
-    },
-    "terminal-error-jobs": {
-        ...invocationDataJobsSummary,
-        states: {
-            ok: 1,
-            error: 1,
-        },
-    },
-    "finishing-jobs": runningJobsSummary(),
-    "scheduling-invocation": runningJobsSummary(),
-});
 
-// Mock functions that we'll export for assertions
-const mockFetchInvocationById = vi.fn().mockImplementation((fetchParams) => {
-    if (fetchParams.id === "error-invocation") {
-        throw new Error("User does not own specified item.");
-    }
-});
-const mockFetchInvocationJobsSummaryForId = vi.fn();
-
-// Mock the invocation store to return the expected invocation data given the invocation ID
-vi.mock("@/stores/invocationStore", async () => {
-    const originalModule = await vi.importActual("@/stores/invocationStore");
-    return {
-        ...originalModule,
-        useInvocationStore: () => ({
-            ...(originalModule as any).useInvocationStore(),
-            getInvocationById: vi.fn().mockImplementation((invocationId) => {
-                return invocationById[invocationId];
-            }),
-            getInvocationJobsSummaryById: vi.fn().mockImplementation((invocationId) => {
-                return invocationJobsSummaryById[invocationId];
-            }),
-            getInvocationStepJobsSummaryById: vi.fn().mockImplementation(() => {
-                return [
-                    {
-                        id: "job-id",
-                        model: "Job",
-                        populated_state: "ok",
-                        states: {
-                            ok: 1,
-                        },
-                    },
-                ];
-            }),
-            isLoadingInvocation: vi.fn().mockImplementation((invocationId) => invocationId === "retrying-invocation"),
-            fetchInvocationById: mockFetchInvocationById,
-            fetchInvocationJobsSummaryForId: mockFetchInvocationJobsSummaryForId,
-        }),
-    };
-});
-
-// Mock the workflow store to return a workflow for `getStoredWorkflowByInstanceId`
-vi.mock("@/stores/workflowStore", async () => {
-    const originalModule = await vi.importActual("@/stores/workflowStore");
-    return {
-        ...originalModule,
-        useWorkflowStore: () => ({
-            ...(originalModule as any).useWorkflowStore(),
-            getStoredWorkflowByInstanceId: vi.fn().mockImplementation(() => {
-                return {
-                    id: "workflow-id",
-                    name: "Test Workflow",
-                    version: 0,
-                };
-            }),
-        }),
-    };
-});
-
-/** Wrappers mounted by the current test, unmounted after it so their polling can't react to later tests' fixtures */
-const mountedWrappers: VueWrapper[] = [];
 afterEach(() => {
-    mountedWrappers.splice(0).forEach((wrapper) => wrapper.unmount());
+    vi.useRealTimers();
 });
+// Runs before the real timers return, so the page's cleanup clears the timers it set
+enableAutoUnmount(afterEach);
 
-/** Mount the WorkflowInvocationState component with the given invocation ID
- * @param invocationId The invocation ID to be passed as a prop
- * @param shallow Whether to use shallowMount or mount
- * @param fullPage Whether to render the header as well or just the invocation state tabs
- * @returns The mounted wrapper
+/**
+ * Mounts a story once its invocation is loaded and the page's own fetches have settled, and returns
+ * the invocation store the page polls. The story preloads through the store's getters, whose fetches
+ * don't reach the action spies, so the spies count only what the page asks for.
  */
-async function mountWorkflowInvocationState(
-    invocationId: string,
-    isFullPage = false,
-    renderNavigation = false,
-): Promise<VueWrapper<any>> {
-    const pinia = createTestingPinia({ createSpy: vi.fn });
-    setActivePinia(pinia);
-    const router = createRouter({
-        history: createMemoryHistory(),
-        routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div />" } }],
-    });
-    await router.push(`/workflows/invocations/${invocationId}/reports`);
-    await router.isReady();
+async function mountInvocation(story: StoryOf<typeof stories>) {
+    // happy-dom has no canvas for the graph's minimap to draw on.
+    const wrapper = mountStory(story, { stubs: { WorkflowMinimap: true } });
+    await vi.waitFor(() => expect(wrapper.findComponent(WorkflowInvocationState).exists()).toBe(true));
+    const invocationStore = useInvocationStore();
+    await Promise.all(vi.mocked(invocationStore.fetchInvocationById).mock.results.map((result) => result.value));
+    await flushPromises();
+    return { wrapper, invocationStore };
+}
 
-    const wrapper = shallowMount(WorkflowInvocationState, {
-        props: {
-            invocationId,
-            isFullPage,
-        },
-        global: {
-            ...withPlugins(localVue, pinia, router),
-            stubs: renderNavigation ? { BNav: false, BNavItem: false } : {},
-        },
+/**
+ * An invocation store that holds what a test puts in it, and whose fetches are spies that load
+ * nothing. The stories use the real store, which can't hold a state between two polls, or a fetch
+ * that throws or brings back nothing.
+ */
+function fakeInvocationStore() {
+    const pinia = createTestingPinia({ createSpy: vi.fn });
+    const invocationStore = useInvocationStore(pinia);
+    // Reactive, so a test can change an invocation or its jobs while it's shown
+    const invocations = reactive<Record<string, typeof invocationData>>({});
+    const jobsSummaries = reactive<Record<string, { states: Record<string, number> }>>({});
+    // The testing pinia makes getters writable
+    Object.assign(invocationStore, {
+        getInvocationById: (id: string) => invocations[id] ?? null,
+        getInvocationJobsSummaryById: (id: string) => jobsSummaries[id] ?? null,
+        getInvocationStepJobsSummaryById: () => [
+            { id: "job-id", model: "Job", populated_state: "ok", states: { ok: 1 } },
+        ],
+        isLoadingInvocation: (id: string) => id === "retrying-invocation",
     });
-    mountedWrappers.push(wrapper);
+    Object.assign(useWorkflowStore(pinia), {
+        getStoredWorkflowByInstanceId: () => ({ id: "workflow-id", name: "Test Workflow", version: 0 }),
+    });
+    return {
+        pinia,
+        invocations,
+        fetchInvocationById: vi.mocked(invocationStore.fetchInvocationById),
+        fetchInvocationJobsSummaryForId: vi.mocked(invocationStore.fetchInvocationJobsSummaryForId),
+        /** Puts a copy of the scheduled `invocationData` with `id` and `overrides`, plus its jobs summary, in the store */
+        storeInvocation(id: string, jobsSummary: { states: Record<string, number> }, overrides: object = {}) {
+            invocations[id] = { ...invocationData, id, ...overrides };
+            jobsSummaries[id] = { ...jobsSummary };
+        },
+        finishJobs(id: string) {
+            jobsSummaries[id]!.states = { ok: 1 };
+        },
+    };
+}
+
+/** Mounts the page alone, without the components it shows the invocation with, on a `fakeInvocationStore()`. */
+async function mountWithFakeStore(
+    { pinia }: ReturnType<typeof fakeInvocationStore>,
+    invocationId: string,
+    router = createTestRouter(),
+) {
+    const wrapper = mount(WorkflowInvocationState, {
+        props: { invocationId },
+        shallow: true,
+        global: { ...withPlugins(getLocalVue(), pinia, router), stubs: { GAlert: false, LoadingSpan: false } },
+    });
     await flushPromises();
     return wrapper;
 }
 
-describe("WorkflowInvocationState check invocation and job terminal states", () => {
-    beforeEach(() => {
-        mockFetchInvocationById.mockClear();
-        mockFetchInvocationJobsSummaryForId.mockClear();
-    });
+/** Terminal once the loaded invocation no longer offers a cancel button in the full page navigation */
+function isInvocationAndJobTerminal(wrapper: VueWrapper) {
+    return (
+        wrapper.findComponent(WorkflowInvocationOverview).exists() &&
+        !wrapper.find("[data-description='cancel invocation button']").exists()
+    );
+}
 
-    afterEach(() => {
-        vi.useRealTimers();
-        invocationJobsSummaryById["finishing-jobs"] = runningJobsSummary();
-        invocationById["finishing-jobs"].state = "scheduled";
-        invocationJobsSummaryById["scheduling-invocation"] = runningJobsSummary();
-        invocationById["scheduling-invocation"].state = "ready";
-    });
+describe("WorkflowInvocationState terminal state and polling", () => {
+    it("reports a scheduled invocation with terminal jobs as terminal and fetches it once without its jobs summary", async () => {
+        const { wrapper, invocationStore } = await mountInvocation(stories.Completed);
 
-    it("determines that invocation and job states are terminal with terminal invocation", async () => {
-        const wrapper = await mountWorkflowInvocationState(invocationData.id, true, true);
         expect(isInvocationAndJobTerminal(wrapper)).toBe(true);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledTimes(1);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledWith({ id: stories.Completed.args.invocationId });
+        expect(invocationStore.fetchInvocationJobsSummaryForId).not.toHaveBeenCalled();
+    });
 
-        // Invocation is fetched once and the jobs summary isn't fetched at all for terminal invocations
-        assertInvocationFetched(1);
-        assertJobsSummaryFetched(0);
+    it("polls a new invocation after the initial fetch, and its jobs summary while scheduling can add jobs", async () => {
+        const { wrapper, invocationStore } = await mountInvocation(stories.SchedulingNew);
+
+        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(invocationStore.fetchInvocationJobsSummaryForId).toHaveBeenCalledTimes(1));
+    });
+
+    it("polls only the jobs summary of a scheduled invocation with a running job", async () => {
+        const { wrapper, invocationStore } = await mountInvocation(stories.JobRunning);
+
+        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledTimes(1);
+        expect(invocationStore.fetchInvocationJobsSummaryForId).toHaveBeenCalledTimes(1);
+        expect(invocationStore.fetchInvocationJobsSummaryForId).toHaveBeenCalledWith({
+            id: stories.JobRunning.args.invocationId,
+        });
+    });
+
+    it("polls only the jobs summary of a scheduled invocation whose jobs are still being populated", async () => {
+        const { wrapper, invocationStore } = await mountInvocation(stories.JobsBeingCreated);
+
+        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledTimes(1);
+        expect(invocationStore.fetchInvocationJobsSummaryForId).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows an info alert and fetches no jobs summary when the fetched invocation is not in the store", async () => {
+        const invocationStore = fakeInvocationStore();
+        const wrapper = await mountWithFakeStore(invocationStore, "not-fetched-invocation");
+
+        expect(wrapper.findComponent(WorkflowInvocationOverview).exists()).toBe(false);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledTimes(1);
+        expect(invocationStore.fetchInvocationJobsSummaryForId).not.toHaveBeenCalled();
+        const alert = wrapper.findComponent(GAlert);
+        expect(alert.props("variant")).toBe("info");
+        expect(alert.find("span").text()).toBe("Invocation not found.");
+    });
+
+    it("shows the error of a failed invocation fetch as a danger alert and fetches no jobs summary", async () => {
+        const invocationStore = fakeInvocationStore();
+        invocationStore.fetchInvocationById.mockRejectedValue(new Error("User does not own specified item."));
+        const wrapper = await mountWithFakeStore(invocationStore, "error-invocation");
+
+        expect(wrapper.findComponent(WorkflowInvocationOverview).exists()).toBe(false);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledTimes(1);
+        expect(invocationStore.fetchInvocationJobsSummaryForId).not.toHaveBeenCalled();
+        const alert = wrapper.findComponent(GAlert);
+        expect(alert.props("variant")).toBe("danger");
+        expect(alert.text()).toBe("User does not own specified item.");
+    });
+
+    it("shows the error the server returns for an invocation as a danger alert and fetches no jobs summary", async () => {
+        const { wrapper, invocationStore } = await mountInvocation(stories.LoadFailed);
+
+        expect(wrapper.findComponent(WorkflowInvocationOverview).exists()).toBe(false);
+        expect(invocationStore.fetchInvocationById).toHaveBeenCalledTimes(1);
+        expect(invocationStore.fetchInvocationJobsSummaryForId).not.toHaveBeenCalled();
+        const alert = wrapper.findComponent(GAlert);
+        // `LoadFailed`'s play reads the alert's text.
+        expect(alert.props("variant")).toBe("danger");
     });
 
     it("checks a scheduled invocation a few times after seeing its jobs finish, for the server marking it completed", async () => {
-        vi.useFakeTimers();
-        await mountWorkflowInvocationState("finishing-jobs");
-        invocationJobsSummaryById["finishing-jobs"].states = { ok: 1 };
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation("finishing-jobs", runningJobsSummary);
+        await mountWithFakeStore(store, "finishing-jobs");
+
+        store.finishJobs("finishing-jobs");
         await vi.runAllTimersAsync();
 
         // the first fetch, then 4 checks, after which it stays scheduled and polling stops
-        assertInvocationFetched(5);
+        expect(store.fetchInvocationById).toHaveBeenCalledTimes(5);
     });
 
     it("stops checking once the server marks the invocation completed", async () => {
-        vi.useFakeTimers();
-        await mountWorkflowInvocationState("finishing-jobs");
-        mockFetchInvocationById.mockImplementationOnce(() => {
-            invocationById["finishing-jobs"].state = "completed";
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation("finishing-jobs", runningJobsSummary);
+        await mountWithFakeStore(store, "finishing-jobs");
+        store.fetchInvocationById.mockImplementationOnce(async () => {
+            store.invocations["finishing-jobs"]!.state = "completed";
+            return undefined;
         });
-        invocationJobsSummaryById["finishing-jobs"].states = { ok: 1 };
+
+        store.finishJobs("finishing-jobs");
         await vi.runAllTimersAsync();
 
         // the first fetch, then the check that sees it completed
-        assertInvocationFetched(2);
+        expect(store.fetchInvocationById).toHaveBeenCalledTimes(2);
     });
 
     it("checks once the invocation is scheduled, even if its jobs finished while it was still scheduling", async () => {
-        vi.useFakeTimers();
-        await mountWorkflowInvocationState("scheduling-invocation");
-        invocationJobsSummaryById["scheduling-invocation"].states = { ok: 1 };
-        // the jobs finish while it is scheduling; the step poll at 6s then sees it scheduled
-        mockFetchInvocationById
-            .mockImplementationOnce(() => {})
-            .mockImplementationOnce(() => {
-                invocationById["scheduling-invocation"].state = "scheduled";
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation("scheduling-invocation", runningJobsSummary, { state: "ready" });
+        await mountWithFakeStore(store, "scheduling-invocation");
+        // the step poll at 3s still sees it scheduling; the one at 6s sees it scheduled
+        store.fetchInvocationById
+            .mockImplementationOnce(async () => undefined)
+            .mockImplementationOnce(async () => {
+                store.invocations["scheduling-invocation"]!.state = "scheduled";
+                return undefined;
             });
+
+        store.finishJobs("scheduling-invocation");
         await vi.runAllTimersAsync();
 
         // the first fetch, the step polls at 0s, 3s and 6s, then 4 checks
-        assertInvocationFetched(8);
+        expect(store.fetchInvocationById).toHaveBeenCalledTimes(8);
     });
 
     it("keeps polling jobs while the invocation is still scheduling, even if they're all done so far", async () => {
-        vi.useFakeTimers();
-        invocationJobsSummaryById["scheduling-invocation"].states = { ok: 1 };
-        await mountWorkflowInvocationState("scheduling-invocation");
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation(
+            "scheduling-invocation",
+            { ...terminalJobsSummary, states: { ok: 1 } },
+            { state: "ready" },
+        );
+
+        await mountWithFakeStore(store, "scheduling-invocation");
         await vi.advanceTimersByTimeAsync(6000);
 
-        assertJobsSummaryFetched(3);
+        expect(store.fetchInvocationJobsSummaryForId).toHaveBeenCalledTimes(3);
     });
 
     it("doesn't poll jobs again after unmounting during a job poll's fetch", async () => {
-        vi.useFakeTimers();
-        const wrapper = await mountWorkflowInvocationState("non-terminal-jobs");
-        let finishFetch = () => {};
-        mockFetchInvocationJobsSummaryForId.mockImplementationOnce(
-            () => new Promise<void>((resolve) => (finishFetch = resolve)),
-        );
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation("non-terminal-jobs", runningJobsSummary);
+        const wrapper = await mountWithFakeStore(store, "non-terminal-jobs");
+        const pendingFetch = deferred<undefined>();
+        store.fetchInvocationJobsSummaryForId.mockReturnValueOnce(pendingFetch.promise);
         await vi.advanceTimersByTimeAsync(3000);
+
         wrapper.unmount();
-        finishFetch();
+        pendingFetch.resolve(undefined);
         await vi.advanceTimersByTimeAsync(9000);
 
         // the job polls at 0s and 3s, and none after unmounting
-        assertJobsSummaryFetched(2);
+        expect(store.fetchInvocationJobsSummaryForId).toHaveBeenCalledTimes(2);
     });
 
     it("doesn't keep polling the previous invocation's chain after switching during its fetch", async () => {
-        vi.useFakeTimers();
-        const wrapper = await mountWorkflowInvocationState("non-terminal-id");
-        let finishFetch = () => {};
-        mockFetchInvocationById.mockImplementationOnce(() => new Promise<void>((resolve) => (finishFetch = resolve)));
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation("non-terminal-id", terminalJobsSummary, { state: "new" });
+        store.storeInvocation("scheduling-invocation", runningJobsSummary, { state: "ready" });
+        const wrapper = await mountWithFakeStore(store, "non-terminal-id");
+        const pendingFetch = deferred<undefined>();
+        store.fetchInvocationById.mockReturnValueOnce(pendingFetch.promise);
         await vi.advanceTimersByTimeAsync(3000);
+
         await wrapper.setProps({ invocationId: "scheduling-invocation" });
-        finishFetch();
-        mockFetchInvocationById.mockClear();
+        pendingFetch.resolve(undefined);
+        store.fetchInvocationById.mockClear();
         await vi.advanceTimersByTimeAsync(9000);
 
         // only the new invocation's step polls at 3s, 6s and 9s
-        assertInvocationFetched(3);
+        expect(store.fetchInvocationById).toHaveBeenCalledTimes(3);
     });
 
     it("doesn't carry over having seen the previous invocation running when switching to another", async () => {
-        vi.useFakeTimers();
-        const wrapper = await mountWorkflowInvocationState("finishing-jobs");
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation("finishing-jobs", runningJobsSummary);
+        store.storeInvocation(invocationData.id, terminalJobsSummary);
+        const wrapper = await mountWithFakeStore(store, "finishing-jobs");
+
         await wrapper.setProps({ invocationId: invocationData.id });
         await vi.runAllTimersAsync();
 
         // the first fetch of each invocation, with no checks for the one that had already finished
-        assertInvocationFetched(2);
+        expect(store.fetchInvocationById).toHaveBeenCalledTimes(2);
     });
 
     it("doesn't check an invocation whose jobs had already finished, which may never be marked completed", async () => {
-        vi.useFakeTimers();
-        await mountWorkflowInvocationState(invocationData.id);
+        fakePollTimers();
+        const store = fakeInvocationStore();
+        store.storeInvocation(invocationData.id, terminalJobsSummary);
+
+        await mountWithFakeStore(store, invocationData.id);
         await vi.runAllTimersAsync();
 
-        assertInvocationFetched(1);
-    });
-
-    it("determines that invocation and job states are not terminal with no fetched invocation", async () => {
-        const wrapper = await mountWorkflowInvocationState("not-fetched-invocation", true, true);
-        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
-
-        // Invocation is fetched once and the jobs summary is then never fetched if the invocation is not in the store
-        assertInvocationFetched(1);
-        assertJobsSummaryFetched(0);
-
-        // expect there to be an alert for the missing invocation
-        const alert = wrapper.find(selectors.gAlertStub);
-        expect(alert.attributes("variant")).toBe("info");
-        const span = alert.find(selectors.spanElement);
-        expect(span.text()).toBe("Invocation not found.");
-    });
-
-    it("determines that invocation is not terminal with non-terminal state", async () => {
-        const wrapper = await mountWorkflowInvocationState("non-terminal-id", true, true);
-        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
-
-        // The invocation is fetched once initially and then polled; the jobs summary is polled while scheduling can add jobs
-        assertInvocationFetched(2);
-        assertJobsSummaryFetched(1);
-    });
-
-    it("determines that job states are not terminal with non-terminal jobs but scheduled invocation", async () => {
-        const wrapper = await mountWorkflowInvocationState("non-terminal-jobs", true, true);
-        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
-
-        // Only the jobs summary should be polled, the invocation is initially fetched only since it is in scheduled/terminal state
-        assertInvocationFetched(1);
-        assertJobsSummaryFetched(1);
-    });
-
-    it("determines that job states are not terminal with non-terminal populated state for summary", async () => {
-        const wrapper = await mountWorkflowInvocationState("non-terminal-populated-state", true, true);
-        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
-
-        // Only the jobs summary should be polled, the invocation is initially fetched only since it is in scheduled/terminal state
-        assertInvocationFetched(1);
-        assertJobsSummaryFetched(1);
-    });
-
-    it("determines that errored invocation fetches are handled correctly", async () => {
-        const wrapper = await mountWorkflowInvocationState("error-invocation", true, true);
-        expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
-
-        // Invocation is fetched once and the jobs summary isn't fetched at all for errored invocations
-        assertInvocationFetched(1);
-        assertJobsSummaryFetched(0);
-
-        // expect there to be an alert for the handled error
-        const alert = wrapper.find(selectors.gAlertStub);
-        expect(alert.attributes("variant")).toBe("danger");
-        expect(alert.text()).toBe("User does not own specified item.");
-    });
-
-    it("shows loading, not 'not found', while a failed fetch waits to retry", async () => {
-        const wrapper = await mountWorkflowInvocationState("retrying-invocation");
-
-        const alert = wrapper.find(selectors.gAlertStub);
-        expect(alert.attributes("variant")).toBe("info");
-        expect(alert.find("loading-span-stub").attributes("message")).toBe("Loading invocation");
-        expect(alert.text()).not.toContain("Invocation not found.");
+        expect(store.fetchInvocationById).toHaveBeenCalledTimes(1);
     });
 });
 
-describe("WorkflowInvocationState check 'Report' and 'Export' tab disabled state and header", () => {
+describe("WorkflowInvocationState full page navigation", () => {
     it("keeps invocation actions inside a list item alongside navigation tabs", async () => {
-        const wrapper = await mountWorkflowInvocationState(invocationData.id, true, true);
+        const { wrapper } = await mountInvocation(stories.Completed);
         const navigation = wrapper.get("ul.nav");
 
         expect(Array.from(navigation.element.children).every((child) => child.tagName === "LI")).toBe(true);
         expect(navigation.get("li.ml-auto").element.tagName).toBe("LI");
     });
-    it("for non-terminal invocation", async () => {
-        const wrapper = await mountWorkflowInvocationState("non-terminal-id", true);
-        expect(tabDisabledProp(wrapper, selectors.invocationReportTab)).toBe(true);
-        expect(tabDisabledProp(wrapper, selectors.invocationExportTab)).toBe(true);
-    });
-    it("for terminal invocation", async () => {
-        const wrapper = await mountWorkflowInvocationState(invocationData.id, true);
-        expect(tabDisabledProp(wrapper, selectors.invocationReportTab)).toBe(false);
-        expect(tabDisabledProp(wrapper, selectors.invocationExportTab)).toBe(false);
-    });
 });
 
-/** The BNavItem stub echoes `disabled` as an attribute, which reads "false" under Vue 3, so check the prop.
- * BNavItem only has Vue 2 typings, hence the plain record. */
-function tabDisabledProp(wrapper: VueWrapper, selector: string): unknown {
-    const tab = wrapper.findComponent(selector) as VueWrapper;
-    return (tab.props() as Record<string, unknown>).disabled;
-}
+// The stories' plays check the Report, Export and Debug tabs and the Cancel Workflow button.
+describe("WorkflowInvocationState terminal state with a failed job", () => {
+    it("reports an invocation with a failed job as not terminal while another job runs", async () => {
+        const { wrapper } = await mountInvocation(stories.JobFailedWhileAnotherRuns);
 
-describe("WorkflowInvocationState check 'Debug' tab", () => {
-    it("does not exist for non-terminal invocation", async () => {
-        const wrapper = await mountWorkflowInvocationState("non-terminal-error-jobs", true, true);
         expect(isInvocationAndJobTerminal(wrapper)).toBe(false);
-        expect(wrapper.find(selectors.invocationDebugTab).exists()).toBe(false);
     });
 
-    it("exists for terminal invocation", async () => {
-        const wrapper = await mountWorkflowInvocationState("terminal-error-jobs", true, true);
+    it("reports an invocation with a failed job as terminal once every job has finished", async () => {
+        const { wrapper } = await mountInvocation(stories.JobFailed);
+
         expect(isInvocationAndJobTerminal(wrapper)).toBe(true);
-        expect(wrapper.find(selectors.invocationDebugTab).exists()).toBe(true);
     });
 });
 
-/** The invocation and its jobs are terminal once the loaded invocation no longer offers a cancel button.
- * Needs a full page mount with the navigation rendered, where the button lives.
- */
-function isInvocationAndJobTerminal(wrapper: VueWrapper): boolean {
-    return wrapper.find(selectors.invocationSummary).exists() && !wrapper.find(selectors.cancelButton).exists();
-}
+describe("WorkflowInvocationState retry state", () => {
+    it("shows loading, not 'not found', while a failed fetch waits to retry", async () => {
+        const wrapper = await mountWithFakeStore(fakeInvocationStore(), "retrying-invocation");
 
-/** Asserts that the invocation was fetched in the store the given number of times */
-function assertInvocationFetched(count = 1) {
-    expect(mockFetchInvocationById).toHaveBeenCalledTimes(count);
-}
+        const alert = wrapper.findComponent(GAlert);
+        expect(alert.props("variant")).toBe("info");
+        expect(alert.findComponent(LoadingSpan).props("message")).toBe("Loading invocation");
+        expect(alert.text()).not.toContain("Invocation not found.");
+    });
+});
 
-/** Asserts that the jobs summary was fetched in the store the given number of times */
-function assertJobsSummaryFetched(count = 1) {
-    expect(mockFetchInvocationJobsSummaryForId).toHaveBeenCalledTimes(count);
-}
+describe("WorkflowInvocationState notebook reports", () => {
+    it("switches notebook report ids through the route without remounting the invocation", async () => {
+        const store = fakeInvocationStore();
+        store.storeInvocation(invocationData.id, terminalJobsSummary);
+        const router = createTestRouter();
+        await router.push(`/workflows/invocations/${invocationData.id}/reports`);
+        const wrapper = await mountWithFakeStore(store, invocationData.id, router);
+        await wrapper.setProps({ tab: "reports" });
+        const vm = wrapper.vm;
 
-it("switches notebook report ids through the route without remounting the invocation", async () => {
-    const wrapper = await mountWorkflowInvocationState(invocationData.id);
-    await wrapper.setProps({ tab: "reports" });
-    const vm = wrapper.vm;
-    const router = wrapper.vm.$router;
-    await router.push({ query: { id: "first-report" } });
-    await flushPromises();
-    expect(wrapper.findComponent(HistoryPageView).props("pageId")).toBe("first-report");
-    await router.push({ query: { id: "second-report" } });
-    await flushPromises();
-    expect(wrapper.findComponent(HistoryPageView).props("pageId")).toBe("second-report");
-    expect(wrapper.vm).toBe(vm);
-    await router.push({ query: {} });
-    await flushPromises();
-    expect(wrapper.findComponent(HistoryPageView).props("pageId")).toBeUndefined();
-    wrapper.unmount();
+        await router.push({ query: { id: "first-report" } });
+        await flushPromises();
+        expect(wrapper.findComponent(HistoryPageView).props("pageId")).toBe("first-report");
+
+        await router.push({ query: { id: "second-report" } });
+        await flushPromises();
+        expect(wrapper.findComponent(HistoryPageView).props("pageId")).toBe("second-report");
+        expect(wrapper.vm).toBe(vm);
+
+        await router.push({ query: {} });
+        await flushPromises();
+        expect(wrapper.findComponent(HistoryPageView).props("pageId")).toBeUndefined();
+    });
 });

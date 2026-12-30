@@ -1,125 +1,58 @@
-import "@/composables/__mocks__/filter";
-
-import { getLocalVue, injectTestRouter } from "@tests/vitest/helpers";
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { composeStories } from "@storybook/vue3-vite";
+import { type StoryMountOptions, type StoryOf, useStoryMount } from "@tests/vitest/stories";
 import flushPromises from "flush-promises";
-import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import toolsListUntyped from "@/components/ToolsView/testData/toolsList.json";
-import toolsListInPanelUntyped from "@/components/ToolsView/testData/toolsListInPanel.json";
-import { resetMockConfig, setMockConfig } from "@/composables/__mocks__/config";
 import { type Tool, type ToolSection, useToolStore } from "@/stores/toolStore";
 import { useUserStore } from "@/stores/userStore";
+
+import { TOOLBOX_PANEL as toolsListInPanel, TOOLBOX_TOOLS as toolsList } from "./test_fixtures";
+import * as ToolBoxStories from "./ToolBox.stories";
 
 import ToolInstallationRequestForm from "../Tool/ToolInstallationRequestForm.vue";
 import ToolBox from "./ToolBox.vue";
 
-vi.mock("@/composables/config");
-
-setMockConfig({
-    toolbox_auto_sort: true,
-});
-
-const toolsList = toolsListUntyped as unknown as Tool[];
-const toolsListInPanel = toolsListInPanelUntyped as unknown as Record<string, Tool | ToolSection>;
+const stories = composeStories(ToolBoxStories);
+const mountStory = useStoryMount();
 const EXPECTED_LABELS = ["Recent tools", "Favorites"];
+const SHOW_ALL_RESULTS_BUTTON = '[data-description="show all tool search results button"]';
 
-const localVue = getLocalVue();
-const router = injectTestRouter(localVue);
+type SetupStores = (toolStore: ReturnType<typeof useToolStore>, userStore: ReturnType<typeof useUserStore>) => void;
 
-function withFavoriteEdamOperationTool(list: Tool[]) {
-    return list.map((tool) =>
-        tool.id === "liftOver1" ? ({ ...tool, edam_operations: ["operation_2409"] } as Tool) : tool,
-    );
-}
-
-const SIGNED_IN_USER = {
-    id: "user-id",
-    username: "test-user",
-    email: "test@example.org",
-    isAnonymous: false,
-} as any;
-
-interface MountToolBoxOptions {
-    /** Override the tool list used to populate `toolStore.toolsById` (default: `toolsList`). */
-    tools?: Tool[];
-    /** Override `toolStore.toolSections` (default: `{ default: toolsListInPanel }`). */
-    toolSections?: Record<string, Record<string, Tool | ToolSection>>;
-    /** Override `userStore.currentUser` — anonymous by default. */
-    currentUser?: any;
-    /** Override `userStore.currentPreferences.favorites` (default: `{ tools: [] }`). */
-    favorites?: any;
-    /** Set `userStore.recentTools` if provided. */
-    recentTools?: string[];
-    /** Override the active panel view (default: `"my_panel"`). */
-    currentPanelView?: string;
-    /** Mount the workflow editor variant of the toolbox. */
-    workflow?: boolean;
-    /** Attach to the document, so focus can be asserted. */
-    attachTo?: HTMLElement;
-    /** Start on the favorites panel (default: true). */
-    favoritesDefault?: boolean;
-    /** Install spies / extra store setup before `mount`. Runs after the defaults are applied. */
-    setupStores?: (toolStore: ReturnType<typeof useToolStore>, userStore: ReturnType<typeof useUserStore>) => void;
-}
-
-function mountToolBox(options: MountToolBoxOptions = {}) {
-    const pinia = createPinia();
-    setActivePinia(pinia);
-
+async function mountToolBox(
+    story: StoryOf<typeof stories>,
+    setupStores?: SetupStores,
+    options?: Pick<StoryMountOptions, "attachTo">,
+) {
+    const root = mountStory(story, options);
+    // The real configuration and viewer hash gate rendering and store initialization.
+    const wrapper = await vi.waitFor(() => root.getComponent(ToolBox));
     const toolStore = useToolStore();
-    vi.spyOn(toolStore, "fetchToolTagsMapping").mockResolvedValue();
-    toolStore.saveAllTools(options.tools ?? toolsList);
-    toolStore.toolSections = options.toolSections ?? { default: toolsListInPanel };
-    toolStore.defaultPanelView = "default";
-    toolStore.currentPanelView = options.currentPanelView ?? "my_panel";
-
     const userStore = useUserStore();
-    if (options.currentUser !== undefined) {
-        userStore.currentUser = options.currentUser;
-    }
-    userStore.currentPreferences = { favorites: options.favorites ?? { tools: [] } };
-    if (options.recentTools !== undefined) {
-        userStore.recentTools = options.recentTools;
-    }
-
-    options.setupStores?.(toolStore, userStore);
-
-    const wrapper = mount(ToolBox as object, {
-        pinia,
-        localVue,
-        router,
-        attachTo: options.attachTo,
-        propsData: {
-            favoritesDefault: options.favoritesDefault ?? true,
-            workflow: options.workflow ?? false,
-            useSearchWorker: false,
-        },
-    });
-
+    setupStores?.(toolStore, userStore);
+    await flushPromises();
     return { wrapper, toolStore, userStore };
 }
 
+beforeEach(() => {
+    vi.useFakeTimers();
+});
+
+afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
 describe("ToolBox search", () => {
-    beforeEach(() => {
-        vi.useFakeTimers();
-    });
-
-    afterEach(() => {
-        vi.useRealTimers();
-    });
-
     it("searches across toolbox when favorites are the default view and clears the query with Escape", async () => {
-        const { wrapper } = mountToolBox({ favorites: { tools: ["liftOver1"] } });
+        const { wrapper } = await mountToolBox(stories.FavoriteGenomeTool);
         await flushPromises();
 
         expect(wrapper.find('[data-tool-id="liftOver1"]').exists()).toBe(true);
 
-        const input = wrapper.find("input.search-query");
-        await input.setValue("Zip");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        const input = wrapper.get("input.search-query");
+        await searchFor(wrapper, "Zip");
 
         expect(wrapper.find('[data-tool-id="__ZIP_COLLECTION__"]').exists()).toBe(true);
 
@@ -131,19 +64,13 @@ describe("ToolBox search", () => {
     });
 
     it("searches from 2 characters and flags 1-character queries as too short", async () => {
-        const { wrapper } = mountToolBox();
-        await flushPromises();
-        const input = wrapper.find("input.search-query");
+        const { wrapper } = await mountToolBox(stories.NoFavorites);
 
-        await input.setValue("Z");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "Z");
         expect(wrapper.text()).toContain("Search term is too short");
         expect(wrapper.find(".alert-info").attributes("role")).toBe("status");
 
-        await input.setValue("Zi");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "Zi");
         expect(wrapper.text()).not.toContain("Search term is too short");
         expect(wrapper.find('[data-tool-id="__ZIP_COLLECTION__"]').exists()).toBe(true);
     });
@@ -157,9 +84,9 @@ describe("ToolBox search", () => {
             ),
             ...extraTools,
         ];
-        return mountToolBox({
-            tools,
-            toolSections: {
+        return mountToolBox(stories.NoFavorites, (toolStore) => {
+            toolStore.saveAllTools(tools);
+            toolStore.toolSections = {
                 default: {
                     many: {
                         model_class: "ToolSection",
@@ -168,53 +95,43 @@ describe("ToolBox search", () => {
                         tools: tools.map((tool) => tool.id),
                     } as unknown as ToolSection,
                 },
-            },
+            };
         });
     }
 
     it("caps rendered search results and shows all of them on request", async () => {
-        const { wrapper, userStore } = mountWithManyTools();
-        await flushPromises();
+        const { wrapper, userStore } = await mountWithManyTools();
 
-        const input = wrapper.find("input.search-query");
-        await input.setValue("Many tool");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "Many tool");
 
         expect(wrapper.findAll("a[data-tool-id]")).toHaveLength(100);
         expect(wrapper.text()).toContain("Loaded 100 out of 120 tools");
 
-        const showAll = wrapper.find('[data-description="show all tool search results button"]');
+        const showAll = wrapper.find(SHOW_ALL_RESULTS_BUTTON);
         expect(showAll.exists()).toBe(true);
         await showAll.trigger("click");
         await flushPromises();
 
         expect(wrapper.findAll("a[data-tool-id]")).toHaveLength(120);
-        expect(wrapper.find('[data-description="show all tool search results button"]').exists()).toBe(false);
+        expect(wrapper.find(SHOW_ALL_RESULTS_BUTTON).exists()).toBe(false);
 
         // Starring a tool re-runs the search; the list stays expanded until the query changes.
         userStore.currentPreferences = { favorites: { tools: ["many_tool_119"] } };
         await flushPromises();
-        expect(wrapper.find('[data-description="show all tool search results button"]').exists()).toBe(false);
+        expect(wrapper.find(SHOW_ALL_RESULTS_BUTTON).exists()).toBe(false);
         expect(wrapper.find('[data-tool-id="many_tool_110"]').exists()).toBe(true);
 
         // Still matches all 120 tools by word match, but a new query collapses the list again.
-        await input.setValue("Many tool 1");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
-        expect(wrapper.find('[data-description="show all tool search results button"]').exists()).toBe(true);
+        await searchFor(wrapper, "Many tool 1");
+        expect(wrapper.find(SHOW_ALL_RESULTS_BUTTON).exists()).toBe(true);
     });
 
     it("keeps the best-ranked matches when capping, even if they come last in the tool list", async () => {
         const exactMatch = { ...toolsList[0], id: "exact_tool", name: "Tool" } as Tool;
         const startsWithMatch = { ...toolsList[0], id: "starts_with_tool", name: "Tool kit" } as Tool;
-        const { wrapper } = mountWithManyTools([exactMatch, startsWithMatch]);
-        await flushPromises();
+        const { wrapper } = await mountWithManyTools([exactMatch, startsWithMatch]);
 
-        const input = wrapper.find("input.search-query");
-        await input.setValue("Tool");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "Tool");
 
         const toolIds = wrapper.findAll("a[data-tool-id]").map((item) => item.attributes("data-tool-id"));
         expect(toolIds).toHaveLength(100);
@@ -223,7 +140,7 @@ describe("ToolBox search", () => {
     });
 
     it("shows empty favorites copy in My panel when no favorites are set", async () => {
-        const { wrapper } = mountToolBox();
+        const { wrapper } = await mountToolBox(stories.NoFavorites);
         await flushPromises();
 
         const emptyState = wrapper.find(".tool-panel-empty");
@@ -239,13 +156,10 @@ describe("ToolBox search", () => {
     });
 
     it("separates favorite results and shows favorite button for non-favorites during search", async () => {
-        const { wrapper } = mountToolBox({ favorites: { tools: ["__FILTER_FAILED_DATASETS__"] } });
+        const { wrapper } = await mountToolBox(stories.FavoriteAndOtherFilters);
         await flushPromises();
 
-        const input = wrapper.find("input.search-query");
-        await input.setValue("Filter");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "Filter");
 
         const labels = wrapper.findAll(".tool-panel-label").map((item) => item.text());
         expect(labels).toEqual(["Favorites", "Search results"]);
@@ -264,30 +178,20 @@ describe("ToolBox search", () => {
     });
 
     it("treats #favorites as a filter token for both explicit AND and shorthand searches", async () => {
-        const { wrapper } = mountToolBox({
-            favorites: { tools: ["__FILTER_FAILED_DATASETS__", "__ZIP_COLLECTION__"] },
-        });
+        const { wrapper } = await mountToolBox(stories.FavoriteCollections);
         await flushPromises();
 
-        const input = wrapper.find("input.search-query");
-
-        await input.setValue("#favorites AND Filter");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "#favorites AND Filter");
 
         let toolIds = wrapper.findAll("a[data-tool-id]").map((item) => item.attributes("data-tool-id"));
         expect(toolIds).toEqual(["__FILTER_FAILED_DATASETS__"]);
 
-        await input.setValue("#favorites Filter");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "#favorites Filter");
 
         toolIds = wrapper.findAll("a[data-tool-id]").map((item) => item.attributes("data-tool-id"));
         expect(toolIds).toEqual(["__FILTER_FAILED_DATASETS__"]);
 
-        await input.setValue("#favorites");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "#favorites");
 
         toolIds = wrapper.findAll("a[data-tool-id]").map((item) => item.attributes("data-tool-id"));
         expect(toolIds).toEqual(["__FILTER_FAILED_DATASETS__", "__ZIP_COLLECTION__"]);
@@ -304,9 +208,9 @@ describe("ToolBox search", () => {
             id: "toolshed.example.org/repos/dev/zip_collection/zip/0.9",
             version: "0.9",
         };
-        const { wrapper } = mountToolBox({
-            tools: [...toolsList, latestZipVersion, olderZipVersion],
-            toolSections: {
+        const { wrapper } = await mountToolBox(stories.NoFavorites, (toolStore, userStore) => {
+            toolStore.saveAllTools([...toolsList, latestZipVersion, olderZipVersion]);
+            toolStore.toolSections = {
                 default: {
                     ...toolsListInPanel,
                     collection_operations: {
@@ -314,8 +218,8 @@ describe("ToolBox search", () => {
                         tools: [latestZipVersion.id, olderZipVersion.id],
                     },
                 },
-            },
-            favorites: { tools: [olderZipVersion.id] },
+            };
+            userStore.currentPreferences = { favorites: { tools: [olderZipVersion.id] } };
         });
         await flushPromises();
 
@@ -347,9 +251,9 @@ describe("ToolBox search", () => {
             id: "toolshed.example.org/repos/dev/zip_collection/zip/0.9",
             version: "0.9",
         };
-        const { wrapper, userStore } = mountToolBox({
-            tools: [...toolsList, latestZipVersion, olderZipVersion],
-            toolSections: {
+        const { wrapper, userStore } = await mountToolBox(stories.NoFavorites, (toolStore, userStore) => {
+            toolStore.saveAllTools([...toolsList, latestZipVersion, olderZipVersion]);
+            toolStore.toolSections = {
                 default: {
                     ...toolsListInPanel,
                     collection_operations: {
@@ -357,7 +261,8 @@ describe("ToolBox search", () => {
                         tools: [latestZipVersion.id, olderZipVersion.id],
                     },
                 },
-            },
+            };
+            userStore.currentPreferences = { favorites: { tools: [] } };
         });
         await flushPromises();
 
@@ -384,13 +289,10 @@ describe("ToolBox search", () => {
     });
 
     it("collapses favorite results during search in My panel", async () => {
-        const { wrapper } = mountToolBox({ favorites: { tools: ["__FILTER_FAILED_DATASETS__"] } });
+        const { wrapper } = await mountToolBox(stories.FavoriteAndOtherFilters);
         await flushPromises();
 
-        const input = wrapper.find("input.search-query");
-        await input.setValue("Filter");
-        vi.advanceTimersByTime(250);
-        await flushPromises();
+        await searchFor(wrapper, "Filter");
 
         expect(wrapper.find('[data-tool-id="__FILTER_FAILED_DATASETS__"]').exists()).toBe(true);
         expect(wrapper.find('[data-tool-id="__FILTER_EMPTY_DATASETS__"]').exists()).toBe(true);
@@ -405,10 +307,7 @@ describe("ToolBox search", () => {
     });
 
     it("shows recent tools before favorites and allows clearing", async () => {
-        const { wrapper } = mountToolBox({
-            favorites: { tools: ["__FILTER_FAILED_DATASETS__"] },
-            recentTools: ["__ZIP_COLLECTION__", "__FILTER_EMPTY_DATASETS__"],
-        });
+        const { wrapper } = await mountToolBox(stories.RecentAndFavoriteCollections);
         await flushPromises();
 
         const labels = wrapper.findAll(".tool-panel-label").map((item) => item.text());
@@ -419,14 +318,14 @@ describe("ToolBox search", () => {
         expect(wrapper.find('.tool-favorite-button[data-tool-id="__ZIP_COLLECTION__"]').exists()).toBe(true);
 
         expect(wrapper.findAll("button button, [role='button'] button")).toHaveLength(0);
-        await wrapper.find('[data-description="clear-recent-tools"]').trigger("click");
+        await wrapper.get('[data-description="clear-recent-tools"]').trigger("click");
         await flushPromises();
 
         expect(wrapper.find('[data-description="clear-recent-tools"]').exists()).toBe(false);
         expect(wrapper.find('[data-tool-id="__ZIP_COLLECTION__"]').exists()).toBe(false);
     });
 
-    it("shows each recent tool once when stored recent tools contain duplicate or non-panel version IDs", async () => {
+    it("shows each recent tool once and ignores unknown IDs when recent tools contain duplicate or non-panel versions", async () => {
         const latestZipVersion = {
             ...toolsList.find((tool) => tool.id === "__ZIP_COLLECTION__")!,
             id: "toolshed.example.org/repos/dev/zip_collection/zip/1.0",
@@ -437,9 +336,10 @@ describe("ToolBox search", () => {
             id: "toolshed.example.org/repos/dev/zip_collection/zip/0.9",
             version: "0.9",
         };
-        const { wrapper } = mountToolBox({
-            tools: [...toolsList, latestZipVersion, olderZipVersion],
-            toolSections: {
+        const { wrapper } = await mountToolBox(stories.RecentInstalledVersions, (toolStore, userStore) => {
+            // Preserve the original invented version IDs only in this unit contract case.
+            toolStore.saveAllTools([...toolsList, latestZipVersion, olderZipVersion]);
+            toolStore.toolSections = {
                 default: {
                     ...toolsListInPanel,
                     collection_operations: {
@@ -447,8 +347,13 @@ describe("ToolBox search", () => {
                         tools: [latestZipVersion.id, "__FILTER_EMPTY_DATASETS__"],
                     },
                 },
-            },
-            recentTools: [olderZipVersion.id, latestZipVersion.id, "__FILTER_EMPTY_DATASETS__"],
+            };
+            userStore.recentTools = [
+                olderZipVersion.id,
+                latestZipVersion.id,
+                "__FILTER_EMPTY_DATASETS__",
+                "unknown-recent-tool",
+            ];
         });
         await flushPromises();
 
@@ -457,26 +362,7 @@ describe("ToolBox search", () => {
     });
 
     it("shows one section per favorite tag in stored order and hides empty tag sections", async () => {
-        const { wrapper, userStore } = mountToolBox({
-            currentUser: SIGNED_IN_USER,
-            favorites: {
-                tools: ["__FILTER_FAILED_DATASETS__"],
-                tags: ["genome_coordinates", "data_cleanup", "missing_tag"],
-            },
-            recentTools: ["__ZIP_COLLECTION__"],
-            setupStores: (_toolStore, userStore) => {
-                vi.spyOn(userStore, "removeFavoriteTag").mockImplementation(async (tag: string) => {
-                    userStore.currentPreferences = {
-                        favorites: {
-                            tools: userStore.currentPreferences?.favorites.tools ?? [],
-                            tags: (userStore.currentPreferences?.favorites.tags ?? []).filter(
-                                (currentTag) => currentTag !== tag,
-                            ),
-                        },
-                    };
-                });
-            },
-        });
+        const { wrapper, userStore } = await mountToolBox(stories.FavoriteTags);
         await flushPromises();
 
         const tagSectionNames = wrapper.findAll(".toolSectionTitle .name").map((item) => item.text().trim());
@@ -524,11 +410,13 @@ describe("ToolBox search", () => {
             name: "Old Filter empty",
             version: "0.9.0",
         };
-        const { wrapper } = mountToolBox({
-            currentUser: SIGNED_IN_USER,
-            tools: [...toolsList, oldVersion],
-            favorites: { tags: ["data_cleanup"] },
+        const { wrapper, toolStore } = await mountToolBox(stories.FavoriteCleanupTag, (toolStore) => {
+            // A synthetic obsolete built-in ID remains a unit-only panel-membership case.
+            toolStore.saveAllTools([...toolsList, oldVersion]);
         });
+        // The tag mapping decides which tags a tool has, so once it has loaded, tag the old version there too.
+        await vi.waitFor(() => expect(toolStore.toolTagsById).not.toBeNull());
+        toolStore.toolTagsById = { ...toolStore.toolTagsById, [oldVersion.id]: ["data_cleanup"] };
         await flushPromises();
 
         const dataCleanupSection = wrapper
@@ -544,17 +432,7 @@ describe("ToolBox search", () => {
     });
 
     it("renders top-level favorites in the stored mixed-type order", async () => {
-        const { wrapper } = mountToolBox({
-            currentUser: SIGNED_IN_USER,
-            favorites: {
-                tools: ["__FILTER_FAILED_DATASETS__"],
-                tags: ["genome_coordinates"],
-                order: [
-                    { object_type: "tags", object_id: "genome_coordinates" },
-                    { object_type: "tools", object_id: "__FILTER_FAILED_DATASETS__" },
-                ],
-            },
-        });
+        const { wrapper } = await mountToolBox(stories.OrderedTagAndToolFavorites);
         await flushPromises();
 
         const menuText = wrapper.find(".toolMenu").text();
@@ -565,10 +443,7 @@ describe("ToolBox search", () => {
     });
 
     it("collapses favorites and recent tools sections on label click", async () => {
-        const { wrapper } = mountToolBox({
-            favorites: { tools: ["__FILTER_FAILED_DATASETS__"] },
-            recentTools: ["__ZIP_COLLECTION__"],
-        });
+        const { wrapper } = await mountToolBox(stories.RecentCollectionAndFavoriteFilter);
         await flushPromises();
 
         expect(wrapper.find('[data-tool-id="__FILTER_FAILED_DATASETS__"]').exists()).toBe(true);
@@ -594,7 +469,7 @@ describe("ToolBox search", () => {
     });
 
     it("does not show empty favorites copy when recent tools exist", async () => {
-        const { wrapper } = mountToolBox({ recentTools: ["__ZIP_COLLECTION__"] });
+        const { wrapper } = await mountToolBox(stories.RecentOnly);
         await flushPromises();
 
         const emptyState = wrapper.find(".tool-panel-empty");
@@ -605,9 +480,14 @@ describe("ToolBox search", () => {
     });
 
     it("shows one section per favorite EDAM operation and allows removing it from My Tools", async () => {
-        const { wrapper, userStore } = mountToolBox({
-            tools: withFavoriteEdamOperationTool(toolsList),
-            toolSections: {
+        const { wrapper, userStore } = await mountToolBox(stories.FavoriteEdamOperation, (toolStore, userStore) => {
+            // Preserve the original annotation contract; the standalone story uses shipped Mapper annotations.
+            toolStore.saveAllTools(
+                toolsList.map((tool) =>
+                    tool.id === "liftOver1" ? { ...tool, edam_operations: ["operation_2409"] } : tool,
+                ),
+            );
+            toolStore.toolSections = {
                 default: toolsListInPanel,
                 "ontology:edam_operations": {
                     operation_2409: {
@@ -617,22 +497,8 @@ describe("ToolBox search", () => {
                         tools: ["liftOver1"],
                     },
                 },
-            },
-            currentUser: SIGNED_IN_USER,
-            favorites: { tools: [], tags: [], edam_operations: ["operation_2409"] },
-            setupStores: (_toolStore, userStore) => {
-                vi.spyOn(userStore, "removeFavoriteEdamOperation").mockImplementation(async (operationId: string) => {
-                    userStore.currentPreferences = {
-                        favorites: {
-                            tools: userStore.currentPreferences?.favorites.tools ?? [],
-                            tags: userStore.currentPreferences?.favorites.tags ?? [],
-                            edam_operations: (userStore.currentPreferences?.favorites.edam_operations ?? []).filter(
-                                (currentOperation) => currentOperation !== operationId,
-                            ),
-                        },
-                    };
-                });
-            },
+            };
+            userStore.currentPreferences = { favorites: { tools: [], tags: [], edam_operations: ["operation_2409"] } };
         });
         await flushPromises();
 
@@ -670,22 +536,16 @@ describe("ToolBox search", () => {
     // would duplicate the gate check without exercising user-visible behavior.
 });
 
-const ANONYMOUS_USER = { id: "anon", isAnonymous: true } as any;
-
-/** A default-panel toolbox with search results already in the store. */
-async function mountDefaultPanelToolBox(options: MountToolBoxOptions = {}) {
-    const { wrapper } = mountToolBox({
-        currentPanelView: "default",
-        favoritesDefault: false,
-        currentUser: SIGNED_IN_USER,
-        ...options,
-    });
-    await flushPromises();
-    return wrapper;
+/** A default-panel toolbox whose story owns its viewer and configuration. */
+async function mountDefaultPanelToolBox(
+    story: StoryOf<typeof stories> = stories.InstallationRequestsAvailable,
+    options?: Pick<StoryMountOptions, "attachTo">,
+) {
+    return (await mountToolBox(story, undefined, options)).wrapper;
 }
 
-async function searchFor(wrapper: VueWrapper, query: string) {
-    await wrapper.find("input.search-query").setValue(query);
+async function searchFor(wrapper: Awaited<ReturnType<typeof mountToolBox>>["wrapper"], query: string) {
+    await wrapper.get("input.search-query").setValue(query);
     vi.advanceTimersByTime(250);
     await flushPromises();
 }
@@ -693,21 +553,6 @@ async function searchFor(wrapper: VueWrapper, query: string) {
 const REQUEST_BUTTON = '[data-description="request tool installation button"]';
 
 describe("ToolBox — Request Tool Installation button", () => {
-    beforeEach(() => {
-        vi.useFakeTimers();
-        setMockConfig({
-            toolbox_auto_sort: true,
-            enable_notification_system: true,
-            enable_tool_installation_request_form: true,
-        });
-    });
-
-    afterEach(() => {
-        vi.useRealTimers();
-        resetMockConfig();
-        setMockConfig({ toolbox_auto_sort: true });
-    });
-
     it("is hidden when search returns results", async () => {
         const wrapper = await mountDefaultPanelToolBox();
         await searchFor(wrapper, "Filter");
@@ -725,12 +570,7 @@ describe("ToolBox — Request Tool Installation button", () => {
     });
 
     it("is hidden when enable_tool_installation_request_form config is false", async () => {
-        setMockConfig({
-            toolbox_auto_sort: true,
-            enable_notification_system: true,
-            enable_tool_installation_request_form: false,
-        });
-        const wrapper = await mountDefaultPanelToolBox();
+        const wrapper = await mountDefaultPanelToolBox(stories.InstallationRequestsDisabled);
         await searchFor(wrapper, "xyznonexistenttool123");
 
         expect(wrapper.find(".alert-warning").exists()).toBe(true);
@@ -738,12 +578,7 @@ describe("ToolBox — Request Tool Installation button", () => {
     });
 
     it("is hidden when the notification system is off, which the request needs", async () => {
-        setMockConfig({
-            toolbox_auto_sort: true,
-            enable_notification_system: false,
-            enable_tool_installation_request_form: true,
-        });
-        const wrapper = await mountDefaultPanelToolBox();
+        const wrapper = await mountDefaultPanelToolBox(stories.NotificationsDisabled);
         await searchFor(wrapper, "xyznonexistenttool123");
 
         expect(wrapper.find(".alert-warning").exists()).toBe(true);
@@ -751,7 +586,7 @@ describe("ToolBox — Request Tool Installation button", () => {
     });
 
     it("is hidden for anonymous users even when search returns no results", async () => {
-        const wrapper = await mountDefaultPanelToolBox({ currentUser: ANONYMOUS_USER });
+        const wrapper = await mountDefaultPanelToolBox(stories.AnonymousDefaultPanel);
         await searchFor(wrapper, "xyznonexistenttool123");
 
         expect(wrapper.find(".alert-warning").exists()).toBe(true);
@@ -759,7 +594,7 @@ describe("ToolBox — Request Tool Installation button", () => {
     });
 
     it("is hidden in workflow mode even when search returns no results", async () => {
-        const wrapper = await mountDefaultPanelToolBox({ workflow: true });
+        const wrapper = await mountDefaultPanelToolBox(stories.WorkflowToolbox);
         await searchFor(wrapper, "xyznonexistenttool123");
 
         expect(wrapper.find(".alert-warning").exists()).toBe(true);
@@ -785,17 +620,6 @@ const DID_YOU_MEAN = '[data-description="did you mean"]';
 const DID_YOU_MEAN_SUGGESTION = '[data-description="did you mean suggestion"]';
 
 describe("ToolBox — spelling suggestion", () => {
-    beforeEach(() => {
-        vi.useFakeTimers();
-        setMockConfig({ toolbox_auto_sort: true });
-    });
-
-    afterEach(() => {
-        vi.useRealTimers();
-        resetMockConfig();
-        setMockConfig({ toolbox_auto_sort: true });
-    });
-
     it("offers the suggestion as a text line with a link inside a live region, not as a badge", async () => {
         const wrapper = await mountDefaultPanelToolBox();
         await searchFor(wrapper, "Fillter");
@@ -815,15 +639,15 @@ describe("ToolBox — spelling suggestion", () => {
         vi.advanceTimersByTime(250);
         await flushPromises();
 
-        expect((wrapper.find("input.search-query").element as HTMLInputElement).value).toBe("filter");
+        expect(wrapper.get<HTMLInputElement>("input.search-query").element.value).toBe("filter");
         expect(wrapper.find(DID_YOU_MEAN_SUGGESTION).exists()).toBe(false);
     });
 
     it("moves focus back to the search input when the suggestion is chosen", async () => {
-        const wrapper = await mountDefaultPanelToolBox({ attachTo: document.body });
+        const wrapper = await mountDefaultPanelToolBox(undefined, { attachTo: document.body });
         await searchFor(wrapper, "Fillter");
 
-        const suggestion = wrapper.find(DID_YOU_MEAN_SUGGESTION).element as HTMLElement;
+        const suggestion = wrapper.get<HTMLElement>(DID_YOU_MEAN_SUGGESTION).element;
         suggestion.focus();
         expect(document.activeElement).toBe(suggestion);
 
@@ -831,8 +655,7 @@ describe("ToolBox — spelling suggestion", () => {
         vi.advanceTimersByTime(250);
         await flushPromises();
 
-        expect(document.activeElement).toBe(wrapper.find("input.search-query").element);
-        wrapper.unmount();
+        expect(document.activeElement).toBe(wrapper.get("input.search-query").element);
     });
 
     it("keeps the same text node while the suggestion does not change", async () => {

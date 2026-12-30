@@ -1,6 +1,6 @@
 import { emittedArg, getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sanitizeHtml } from "@/directives/sanitizeHtml";
 
@@ -10,25 +10,25 @@ import FormText from "./Elements/FormText.vue";
 import FormValueList from "./Elements/FormValueList.vue";
 import FormElement from "./FormElement.vue";
 
-const localVue = getLocalVue();
+enableAutoUnmount(afterEach);
+
+function mountElement(props = {}) {
+    return mount(FormElement, {
+        props: {
+            id: "input",
+            modelValue: "initial_value",
+            help: "help_text",
+            error: "error_text",
+            title: "title_text",
+            ...props,
+        },
+        global: getLocalVue(),
+    });
+}
 
 describe("FormElement", () => {
-    let wrapper;
-
-    beforeEach(() => {
-        wrapper = mount(FormElement, {
-            props: {
-                id: "input",
-                modelValue: "initial_value",
-                help: "help_text",
-                error: "error_text",
-                title: "title_text",
-            },
-            global: localVue,
-        });
-    });
-
-    it("check props", async () => {
+    it("renders help, error and title, then removes a cleared error", async () => {
+        const wrapper = mountElement();
         const help = wrapper.find(".ui-form-info");
         expect(help.text()).toBe("help_text");
 
@@ -36,21 +36,22 @@ describe("FormElement", () => {
         expect(error.text()).toBe("error_text");
 
         await wrapper.setProps({ error: undefined });
-        const no_error = wrapper.findAll(".ui-form-error");
-        expect(no_error.length).toBe(0);
+        expect(wrapper.findAll(".ui-form-error")).toHaveLength(0);
 
         const title = wrapper.find(".ui-form-title");
         expect(title.text()).toContain("title_text");
     });
 
-    it("check collapsibles and other features", async () => {
-        await wrapper.setProps({ disabled: true });
+    it("hides and restores the field when disabled changes", async () => {
+        const wrapper = mountElement({ disabled: true });
         expect(wrapper.findAll(".ui-form-field").length).toEqual(0);
 
         await wrapper.setProps({ disabled: false });
         expect(wrapper.findAll(".ui-form-field").length).toEqual(1);
+    });
 
-        await wrapper.setProps({
+    it("collapses and restores values using custom button labels", async () => {
+        const wrapper = mountElement({
             attributes: { default_value: "default_value", collapsible_value: "collapsible_value" },
         });
         expect(wrapper.find(".ui-form-title-text").text()).toEqual("title_text");
@@ -74,18 +75,14 @@ describe("FormElement", () => {
     });
 
     it.each([
-        ["text", "initial", "input.ui-input", "typed", "typed"],
-        ["integer", 1, "input[type='number']", "7", "7"],
+        { type: "text", initial: "initial", selector: "input.ui-input", typed: "typed" },
+        { type: "integer", initial: 1, selector: "input[type='number']", typed: "7" },
     ])(
-        "passes a %s child's edits up through v-model with the parameter id",
-        async (type, initial, selector, typed, expected) => {
-            const element = mount(FormElement, {
-                props: { id: "param_id", type, modelValue: initial },
-                global: localVue,
-            });
-            await element.find(selector).setValue(typed);
-            expect(element.emitted("update:modelValue")?.at(-1)).toEqual([expected, "param_id"]);
-            element.unmount();
+        "passes a $type child's edits up through v-model with the parameter id",
+        async ({ type, initial, selector, typed }) => {
+            const wrapper = mountElement({ id: "param_id", type, modelValue: initial });
+            await wrapper.find(selector).setValue(typed);
+            expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([typed, "param_id"]);
         },
     );
 
@@ -94,13 +91,14 @@ describe("FormElement", () => {
         ["float", 1, { min: 0, max: 2 }, "input[type='number']"],
         ["upload", null, {}, "input[type='file']"],
     ])("connects the title to the %s input", async (type, modelValue, attributes, selector) => {
-        await wrapper.setProps({ type, modelValue, attributes });
+        const wrapper = mountElement({ type, modelValue, attributes });
         expect(wrapper.get(".ui-form-title-text label").attributes("for")).toBe("input");
         expect(wrapper.get(selector).attributes("id")).toBe("input");
         expect(wrapper.findAll("[id='input']").length).toBe(1);
     });
 
-    it("check type matching", async () => {
+    it("uses a hidden field when a text input becomes title-only", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({ type: "text" });
         expect(wrapper.findComponent(FormText).exists()).toBe(true);
         expect(wrapper.findComponent(FormHidden).exists()).toBe(false);
@@ -110,39 +108,42 @@ describe("FormElement", () => {
         expect(wrapper.findComponent(FormText).exists()).toBe(false);
     });
 
-    it("displays as the correct type if is_workflow is true", async () => {
+    it("renders workflow data columns as text fields", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({ type: "data_column", attributes: { is_workflow: true } });
         expect(wrapper.findComponent(FormText).exists()).toBe(true);
     });
 
-    it.each(["integer", "float"])("displays a multiple %s as a list of number fields", async (type) => {
-        await wrapper.setProps({ type, modelValue: [1, 2], workflowRun: true, attributes: { multiple: true } });
-        expect(wrapper.findComponent(FormValueList).exists()).toBe(true);
-        expect(wrapper.findAllComponents(FormNumber).length).toBe(2);
+    it.each(["integer", "float"])(
+        "switches multiple %s values to one number field when multiple is cleared",
+        async (type) => {
+            const wrapper = mountElement();
+            await wrapper.setProps({ type, modelValue: [1, 2], workflowRun: true, attributes: { multiple: true } });
+            expect(wrapper.findComponent(FormValueList).exists()).toBe(true);
+            expect(wrapper.findAllComponents(FormNumber).length).toBe(2);
 
-        await wrapper.setProps({ modelValue: 1, attributes: { multiple: false } });
-        expect(wrapper.findComponent(FormValueList).exists()).toBe(false);
-        expect(wrapper.findAllComponents(FormNumber).length).toBe(1);
-    });
+            await wrapper.setProps({ modelValue: 1, attributes: { multiple: false } });
+            expect(wrapper.findComponent(FormValueList).exists()).toBe(false);
+            expect(wrapper.findAllComponents(FormNumber).length).toBe(1);
+        },
+    );
 
     it("names a list of fields after its title", () => {
-        const attached = mount(FormElement, {
-            props: {
-                id: "list",
-                type: "text",
-                modelValue: ["a", "b"],
-                workflowRun: true,
-                title: "Sample names",
-                attributes: { multiple: true },
-            },
-            global: localVue,
-            attachTo: document.body,
+        const wrapper = mountElement({
+            type: "text",
+            modelValue: ["a", "b"],
+            workflowRun: true,
+            title: "Sample names",
+            attributes: { multiple: true },
         });
-        expect(attached.get("[role='group']").element).toHaveAccessibleName("Sample names");
-        attached.unmount();
+        // The name is looked up in the document.
+        document.body.append(wrapper.element);
+
+        expect(wrapper.get("[role='group']").element).toHaveAccessibleName("Sample names");
     });
 
     it("displays a multiple text as a list of text fields", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({
             type: "text",
             modelValue: ["a", "b"],
@@ -162,6 +163,7 @@ describe("FormElement", () => {
     });
 
     it("names a checkbox select group by the parameter title", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({
             type: "select",
             modelValue: null,
@@ -182,6 +184,7 @@ describe("FormElement", () => {
     });
 
     it("names a radio select group by the parameter title", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({
             type: "select",
             modelValue: null,
@@ -202,18 +205,21 @@ describe("FormElement", () => {
     });
 
     it("marks required values", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({ type: "text", attributes: { optional: false } });
         expect(wrapper.find(".ui-form-title-star").exists()).toBe(true);
         expect(wrapper.find(".ui-form-title-message").exists()).toBe(false);
     });
 
     it("marks optional values", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({ type: "text", attributes: { optional: true } });
         expect(wrapper.find(".ui-form-title-star").exists()).toBe(false);
         expect(wrapper.find(".ui-form-title-message").text()).toContain("optional");
     });
 
     it("warns about empty required values", async () => {
+        const wrapper = mountElement();
         await wrapper.setProps({ type: "text", modelValue: "", attributes: { optional: false } });
         expect(wrapper.find(".ui-form-title-star").exists()).toBe(true);
         expect(wrapper.find(".ui-form-title-message").text()).toContain("required");
@@ -221,13 +227,14 @@ describe("FormElement", () => {
 
     it("shows alerts as plain text", async () => {
         const message = "9 must fulfill (1 <= value <= 5), <img src=x onerror=alert(1)> see https://galaxyproject.org";
-        await wrapper.setProps({ error: message });
+        const wrapper = mountElement({ error: message });
         const error = wrapper.find(".ui-form-error-text");
         expect(error.text()).toBe(message);
         expect(error.element.children.length).toBe(0);
     });
 
     it("renders html help through v-sanitize-html", async () => {
+        const wrapper = mountElement();
         vi.mocked(sanitizeHtml).mockClear();
         await wrapper.setProps({ help: "Use <b>bold</b> values" });
         expect(sanitizeHtml).toHaveBeenLastCalledWith("Use <b>bold</b> values", "default");
