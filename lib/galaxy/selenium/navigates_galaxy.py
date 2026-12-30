@@ -4098,12 +4098,23 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def share_ensure_by_user_available(self, sharing_component):
         sharing_component.share_with_multiselect.wait_for_visible()
 
-    def share_unshare_with_user(self, sharing_component, email):
+    def share_unshare_with_user(self, sharing_component, email: str, api_name: str, item_id: str) -> None:
+        """Unshare an item on its open sharing page and wait until the server has saved it.
+
+        The page drops the user before the change is sent, and leaving the page at once can
+        lose the request, so this waits on the sharing API (``api_name`` is e.g. ``histories``).
+        """
         self.share_ensure_by_user_available(sharing_component)
         unshare_user_button = self.components.histories.sharing.unshare_with_user_button(email=email)
         unshare_user_button.wait_for_and_click()
         self.components.histories.sharing.submit_sharing_with.wait_for_and_click()
         unshare_user_button.wait_for_absent_or_hidden()
+
+        def unshared(*_) -> bool:
+            users_shared_with = self.api_get(f"{api_name}/{item_id}/sharing")["users_shared_with"]
+            return email not in [user["email"] for user in users_shared_with]
+
+        self._wait_on(unshared, f"{api_name} {item_id} to be unshared with {email}")
 
     def share_with_user(
         self,
