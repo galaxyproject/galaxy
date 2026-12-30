@@ -128,6 +128,18 @@ def test_refuses_redirect_to_private_address(
 
 
 @pytest.mark.usefixtures("public_address_served_locally")
+def test_listing_refuses_redirect_named_in_uri_header(fake_dns: FakeDns, local_http_server: LocalServer):
+    # aiohttp follows the URI header when a redirect has no Location
+    fake_dns.set("public.example", [PUBLIC_ADDRESS])
+    _serve_experiment(local_http_server, "public.example")
+    local_http_server.replies["/api/v2/experiments"] = Reply(302, b"", {"URI": local_http_server.url(LOCAL_ADDRESS)})
+    with pytest.raises(ConfigDoesNotAllowException):
+        _list_experiments(*_file_sources(local_http_server, "public.example"))
+    assert local_http_server.requests_to("public.example")
+    assert not local_http_server.requests_to(LOCAL_ADDRESS)
+
+
+@pytest.mark.usefixtures("public_address_served_locally")
 def test_download_refuses_server_whose_address_changes(fake_dns: FakeDns, local_http_server: LocalServer):
     # The first lookup is the one of the check that precedes the request.
     fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS])

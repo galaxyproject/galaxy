@@ -10,7 +10,6 @@ from typing import (
     Optional,
     TYPE_CHECKING,
 )
-from urllib.parse import urljoin
 
 from galaxy.exceptions import (
     ConfigurationError,
@@ -41,8 +40,6 @@ from galaxy.util.bool_expressions import (
 DEFAULT_PAGE_LIMIT = 25
 
 if TYPE_CHECKING:
-    from requests import Response
-
     from galaxy.files import (
         FileSourcesUserContext,
         OptionalUserContext,
@@ -284,6 +281,10 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
       client resolves the host again when it connects, and the redirects it follows are not checked. If
       the client accepts a `requests` session or an HTTP transport per instance, pass it one of the
       checking clients instead. Do not patch the client. State what is left unchecked in a comment.
+    - For a file source created from a user template, this class checks the configuration fields named in
+      `ADDRESS_FIELDS` before each operation, whatever protocol the plugin speaks. Give the server address
+      of a new plugin one of these names, or add its name to `ADDRESS_FIELDS`. Override
+      `_refuse_private_addresses` when the address is built from other fields, as the Azure plugin does.
     """
 
     plugin_kind: ClassVar[PluginKind] = PluginKind.rfs  # Remote File Source by default, override in subclasses
@@ -595,34 +596,17 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         return self.get_scheme() == USER_TEMPLATE_SCHEME
 
     def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[TResolvedConfig]) -> None:
-        # a source in the file sources configuration is trusted; every source made from a user template is
-        # checked, because its address can come from the user
+        # a source in the file sources configuration is trusted here; every source made from a user template
+        # is checked, because its address can come from the user. Plugins that use galaxy.files.checked_http
+        # check their requests in both cases.
         if not self._from_user_template:
             return
         config = context.config
-        self._refuse_private(
-            [getattr(config, name) for name in ADDRESS_FIELDS if isinstance(getattr(config, name, None), str)]
-        )
-
-    def _refuse_private(self, addresses: builtins.list[str]) -> None:
+        addresses = [getattr(config, name) for name in ADDRESS_FIELDS if isinstance(getattr(config, name, None), str)]
         # galaxy.files.uris imports galaxy.files, which imports this module
         from galaxy.files.uris import refuse_private_addresses
 
         refuse_private_addresses(addresses, self._file_sources_config.fetch_url_allowlist or [], self.label)
-
-    def refuse_private_url(self, url: str) -> None:
-        """Check a URL that the server of a user template source sends Galaxy on to, before it is requested."""
-        if self._from_user_template:
-            self._refuse_private([url])
-
-    def refuse_private_redirect(self, response: "Response", *args, **kwargs) -> None:
-        """A requests response hook that checks where a redirect leads before requests follows it."""
-        if response.is_redirect:
-            self.refuse_private_url(urljoin(response.url, response.headers["location"]))
-
-    @property
-    def response_hooks(self) -> dict[str, Any]:
-        return {"response": self.refuse_private_redirect}
 
     def _check_user_access(self, user_context):
         """Raises an exception if the given user doesn't have the rights to access this file source.
