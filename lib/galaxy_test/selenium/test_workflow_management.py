@@ -105,9 +105,16 @@ class TestWorkflowManagement(SeleniumTestCase, TestsGalaxyPagers, UsesWorkflowAs
     def test_download(self):
         self.workflow_index_open()
         self._workflow_import_from_url()
-        # TODO: fill this test out - getting downloaded files in general through Selenium is a bit tough,
-        # going through the motions though should catch a couple potential problems.
-        self.components.workflows.download_button.wait_for_and_click()
+        name = "TestWorkflow1 (imported from URL)"
+        workflow_id = self.workflow_populator.index_ids(search=name)[0]
+        route = f"workflows/{workflow_id}/download?format=json-download"
+        href = self.workflow_card_download_href(name)
+        assert href == self.build_url(f"api/{route}"), href
+        response = self.api_get(route, raw=True)
+        # What makes the browser save the file in place of showing it.
+        disposition = response.headers.get("Content-Disposition", "")
+        assert disposition.startswith('attachment; filename="Galaxy-Workflow-TestWorkflow1'), disposition
+        assert response.json()["name"] == name
 
     @selenium_test
     def test_tagging(self):

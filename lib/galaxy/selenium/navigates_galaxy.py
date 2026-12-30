@@ -2447,6 +2447,18 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def workflow_share_click(self):
         self.components.workflows.share_button.wait_for_and_click()
 
+    def workflow_card_download_href(self, name: str) -> str:
+        """The absolute URL behind the Download button on the card of workflow ``name``."""
+        download = self.navigation.workflows.download_button.element_locator
+
+        def download_href(card: WebElementProtocol) -> str:
+            href = card.find_element(*download).get_attribute("href")
+            assert href, f"Download button of workflow [{name}] has no href"
+            # Selenium resolves the attribute against the page, Playwright returns it as written.
+            return urljoin(self.current_url, href)
+
+        return self._with_workflow_card(name, download_href)
+
     def workflow_index_view_external_link(self, workflow_index=0):
         self.components.workflows.workflow_drop_down.wait_for_and_click()
         self.components.workflows.view_external_link.wait_for_and_click()
