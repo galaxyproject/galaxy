@@ -4665,6 +4665,32 @@ steps:
             galaxy_slots = [m for m in job_metrics if m["name"] == "galaxy_slots"]
             assert len(galaxy_slots) == 1
 
+    def test_invocation_job_metrics_and_summaries_check_access(self):
+        with self.dataset_populator.test_history() as history_id:
+            summary = self._run_workflow(WORKFLOW_SIMPLE, test_data={"input1": "hello world"}, history_id=history_id)
+            self.workflow_populator.wait_for_invocation_and_jobs(
+                history_id=history_id, workflow_id=summary.workflow_id, invocation_id=summary.invocation_id
+            )
+            paths = [
+                f"invocations/{summary.invocation_id}/metrics",
+                f"invocations/{summary.invocation_id}/jobs_summary",
+                f"invocations/{summary.invocation_id}/step_jobs_summary",
+                f"histories/{history_id}/jobs_summary?ids={summary.invocation_id}&types=WorkflowInvocation",
+            ]
+            for path in paths:
+                self._assert_status_code_is(self._get(path), 200)
+            with self._different_user():
+                for path in paths:
+                    self._assert_status_code_is(self._get(path), 403)
+            with self._different_user(anon=True):
+                for path in paths:
+                    self._assert_status_code_is(self._get(path), 403)
+            # Anyone who can view the history can view the invocation.
+            self.dataset_populator.make_public(history_id)
+            with self._different_user():
+                for path in paths:
+                    self._assert_status_code_is(self._get(path), 200)
+
     def test_invocation_job_metrics_map_over(self):
         with self.dataset_populator.test_history() as history_id:
             summary = self._run_workflow(
