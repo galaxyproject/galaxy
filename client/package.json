@@ -108,7 +108,7 @@
     "file-saver": "^2.0.5",
     "flush-promises": "^1.0.2",
     "font-awesome-6": "npm:@fortawesome/free-solid-svg-icons@6",
-    "glob": "^14.0.2",
+    "glob": "^15.0.14",
     "highlight.js": "^11.12.0",
     "hsluv": "^1.0.1",
     "imask": "^7.1.3",
