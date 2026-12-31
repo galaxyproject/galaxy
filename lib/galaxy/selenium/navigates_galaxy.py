@@ -2493,8 +2493,9 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Click the save button and wait for save to complete."""
         save_btn = self.components.pages.history.save_button
         save_btn.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_RENDER)
-        self.components.pages.history.unsaved_indicator.assert_absent_or_hidden_after_transitions()
+        # The indicator goes away when the response to the save is in and the editor holds
+        # nothing newer than what was saved.
+        self.components.pages.history.unsaved_indicator.wait_for_absent_or_hidden()
 
     def history_page_manage(self):
         """Click back button to return to page list."""
