@@ -10,14 +10,20 @@ from galaxy.exceptions import (
     AuthenticationRequired,
     ObjectNotFound,
 )
+from galaxy.files.models import FileSourcePluginsConfig
 from galaxy.files.sources.dataverse import (
     DataverseRDMFilesSource,
     DataverseRepositoryInteractor,
 )
 
+# the download checks the address of the server before the mocked request is sent
+pytestmark = pytest.mark.usefixtures("fake_public_dns")
+
 
 def _source():
-    return DataverseRepositoryInteractor("https://example.com", object.__new__(DataverseRDMFilesSource))
+    plugin = object.__new__(DataverseRDMFilesSource)
+    plugin._file_sources_config = FileSourcePluginsConfig()
+    return DataverseRepositoryInteractor("https://example.com", plugin)
 
 
 @responses.activate

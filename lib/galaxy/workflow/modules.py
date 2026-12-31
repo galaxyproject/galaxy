@@ -50,7 +50,9 @@ from galaxy.model import (
     PostJobAction,
     ToolRequest,
     Workflow,
+    WorkflowInvocation,
     WorkflowInvocationStep,
+    WorkflowOutput,
     WorkflowStep,
     WorkflowStepConnection,
 )
@@ -68,6 +70,7 @@ from galaxy.schema.invocation import (
     CancelReason,
     FailureReason,
     InvocationCancellationReviewFailed,
+    InvocationCancellationUserRequest,
     InvocationFailureDatasetFailed,
     InvocationFailureExpressionEvaluationFailed,
     InvocationFailureOutputNotFound,
@@ -1112,15 +1115,58 @@ class SubWorkflowModule(WorkflowModule):
             subworkflow_collection_info=collection_info,
             when_values=when_values,
         )
-        subworkflow_invoker.invoke()
+        subworkflow_invocation = subworkflow_invoker.workflow_invocation
+        if subworkflow_invocation.state in (
+            WorkflowInvocation.states.CANCELLING,
+            WorkflowInvocation.states.CANCELLED,
+        ):
+            # No more steps are scheduled in a cancelled subworkflow invocation.
+            if invocation_step.state == WorkflowInvocationStep.states.SCHEDULED:
+                return None
+            # This step still waits for outputs of it, so this invocation cannot finish either.
+            raise CancelWorkflowEvaluation(
+                why=InvocationCancellationUserRequest(reason=CancelReason.user_request),
+            )
+        try:
+            subworkflow_invoker.invoke()
+        except CancelWorkflowEvaluation as e:
+            # For example a pause step of the subworkflow was rejected.
+            if subworkflow_invocation.cancel():
+                subworkflow_invocation.add_message(e.why)
+            if invocation_step.state == WorkflowInvocationStep.states.SCHEDULED:
+                # This invocation recorded the outputs of the subworkflow, so it goes on without
+                # the steps that are left in the subworkflow.
+                return None
+            raise
+        except FailWorkflowEvaluation as e:
+            # The failure fails this invocation. The scheduler does not schedule the subworkflow
+            # invocation on its own, so record on it why it stopped.
+            subworkflow_invocation.fail()
+            subworkflow_invocation.add_message(e.why)
+            raise
         subworkflow = subworkflow_invoker.workflow
         subworkflow_progress = subworkflow_invoker.progress
         progress.record_subworkflow_delays(subworkflow_progress)
+        if subworkflow_invoker.has_unscheduled_steps:
+            # Only this step knows how the subworkflow is mapped over and whether it is skipped,
+            # so the subworkflow is invoked from here again until all its steps are scheduled.
+            progress.has_unscheduled_subworkflow = True
+        if invocation_step.state == WorkflowInvocationStep.states.SCHEDULED:
+            # An earlier scheduling iteration recorded the outputs of the subworkflow.
+            return None
+        jobs_left_to_schedule = subworkflow_progress.maximum_jobs_to_schedule_or_none
+        if (
+            subworkflow_invoker.has_unscheduled_steps
+            and jobs_left_to_schedule is not None
+            and jobs_left_to_schedule <= 0
+        ):
+            # The subworkflow stopped at the job limit of this scheduling iteration, so it has steps
+            # it did not reach and that have no outputs yet. Like a tool step that stops at the limit
+            # this step becomes ready.
+            return False
         outputs = {}
         for workflow_output in subworkflow.workflow_outputs:
-            workflow_output_label = (
-                workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
-            )
+            workflow_output_label = self._subworkflow_output_label(workflow_output)
             try:
                 replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
             except KeyError:
@@ -1135,6 +1181,21 @@ class SubWorkflowModule(WorkflowModule):
             outputs[workflow_output_label] = replacement
         progress.set_step_outputs(invocation_step, outputs)
         return None
+
+    def recover_mapping(self, invocation_step: WorkflowInvocationStep, progress: "WorkflowProgress"):
+        super().recover_mapping(invocation_step, progress)
+        # The invocation step only stores datasets and collections. The subworkflow invocation
+        # holds the other outputs of the subworkflow, such as a parameter it passes on.
+        outputs = progress.outputs[invocation_step.workflow_step_id]
+        subworkflow_invocation = progress.workflow_invocation.get_subworkflow_invocation_for_step(
+            invocation_step.workflow_step
+        )
+        for output_value in subworkflow_invocation.output_values:
+            outputs.setdefault(self._subworkflow_output_label(output_value.workflow_output), output_value.value)
+
+    @staticmethod
+    def _subworkflow_output_label(workflow_output: WorkflowOutput) -> str:
+        return workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
 
     def get_runtime_state(self):
         state = DefaultToolState()
@@ -3580,12 +3641,17 @@ class ToolModule(WorkflowModule):
         )
 
         complete = False
-        # A step resumed after a capped scheduling iteration skips the jobs it already created.
+        # A step skips the jobs it already created. It has some when it resumes after a capped
+        # scheduling iteration. It also has some, and is still new, when an earlier scheduling
+        # attempt failed after committing the jobs but before committing the step as scheduled.
         recorded_job_indexes: set[int] = set()
-        if collection_info and not invocation_step.is_new:
+        if collection_info:
             implicit_collection_jobs = invocation_step.implicit_collection_jobs
             if implicit_collection_jobs is not None:
                 recorded_job_indexes = implicit_collection_jobs.recorded_order_indexes()
+        elif invocation_step.job is not None:
+            # A step that is not mapped over has one job.
+            recorded_job_indexes = {0}
         completed_jobs: dict[int, Job | None] = tool.completed_jobs(
             trans,
             use_cached_job,

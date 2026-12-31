@@ -25,7 +25,7 @@ describe("CollectionTree", () => {
         const [info, peekBlock] = wrapper.findAll("pre code");
         expect(info.text()).toBe("<i>info</i>");
         expect(info.find("i").exists()).toBe(false);
-        expect(sanitizeHtml).toHaveBeenCalledWith(peek, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(peek, "peek");
         expect(peekBlock.find("td").text()).toBe("row");
     });
 });

@@ -28,6 +28,12 @@ from whoosh.qparser import (
     MultifieldParser,
     OrGroup,
 )
+from whoosh.query import (
+    And,
+    Phrase,
+    Query,
+    Term,
+)
 from whoosh.reading import IndexReader
 from whoosh.scoring import (
     BM25F,
@@ -288,6 +294,24 @@ def search_whoosh_index(
         return search_whoosh_searcher(searcher, query, limit=limit)
 
 
+def _phrases_as_terms_where_unpositioned(parsed: Query, schema: Schema) -> Query:
+    """Require all words of a quoted phrase in fields indexed without positions.
+
+    A quoted phrase is searched in every field, but Whoosh can only match word
+    order in fields that store positions and raises ``QueryError`` for the
+    others (the n-gram, ``ID`` and ``KEYWORD`` fields). There the phrase's
+    tokens all have to match, which is what the same words match unquoted in an
+    n-gram field. Fields with positions keep matching the exact phrase.
+    """
+
+    def rewrite(q: Query) -> Query:
+        if isinstance(q, Phrase) and q.fieldname in schema and not schema[q.fieldname].supports("positions"):
+            return And([Term(q.fieldname, word) for word in q.words], boost=q.boost).normalize()
+        return q
+
+    return parsed.accept(rewrite)
+
+
 def search_whoosh_searcher(searcher: Searcher, query: str, limit: int | None = None) -> list[tuple[str, float]]:
     """Search with a searcher opened with :func:`search_weighting`."""
     if not query or not query.strip():
@@ -311,7 +335,7 @@ def search_whoosh_searcher(searcher: Searcher, query: str, limit: int | None = N
     if "help" in schema.names():
         search_fields.append("help")
     parser = MultifieldParser(search_fields, schema=schema, group=OrGroup)
-    parsed = parser.parse(query)
+    parsed = _phrases_as_terms_where_unpositioned(parser.parse(query), schema)
     hits = searcher.search(parsed, limit=None, sortedby="", terms=True)
     scored = [(hit["id"], hit.score) for hit in hits]
     # Whoosh does not define a stable tie order. Sharing an explicit secondary

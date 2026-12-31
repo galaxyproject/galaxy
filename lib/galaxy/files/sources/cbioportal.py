@@ -14,6 +14,7 @@ from galaxy.exceptions import (
     MessageException,
     ObjectNotFound,
 )
+from galaxy.files.checked_http import checked_session
 from galaxy.files.models import (
     AnyRemoteEntry,
     BaseFileSourceConfiguration,
@@ -23,10 +24,8 @@ from galaxy.files.models import (
     RemoteFile,
 )
 from galaxy.files.sources._defaults import DEFAULT_SCHEME
-from galaxy.files.uris import validate_non_local
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
-    requests,
     stream_to_path,
 )
 from galaxy.util.config_templates import TemplateExpansion
@@ -238,8 +237,8 @@ class CBioPortalFilesSource(
 
     @contextmanager
     def _open_url(self, url: str):
-        validate_non_local(url, self._allowlist or [])
-        with requests.Session() as session:
+        # The session checks each URL it requests, redirect hops included, and connects only to checked addresses.
+        with checked_session(self._allowlist or []) as session:
             with session.get(
                 url,
                 headers={
@@ -250,7 +249,6 @@ class CBioPortalFilesSource(
                 timeout=DEFAULT_SOCKET_TIMEOUT,
             ) as response:
                 response.raise_for_status()
-                validate_non_local(response.url, self._allowlist or [])
                 response.raw.decode_content = True
                 yield response.raw
 

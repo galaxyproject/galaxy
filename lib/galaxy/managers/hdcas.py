@@ -6,6 +6,7 @@ history.
 """
 
 import logging
+from collections.abc import Callable
 
 from galaxy import model
 from galaxy.exceptions import RequestParameterInvalidException
@@ -30,24 +31,38 @@ from galaxy.util.zipstream import ZipstreamWrapper
 log = logging.getLogger(__name__)
 
 
-def stream_dataset_collection(dataset_collection_instance, upstream_mod_zip=False, upstream_gzip=False, user=None):
+def stream_dataset_collection(
+    dataset_collection_instance,
+    can_access_dataset: Callable[[model.HistoryDatasetAssociation], bool],
+    upstream_mod_zip=False,
+    upstream_gzip=False,
+    user: model.User | None = None,
+):
     archive_name = f"{dataset_collection_instance.hid}: {dataset_collection_instance.name}"
     archive = ZipstreamWrapper(
         archive_name=archive_name,
         upstream_mod_zip=upstream_mod_zip,
         upstream_gzip=upstream_gzip,
     )
-    write_dataset_collection(dataset_collection_instance, archive, user)
+    write_dataset_collection(dataset_collection_instance, archive, can_access_dataset, user)
     return archive
 
 
-def write_dataset_collection(dataset_collection_instance, archive, user):
+def write_dataset_collection(
+    dataset_collection_instance,
+    archive,
+    can_access_dataset: Callable[[model.HistoryDatasetAssociation], bool],
+    user: model.User | None = None,
+):
+    """Write the collection's datasets into the archive, leaving out those the user cannot read."""
     auth = ObjectStoreAuth(user=user) if user else None
     if not dataset_collection_instance.collection.populated_optimized:
         raise RequestParameterInvalidException("Attempt to write dataset collection that has not been populated yet")
     names, hdas = get_hda_and_element_identifiers(dataset_collection_instance)
     for name, hda in zip(names, hdas):
         if hda.state != hda.states.OK or hda.purged or hda.dataset.purged:
+            continue
+        if not can_access_dataset(hda):
             continue
         for file_path, relpath in hda.datatype.to_archive(dataset=hda, name=name, auth=auth):
             archive.write(file_path, relpath)

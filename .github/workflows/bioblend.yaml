@@ -71,6 +71,14 @@ jobs:
           # BioBlend's user-defined tool tests use busybox.
           GALAXY_CONFIG_OVERRIDE_USER_DEFINED_TOOL_ALLOWED_CONTAINERS: '*'
         run: |
+          # A pull request is checked out with a detached HEAD, so run_bioblend_tests.sh cannot get the Galaxy
+          # release from the branch name. Without GALAXY_VERSION, BioBlend also runs the tests that need a newer release.
+          case "${GITHUB_BASE_REF:-}" in
+              dev | release_*)
+                  export GALAXY_VERSION="$GITHUB_BASE_REF"
+                  echo "GALAXY_VERSION=$GALAXY_VERSION"
+                  ;;
+          esac
           # Create a PostgreSQL database for Galaxy. The default SQLite3 database makes test fail randomly because of "database locked" error.
           createdb -U postgres galaxy
           export DATABASE_CONNECTION=postgresql+psycopg://postgres:@localhost/galaxy

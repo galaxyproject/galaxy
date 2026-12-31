@@ -80,6 +80,7 @@ def test_common_crawl_files_whose_size_cannot_be_fetched_have_unknown_size():
     }
 
 
+@pytest.mark.usefixtures("fake_public_dns")
 def test_iiif_canvases_without_a_size_have_unknown_size():
     source = iiif.IIIFFilesSource(
         iiif.IIIFFileSourceTemplateConfiguration(
