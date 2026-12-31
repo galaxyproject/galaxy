@@ -216,6 +216,47 @@ class TestUserManager(BaseTestCase):
         )
         assert message == "Invalid or expired password reset token, please request a new one."
 
+    def test_change_password_via_token_activates_inactive_user(self):
+        user = self.user_manager.create(**user2_data)
+        user.active = False
+        user.activation_token = "pending-activation-token"
+        self.trans.sa_session.add(user)
+        self.trans.sa_session.commit()
+        assert not user.active
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+        result_user, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert result_user is not None
+        assert user.active
+        assert user.activation_token is None
+
+    def test_rejected_token_reset_does_not_activate_inactive_user(self):
+        user = self.user_manager.create(**user2_data)
+        user.active = False
+        self.trans.sa_session.add(user)
+        self.trans.sa_session.commit()
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+        result_user, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm="mismatched"
+        )
+        assert result_user is None
+        assert message
+        assert not user.active
+
+    def test_reset_token_for_previous_email_does_not_activate_changed_email(self):
+        self.app.config.user_activation_on = True
+        user = self.user_manager.create(email="original@example.com", username="mover")
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+        self.user_manager.update_email(self.trans, user, "changed@example.com", send_activation_email=False)
+        assert not user.active
+        result_user, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert result_user is None
+        assert message == "Invalid or expired password reset token, please request a new one."
+        assert not user.active
+
     def test_set_password_invalidates_sessions_of_a_caller_without_one(self):
         user = self.user_manager.create(**user2_data)
         session = model.GalaxySession(user=user, is_valid=True)
