@@ -1596,8 +1596,11 @@ steps:
         return name
 
     def save_after_node_form_changes(self):
-        # onSetData does an extra POST to build_modules, so we need to wait for that ...
-        self.sleep_for(self.wait_types.UX_RENDER)
+        # onSetData does an extra POST to build_module, and the response marks the workflow as changed.
+        # The editor waits for requests that are still pending before it saves.
+        save_button = self.components.workflow_editor.save_button
+        save_button.wait_for_visible()
+        self._wait_on(lambda driver: not save_button.has_class("disabled"), "the workflow to have changes")
         self.assert_workflow_has_changes_and_save()
 
     def get_node_position(self, label: str):
