@@ -3,6 +3,7 @@ API Controller to proxy remote files.
 """
 
 import logging
+import socket
 import time
 from functools import partial
 from urllib.parse import (
@@ -27,8 +28,12 @@ from galaxy.exceptions import (
     UpstreamProxyError,
     UserRequiredException,
 )
-from galaxy.files.uris import validate_uri_access
+from galaxy.files.uris import (
+    resolve_allowed_addresses,
+    validate_uri_access,
+)
 from galaxy.managers.context import ProvidesUserContext
+from galaxy.util.config_parsers import IpAllowedListEntryT
 from . import (
     DependsOnTrans,
     Router,
@@ -66,6 +71,50 @@ def is_valid_url(url: str) -> bool:
         return False
 
 
+class ValidatingTransport(httpx.AsyncBaseTransport):
+    """An httpx transport that sends each request to an address of its host that ``ip_allowlist`` permits.
+
+    The host is resolved and checked here, and ``transport`` gets the request with the address in place
+    of the host, so it cannot connect to another one. The Host header and the TLS server name, and with
+    it the certificate check, stay those of the host.
+    """
+
+    def __init__(self, ip_allowlist: list[IpAllowedListEntryT], transport: httpx.AsyncBaseTransport):
+        self._ip_allowlist = ip_allowlist
+        self._transport = transport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.raw_host.decode("ascii")
+        try:
+            addresses = await anyio.to_thread.run_sync(
+                resolve_allowed_addresses, host, request.url.port, self._ip_allowlist
+            )
+        except (socket.gaierror, UnicodeError) as e:
+            raise httpx.ConnectError(f"Failed to resolve '{host}': {e}", request=request) from e
+        # Connections are kept by address: one that stayed open would serve other hosts at that address
+        # without a check of their certificate.
+        headers = request.headers.copy()
+        headers["Connection"] = "close"
+        error = None
+        for address in addresses:
+            address_request = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=headers,
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": host},
+            )
+            try:
+                return await self._transport.handle_async_request(address_request)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                error = e
+        assert error
+        raise error
+
+    async def aclose(self) -> None:
+        await self._transport.aclose()
+
+
 @router.cbv
 class FastAPIProxy:
 
@@ -89,6 +138,8 @@ class FastAPIProxy:
         timeout = httpx.Timeout(10.0, connect=60.0)
 
         client = await anyio.to_thread.run_sync(partial(httpx.AsyncClient, timeout=timeout))
+        # Requests that go through an outbound proxy use other transports of the client: the proxy resolves their hosts.
+        client._transport = ValidatingTransport(trans.app.config.fetch_url_allowlist_ips, client._transport)
         response = None
         streaming = False
         try:
@@ -125,18 +176,19 @@ class FastAPIProxy:
                         await response.aclose()
                         await client.aclose()
 
-                streaming = True
                 # StreamingResponse will handle chunked transfer encoding automatically
-                return StreamingResponse(
+                streaming_response = StreamingResponse(
                     stream_with_cleanup(),
                     status_code=response.status_code,
                     headers=filtered_headers,
                 )
+                streaming = True
+                return streaming_response
             else:
                 # For HEAD requests, return immediately and cleanup in finally block
                 return Response(
                     status_code=response.status_code,
-                    headers=response.headers,
+                    headers=self._drop_connection_headers(response.headers),
                 )
 
         except httpx.InvalidURL as e:
@@ -147,7 +199,7 @@ class FastAPIProxy:
         except httpx.RequestError as e:
             raise UpstreamProxyError(f"Error proxying request to {url}: {type(e).__name__}: {e}")
         finally:
-            # Only cleanup if we're NOT handing off to the stream generator
+            # A response that is being streamed is cleaned up by the stream generator
             if not streaming:
                 if response is not None:
                     await response.aclose()
@@ -161,7 +213,10 @@ class FastAPIProxy:
         headers: dict[str, str],
         client: httpx.AsyncClient,
     ) -> httpx.Response:
-        """Handle redirects manually to validate each redirect URL."""
+        """Handle redirects manually to validate each redirect URL.
+
+        The body of the returned response has not been read: the caller streams it, or closes the response.
+        """
         response = None
         current_url = url
         redirect_count = 0
@@ -175,19 +230,20 @@ class FastAPIProxy:
             response = await client.send(req, follow_redirects=False, stream=True)
 
             if self._is_redirect_response(response):
-                redirect_count += 1
-                if redirect_count > MAX_REDIRECTS:
-                    raise RequestParameterInvalidException("Too many redirects")
+                try:
+                    redirect_count += 1
+                    if redirect_count > MAX_REDIRECTS:
+                        raise RequestParameterInvalidException("Too many redirects")
 
-                redirect_location = response.headers["location"]
+                    redirect_location = response.headers["location"]
 
-                # Handle relative URLs by resolving them against the current URL
-                redirect_url = urljoin(current_url, redirect_location)
+                    # Handle relative URLs by resolving them against the current URL
+                    redirect_url = urljoin(current_url, redirect_location)
 
-                await anyio.to_thread.run_sync(partial(self._validate_url_and_access, redirect_url, trans))
-
-                # Close current response and follow the validated redirect
-                await response.aclose()
+                    await anyio.to_thread.run_sync(partial(self._validate_url_and_access, redirect_url, trans))
+                finally:
+                    # Close current response, whether the redirect is followed or refused
+                    await response.aclose()
                 current_url = redirect_url
             else:
                 # Not a redirect, we have our final response
@@ -218,6 +274,10 @@ class FastAPIProxy:
         except ValueError:
             raise RequestParameterInvalidException("Invalid Range header format")
         return f"bytes={start}-{end}" if end else f"bytes={start}-"
+
+    def _drop_connection_headers(self, headers: httpx.Headers) -> dict[str, str]:
+        """Drop the headers that describe the connection to the upstream server, which is not the one to the client."""
+        return {key: value for key, value in headers.items() if key.lower() not in ("connection", "keep-alive")}
 
     def _filter_response_headers(self, headers: httpx.Headers) -> dict[str, str]:
         """

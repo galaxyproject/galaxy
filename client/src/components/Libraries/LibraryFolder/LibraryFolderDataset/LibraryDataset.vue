@@ -123,7 +123,7 @@
             </b-button>
         </div>
         <!-- Peek View -->
-        <div v-if="dataset.peek" data-test-id="peek-view" v-html="dataset.peek" />
+        <div v-if="dataset.peek" data-test-id="peek-view" v-html="sanitizedPeek" />
     </div>
 </template>
 
@@ -141,6 +141,7 @@ import mod_import_dataset from "@/components/Libraries/LibraryFolder/TopToolbar/
 import { DatatypesProvider, DbKeyProvider } from "@/components/providers";
 import { Toast } from "@/composables/toast";
 import { useUserStore } from "@/stores/userStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 import CopyToClipboard from "@/components/CopyToClipboard.vue";
 import LibraryBreadcrumb from "@/components/Libraries/LibraryFolder/LibraryBreadcrumb.vue";
@@ -201,6 +202,9 @@ export default {
                 return true;
             }
             return false;
+        },
+        sanitizedPeek() {
+            return sanitizePeek(this.dataset.peek);
         },
     },
     async created() {

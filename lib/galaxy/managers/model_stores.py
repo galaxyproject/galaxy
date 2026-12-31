@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import (
     Optional,
     Union,
@@ -97,11 +98,16 @@ class ModelStoreManager:
 
         history = self._sa_session.get(model.History, history_id)
         assert history
-        # symlink files on export, on worker files will tarred up in a dereferenced manner.
-        with DirectoryModelExportStore(store_directory, app=self._app, export_files="symlink") as export_store:
-            export_store.export_history(history, include_hidden=include_hidden, include_deleted=include_deleted)
         job = self._sa_session.get(model.Job, job_id)
         assert job
+        # symlink files on export, on worker files will tarred up in a dereferenced manner.
+        with DirectoryModelExportStore(
+            store_directory,
+            app=self._app,
+            export_files="symlink",
+            can_access_dataset=self._can_access_dataset(job.user_id),
+        ) as export_store:
+            export_store.export_history(history, include_hidden=include_hidden, include_deleted=include_deleted)
         job.state = model.Job.states.NEW
         self._sa_session.commit()
         self._job_manager.enqueue(job)
@@ -121,9 +127,12 @@ class ModelStoreManager:
             # Record the result before storage_context marks the download ready, so a client
             # polling the download never sees the export record still preparing.
             try:
-                with model.store.get_export_store_factory(self._app, model_store_format, export_files=export_files)(
-                    short_term_storage_target.path
-                ) as export_store:
+                with model.store.get_export_store_factory(
+                    self._app,
+                    model_store_format,
+                    export_files=export_files,
+                    can_access_dataset=self._can_access_dataset(request.user.user_id),
+                )(short_term_storage_target.path) as export_store:
                     export_store.export_history(history, include_hidden=include_hidden, include_deleted=include_deleted)
             except Exception as exception:
                 exception_exporting_history = exception
@@ -142,9 +151,12 @@ class ModelStoreManager:
         with storage_context(
             request.short_term_storage_request_id, self._short_term_storage_monitor
         ) as short_term_storage_target:
-            with model.store.get_export_store_factory(self._app, model_store_format, export_files=export_files)(
-                short_term_storage_target.path
-            ) as export_store:
+            with model.store.get_export_store_factory(
+                self._app,
+                model_store_format,
+                export_files=export_files,
+                can_access_dataset=self._can_access_dataset(request.user.user_id),
+            )(short_term_storage_target.path) as export_store:
                 if request.content_type == HistoryContentType.dataset:
                     hda = self._sa_session.get(model.HistoryDatasetAssociation, request.content_id)
                     export_store.add_dataset(hda)  # type: ignore[arg-type]
@@ -172,6 +184,7 @@ class ModelStoreManager:
                     model_store_format,
                     export_files=export_files,
                     bco_export_options=self._bco_export_options(request),
+                    can_access_dataset=self._can_access_dataset(request.user.user_id),
                 )(short_term_storage_target.path) as export_store:
                     invocation = self._sa_session.get(model.WorkflowInvocation, request.invocation_id)
                     export_store.export_workflow_invocation(
@@ -206,6 +219,7 @@ class ModelStoreManager:
                 export_files=export_files,
                 bco_export_options=self._bco_export_options(request),
                 user_context=user_context,
+                can_access_dataset=self._can_access_dataset(request.user.user_id),
             )(target_uri)
             with export_store:
                 invocation = self._sa_session.get(model.WorkflowInvocation, request.invocation_id)
@@ -244,7 +258,11 @@ class ModelStoreManager:
         target_uri = request.target_uri
         user_context = self._build_user_context(request.user.user_id)
         with model.store.get_export_store_factory(
-            self._app, model_store_format, export_files=export_files, user_context=user_context
+            self._app,
+            model_store_format,
+            export_files=export_files,
+            user_context=user_context,
+            can_access_dataset=self._can_access_dataset(request.user.user_id),
         )(target_uri) as export_store:
             if request.content_type == HistoryContentType.dataset:
                 hda = self._sa_session.get(model.HistoryDatasetAssociation, request.content_id)
@@ -267,7 +285,11 @@ class ModelStoreManager:
         uri: Optional[str] = None
         try:
             export_store = model.store.get_export_store_factory(
-                self._app, model_store_format, export_files=export_files, user_context=user_context
+                self._app,
+                model_store_format,
+                export_files=export_files,
+                user_context=user_context,
+                can_access_dataset=self._can_access_dataset(request.user.user_id),
             )(request.target_uri)
             with export_store:
                 history = self._history_manager.by_id(request.history_id)
@@ -384,6 +406,12 @@ class ModelStoreManager:
                 new_history=create_new_history,
             )
         return object_tracker
+
+    def _can_access_dataset(self, user_id: Optional[int]) -> Callable[[model.DatasetInstance], bool]:
+        """Checks datasets against what the user an export is for may read; no user means anonymous."""
+        user = self._user_manager.by_id(user_id) if user_id is not None else None
+        dataset_manager = self._history_manager.hda_manager.dataset_manager
+        return lambda dataset_instance: dataset_manager.is_accessible(dataset_instance.dataset, user)
 
     def _build_user_context(self, user_id: int):
         user = self._user_manager.by_id(user_id)

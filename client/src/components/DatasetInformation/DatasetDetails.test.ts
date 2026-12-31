@@ -36,6 +36,11 @@ vi.mock("@/components/JobParameters/JobParameters.vue", () => stubComponent("Job
 
 const DATASET_ID = "dataset_id";
 const JOB_ID = "job_id";
+// One removed element per peek: on happy-dom DOMPurify stops at the first element it removes.
+// sanitizePeek.test.ts covers images.
+const PEEK =
+    '<table cellspacing="0" cellpadding="3"><tr><td onclick="alert(1)" style="position: fixed">col1</td></tr></table>' +
+    "<script>alert(1)</script>";
 
 const localVue = getLocalVue();
 const { server, http } = useServerMock();
@@ -90,5 +95,17 @@ describe("DatasetDetails", () => {
         expect(wrapper.find(".DatasetInformation").text()).toBe("size 100");
         expect(wrapper.find(".JobInformation").exists()).toBe(false);
         expect(wrapper.text()).toContain("Job Not Found");
+    });
+
+    it("renders the dataset peek as a table without event handlers, scripts or styles", async () => {
+        serveDataset({ ...dataset, peek: PEEK });
+        const wrapper = await mountDatasetDetails();
+
+        const peek = wrapper.find(".dataset-peek");
+        expect(peek.find("table").attributes("cellpadding")).toBe("3");
+        expect(peek.find("td").text()).toBe("col1");
+        expect(peek.find("td").attributes("onclick")).toBeUndefined();
+        expect(peek.find("script").exists()).toBe(false);
+        expect(peek.find("td").attributes("style")).toBeUndefined();
     });
 });

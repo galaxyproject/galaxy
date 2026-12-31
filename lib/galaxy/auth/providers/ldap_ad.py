@@ -44,6 +44,36 @@ def _get_subs(d, k, params):
     return str(d[k]).format(**params)
 
 
+def _get_search_filter(options, params):
+    # The client libraries have helpers for this too, but both are optional dependencies (see RFC 4515 for the syntax)
+    literal = str.maketrans({c: f"\\{ord(c):02x}" for c in "\\*()\0"})
+    return _get_subs(options, "search-filter", {k: str(v).translate(literal) for k, v in params.items()})
+
+
+def _get_dn(options, k, params):
+    """Format a distinguished name, with each value matched literally (see RFC 4514 for the syntax)."""
+    # {dn} is the distinguished name the search returned, so it stays as it is
+    literal = {name: _dn_literal(v) if isinstance(v, str) and name != "dn" else v for name, v in params.items()}
+    return _get_subs(options, k, literal)
+
+
+def _dn_literal(value):
+    literal = value.translate(str.maketrans({c: f"\\{ord(c):02x}" for c in '\\,+"<>;=\0'}))
+    if literal.endswith(" "):
+        literal = f"{literal[:-1]}\\20"
+    if literal.startswith((" ", "#")):
+        literal = f"\\{ord(literal[0]):02x}{literal[1:]}"
+    return literal
+
+
+def _get_bind_user(options, params):
+    # A bind user is either a DN built from values (uid={username},ou=People,dc=example,dc=com)
+    # or a name the directory resolves ({dn}, {sAMAccountName}@example.com, {email}).
+    if "=" in str(options.get("bind-user") or ""):
+        return _get_dn(options, "bind-user", params)
+    return _get_subs(options, "bind-user", params)
+
+
 def _parse_ldap_options(options_unparsed):
     # Tag is defined in the XML but is empty
     if not options_unparsed:
@@ -185,9 +215,9 @@ class LDAP(AuthProvider):
                 if "search-memberof-filter" in options:
                     attributes.add("memberOf")
                 suser = conn.search_ext_s(
-                    _get_subs(options, "search-base", params),
+                    _get_dn(options, "search-base", params),
                     ldap.SCOPE_SUBTREE,
-                    _get_subs(options, "search-filter", params),
+                    _get_search_filter(options, params),
                     attributes,
                     timeout=60,
                     sizelimit=1,
@@ -265,12 +295,15 @@ class LDAP(AuthProvider):
         try:
             conn = ldap.initialize(_get_subs(options, "server", params))
             conn.protocol_version = 3
-            bind_user = _get_subs(options, "bind-user", params)
+            bind_user = _get_bind_user(options, params)
             bind_password = _get_subs(options, "bind-password", params)
         except Exception:
             log.exception("LDAP authenticate: initialize exception")
             return False
         try:
+            if not bind_password:
+                # Servers may accept a bind without a password as an anonymous session
+                raise RuntimeError("LDAP authenticate: empty password")
             conn.simple_bind_s(bind_user, bind_password)
             try:
                 whoami = conn.whoami_s()
@@ -278,7 +311,7 @@ class LDAP(AuthProvider):
                 # The "Who am I?" extended operation is not supported by this LDAP server
                 pass
             else:
-                if whoami is None:
+                if not whoami:
                     raise RuntimeError("LDAP authenticate: anonymous bind")
                 if not options["redact_username_in_logs"]:
                     log.debug("LDAP authenticate: whoami is %s", whoami)
@@ -367,9 +400,9 @@ class LDAP3(LDAP):
                 if "search-memberof-filter" in options:
                     attributes.add("memberOf")
                 conn.search(
-                    search_base=_get_subs(options, "search-base", params),
+                    search_base=_get_dn(options, "search-base", params),
                     search_scope=ldap3.SUBTREE,
-                    search_filter=_get_subs(options, "search-filter", params),
+                    search_filter=_get_search_filter(options, params),
                     attributes=attributes,
                     time_limit=60,
                     size_limit=1,
@@ -415,12 +448,15 @@ class LDAP3(LDAP):
         Do the actual authentication by binding as the user to check their credentials
         """
         try:
+            bind_password = _get_subs(options, "bind-password", params)
+            if not bind_password:
+                raise RuntimeError("LDAP3 authenticate: empty password")
             # Initialise server object
             self.get_server(options, params)
             conn = ldap3.Connection(
                 self.server,
-                user=_get_subs(options, "bind-user", params),
-                password=_get_subs(options, "bind-password", params),
+                user=_get_bind_user(options, params),
+                password=bind_password,
                 auto_bind=self.auto_bind,
             )
             # Use StartTLS if LDAP connection is not over TLS
@@ -434,7 +470,7 @@ class LDAP3(LDAP):
                 # The "Who am I?" extended operation is not supported by this LDAP server
                 pass
             else:
-                if whoami is None:
+                if not whoami:
                     raise RuntimeError("LDAP3 authenticate: anonymous bind")
                 if not options["redact_username_in_logs"]:
                     log.debug("LDAP3 authenticate: whoami is %s", whoami)

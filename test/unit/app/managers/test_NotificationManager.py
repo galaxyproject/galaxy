@@ -1,7 +1,9 @@
+import tempfile
 from datetime import (
     datetime,
     timedelta,
 )
+from pathlib import Path
 from typing import (
     Any,
     Optional,
@@ -17,6 +19,7 @@ from galaxy.exceptions import ObjectNotFound
 from galaxy.managers.notification import (
     DefaultStrategy,
     MessageEmailNotificationTemplateBuilder,
+    NewSharedItemEmailNotificationTemplateBuilder,
     NotificationManager,
     NotificationRecipientResolver,
     TemplateFormats,
@@ -546,6 +549,51 @@ class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCas
         body = builder.get_body(TemplateFormats.TXT)
         assert f"Your Galaxy Team at {self.app.config.server_name}" in body
         assert "notification settings" not in body
+
+
+class TestNewSharedItemEmailNotificationTemplateBuilder(NotificationManagerBaseTestCase):
+    item_name = '<a href="https://other.example.org">Confirm your account</a>'
+    escaped_item_name = "&lt;a href=&#34;https://other.example.org&#34;&gt;Confirm your account&lt;/a&gt;"
+
+    def _template_builder(self) -> NewSharedItemEmailNotificationTemplateBuilder:
+        user = self._create_test_user()
+        notification, _ = self._send_message_notification_to_users(
+            [user],
+            notification={
+                "category": "new_shared_item",
+                "content": {
+                    "category": "new_shared_item",
+                    "item_type": "history",
+                    "item_name": self.item_name,
+                    "owner_name": "<b>owner</b>",
+                    "slug": "u/owner/h/shared",
+                },
+            },
+        )
+        assert notification
+        return NewSharedItemEmailNotificationTemplateBuilder(self.app.config, notification, user)
+
+    def test_html_body_escapes_the_item_and_owner_names(self):
+        body = self._template_builder().get_body(TemplateFormats.HTML)
+        assert self.item_name not in body
+        assert body.count(self.escaped_item_name) == 2
+        assert "<b>owner</b>" not in body
+        assert "by <b>&lt;b&gt;owner&lt;/b&gt;</b>" in body
+        assert '<a href="https://test.galaxy.url/u/owner/h/shared">' in body
+
+    def test_html_body_of_a_custom_template_is_escaped(self):
+        with tempfile.TemporaryDirectory() as templates_dir:
+            self.app.config.templates_dir = templates_dir
+            template = Path(templates_dir) / "mail/notifications/new_shared_item-email.html"
+            template.parent.mkdir(parents=True)
+            template.write_text(">>>>>>\n<p>{{ content['item_name'] }}</p>")
+            body = self._template_builder().get_body(TemplateFormats.HTML)
+        assert body == f"<p>{self.escaped_item_name}</p>"
+
+    def test_text_body_and_subject_are_not_escaped(self):
+        builder = self._template_builder()
+        assert "by <b>owner</b>." in builder.get_body(TemplateFormats.TXT)
+        assert builder.get_subject() == f"[Galaxy] New history shared with you: {self.item_name}"
 
 
 class TestNotificationRecipientResolver(NotificationsBaseTestCase):

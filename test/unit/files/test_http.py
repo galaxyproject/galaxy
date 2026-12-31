@@ -1,26 +1,50 @@
+import email
+import email.message
 import io
+import ipaddress
 import os
-import urllib
-from typing import Any
+import urllib.request
+import urllib.response
+from typing import (
+    Any,
+    Optional,
+)
 from unittest import mock
 
 import pytest
 
 from galaxy import exceptions
 from galaxy.files.models import (
+    FileSourcePluginsConfig,
     FilesSourceOptions,
     PartialFilesSourceProperties,
+)
+from galaxy.util.unittest_utils.local_hosts import (
+    FakeDns,
+    LOCAL_ADDRESS,
+    LocalServer,
+    PUBLIC_ADDRESS,
 )
 from ._util import (
     assert_realizes_as,
     assert_realizes_contains,
     configured_file_sources,
+    patch_http_open,
     user_context_fixture,
 )
+from .conftest import FtpServerFixture
 
 SCRIPT_DIRECTORY = os.path.abspath(os.path.dirname(__file__))
 FILE_SOURCES_CONF = os.path.join(SCRIPT_DIRECTORY, "http_file_sources_conf.yml")
 FILE_SOURCES_CONF_WITHOUT_STOCK = os.path.join(SCRIPT_DIRECTORY, "http_without_stock_file_sources_conf.yml")
+# localhost may resolve to either loopback address.
+LOOPBACK_ALLOWLIST = [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_address("::1")]
+LOCALHOST_ALLOWLIST = FileSourcePluginsConfig(fetch_url_allowlist=[ipaddress.ip_network("127.0.0.0/24")])
+CREDENTIAL_HEADERS = {
+    "Authorization": "Bearer IBearTokens",
+    "Cookie": "session=1",
+    "Proxy-Authorization": "Basic cHJveHk=",
+}
 
 
 @pytest.mark.usefixtures("fake_public_dns")
@@ -34,7 +58,7 @@ def test_file_source_http_specific():
         response.geturl = lambda: test_url
         return response
 
-    with mock.patch.object(urllib.request, "urlopen", new=check_specific_header):
+    with patch_http_open(check_specific_header):
         user_context = user_context_fixture()
         file_sources = configured_file_sources(FILE_SOURCES_CONF)
         file_source_pair = file_sources.get_file_source_path(test_url)
@@ -56,7 +80,7 @@ def test_file_source_another_http_specific():
         response.headers = {}
         return response
 
-    with mock.patch.object(urllib.request, "urlopen", new=check_another_header):
+    with patch_http_open(check_another_header):
         user_context = user_context_fixture()
         file_sources = configured_file_sources(FILE_SOURCES_CONF)
         file_source_pair = file_sources.get_file_source_path(test_url)
@@ -78,7 +102,7 @@ def test_file_source_http_generic():
         response.geturl = lambda: test_url
         return response
 
-    with mock.patch.object(urllib.request, "urlopen", new=check_generic_headers):
+    with patch_http_open(check_generic_headers):
         user_context = user_context_fixture()
         file_sources = configured_file_sources(FILE_SOURCES_CONF)
         file_source_pair = file_sources.get_file_source_path(test_url)
@@ -102,7 +126,7 @@ def test_file_source_http_extra_headers_are_not_templated_or_persisted(tmp_path)
         response.geturl = lambda: test_url
         return response
 
-    with mock.patch.object(urllib.request, "urlopen", new=capture_headers):
+    with patch_http_open(capture_headers):
         file_sources = configured_file_sources(FILE_SOURCES_CONF)
         file_source = file_sources.get_file_source_path(test_url).file_source
         opts = FilesSourceOptions(
@@ -139,7 +163,7 @@ def test_file_source_http_leaves_reused_fd_open(tmp_path):
     file_sources = configured_file_sources(FILE_SOURCES_CONF)
     file_source_pair = file_sources.get_file_source_path(test_url)
     with (
-        mock.patch.object(urllib.request, "urlopen", new=generic_response),
+        patch_http_open(generic_response),
         mock.patch.object(os, "close", new=close_and_reuse_fd),
     ):
         file_source_pair.file_source.realize_to(file_source_pair.path, str(target), user_context=user_context_fixture())
@@ -156,6 +180,7 @@ def test_file_source_http_leaves_reused_fd_open(tmp_path):
     assert target.read_text() == "hello generic world"
 
 
+@pytest.mark.usefixtures("fake_public_dns")
 def test_file_source_ftp_url():
     test_url = "ftp://ftp.gnu.org/README"
 
@@ -166,7 +191,7 @@ def test_file_source_ftp_url():
         response.geturl = lambda: test_url
         return response
 
-    with mock.patch.object(urllib.request, "urlopen", new=check_generic_headers):
+    with patch_http_open(check_generic_headers):
         user_context = user_context_fixture()
         file_sources = configured_file_sources(FILE_SOURCES_CONF)
         file_source_pair = file_sources.get_file_source_path(test_url)
@@ -180,6 +205,189 @@ def test_file_source_ftp_url():
             "This is ftp.gnu.org, the FTP server of the the GNU project.",
             user_context=user_context,
         )
+
+
+def test_file_source_http_follows_allowlisted_redirect(httpserver):
+    httpserver.expect_request("/start").respond_with_data(
+        status=302, headers={"Location": httpserver.url_for("/final")}
+    )
+    httpserver.expect_request("/final").respond_with_data("redirected")
+    file_sources = configured_file_sources(
+        FILE_SOURCES_CONF, FileSourcePluginsConfig(fetch_url_allowlist=LOOPBACK_ALLOWLIST)
+    )
+    assert_realizes_as(file_sources, httpserver.url_for("/start"), "redirected")
+
+
+def test_file_source_http_follows_allowlisted_ftp_redirect(httpserver, ftp_server: FtpServerFixture):
+    (ftp_server.root / "README").write_text("served over ftp")
+    ftp_url = f"ftp://anonymous@{ftp_server.host}:{ftp_server.port}/README"
+    httpserver.expect_request("/start").respond_with_data(status=302, headers={"Location": ftp_url})
+    file_sources = configured_file_sources(
+        FILE_SOURCES_CONF, FileSourcePluginsConfig(fetch_url_allowlist=LOOPBACK_ALLOWLIST)
+    )
+    assert_realizes_as(file_sources, httpserver.url_for("/start"), "served over ftp")
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+def test_file_source_http_realizes_idn_ftp_url():
+    def ftp_open(handler, req):
+        return urllib.response.addinfourl(io.BytesIO(b"from ftp"), email.message.Message(), req.full_url, 200)
+
+    with mock.patch.object(urllib.request.FTPHandler, "ftp_open", new=ftp_open):
+        assert_realizes_as(configured_file_sources(FILE_SOURCES_CONF), "ftp://bücher.example/README", "from ftp")
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+def test_file_source_http_validates_redirect_target(tmp_path):
+    test_url = "https://www.elsewhere.org/myfile.txt"
+    requested = _realize_with_redirect(
+        tmp_path, test_url, "http://127.0.0.1/myfile.txt", exceptions.ConfigDoesNotAllowException
+    )
+    assert requested == [test_url]
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@pytest.mark.parametrize("redirect_url", ["ftp://127.0.0.1/myfile.txt", "FTP://127.0.0.1/myfile.txt"])
+def test_file_source_http_validates_ftp_redirect_target(tmp_path, redirect_url):
+    test_url = "https://www.elsewhere.org/myfile.txt"
+    requested = _realize_with_redirect(tmp_path, test_url, redirect_url, exceptions.ConfigDoesNotAllowException)
+    assert requested == [test_url]
+
+
+def test_file_source_http_validates_initial_url(tmp_path):
+    requested = _realize_with_redirect(
+        tmp_path, "http://127.0.0.1/myfile.txt", None, exceptions.ConfigDoesNotAllowException
+    )
+    assert requested == []
+
+
+@pytest.mark.parametrize(
+    "url, expected_exception",
+    [
+        ("ftp://127.0.0.1/README", exceptions.ConfigDoesNotAllowException),
+        ("ftp://user:pw@127.0.0.1:21/README", exceptions.ConfigDoesNotAllowException),
+        # urllib percent-decodes hosts before resolving them, DNS lookup here does not.
+        ("ftp://127.0.0.%31/README", exceptions.RequestParameterInvalidException),
+        ("ftp://user@127.0.0.1%40example.org/README", exceptions.RequestParameterInvalidException),
+    ],
+)
+def test_file_source_http_validates_initial_ftp_url(tmp_path, url, expected_exception):
+    requested = _realize_with_redirect(tmp_path, url, None, expected_exception)
+    assert requested == []
+
+
+def _realize_with_redirect(tmp_path, test_url, redirect_url, expected_exception):
+    """Realize ``test_url``, which redirects to ``redirect_url``, expecting a refusal; return the URLs requested."""
+    requested = []
+
+    def fake_open(handler, req):
+        requested.append(req.full_url)
+        if req.full_url == test_url and redirect_url:
+            response: Any = urllib.response.addinfourl(
+                io.BytesIO(b""), email.message_from_string(f"Location: {redirect_url}\n\n"), req.full_url, 302
+            )
+        else:
+            response = urllib.response.addinfourl(io.BytesIO(b"redirected"), email.message.Message(), req.full_url, 200)
+        response.msg = "Found" if response.code == 302 else "OK"
+        return response
+
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+    file_source_pair = file_sources.get_file_source_path(test_url)
+    with (
+        mock.patch.object(urllib.request.HTTPSHandler, "https_open", new=fake_open),
+        mock.patch.object(urllib.request.HTTPHandler, "http_open", new=fake_open),
+        mock.patch.object(urllib.request.FTPHandler, "ftp_open", new=fake_open),
+    ):
+        with pytest.raises(expected_exception):
+            file_source_pair.file_source.realize_to(
+                file_source_pair.path, str(tmp_path / "realized"), user_context=user_context_fixture()
+            )
+    return requested
+
+
+def _realize(test_url: str, tmp_path, user_context=None, file_sources_config: Optional[FileSourcePluginsConfig] = None):
+    file_sources = configured_file_sources(FILE_SOURCES_CONF, file_sources_config=file_sources_config)
+    file_source_pair = file_sources.get_file_source_path(test_url)
+    target = tmp_path / "realized"
+    file_source_pair.file_source.realize_to(
+        file_source_pair.path, str(target), user_context=user_context or user_context_fixture()
+    )
+    return target
+
+
+def test_file_source_http_connects_only_to_checked_address(tmp_path, fake_dns: FakeDns, local_http_server: LocalServer):
+    # The lookups are those of the check of the URL, of the connection and of the check of the final URL.
+    fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+    with pytest.raises(exceptions.ConfigDoesNotAllowException):
+        _realize(local_http_server.url("changing.example"), tmp_path)
+    assert not local_http_server.requests
+
+
+def test_file_source_http_downloads_from_allowlisted_address(
+    tmp_path, fake_dns: FakeDns, local_http_server: LocalServer
+):
+    # A third lookup would name an address without a server: the connection uses the checked one.
+    fake_dns.set("internal.example", [LOCAL_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+    target = _realize(local_http_server.url("internal.example"), tmp_path, file_sources_config=LOCALHOST_ALLOWLIST)
+    assert target.read_bytes() == LocalServer.BODY
+    assert [request.host for request in local_http_server.requests] == [f"internal.example:{local_http_server.port}"]
+
+
+def _realize_with_headers_through_redirect(tmp_path, httpserver, start_host: str, redirect_url: str) -> dict[str, str]:
+    """Realize a URL on ``start_host`` that redirects to ``redirect_url``; return the headers the target received."""
+    httpserver.expect_request("/start").respond_with_data(status=302, headers={"Location": redirect_url})
+    httpserver.expect_request("/final").respond_with_data("redirected")
+    start_url = f"http://{start_host}:{httpserver.port}/start"
+    file_sources = configured_file_sources(FILE_SOURCES_CONF, LOCALHOST_ALLOWLIST)
+    file_source_pair = file_sources.get_file_source_path(start_url)
+    opts = FilesSourceOptions(
+        extra_props=PartialFilesSourceProperties.model_validate({"http_headers": CREDENTIAL_HEADERS})
+    )
+    target = tmp_path / "realized"
+    file_source_pair.file_source.realize_to(file_source_pair.path, str(target), opts=opts)
+    assert target.read_text() == "redirected"
+    start_request, final_request = (request for request, _ in httpserver.log)
+    assert {name: start_request.headers.get(name) for name in CREDENTIAL_HEADERS} == CREDENTIAL_HEADERS
+    return {name: final_request.headers[name] for name in CREDENTIAL_HEADERS if name in final_request.headers}
+
+
+def test_file_source_http_keeps_credential_headers_on_redirect_to_same_host(tmp_path, fake_dns: FakeDns, httpserver):
+    fake_dns.set("data.example", [LOCAL_ADDRESS])
+    received = _realize_with_headers_through_redirect(
+        tmp_path, httpserver, "data.example", f"http://data.example:{httpserver.port}/final"
+    )
+    assert received == CREDENTIAL_HEADERS
+
+
+def test_file_source_http_keeps_credential_headers_on_relative_redirect(tmp_path, fake_dns: FakeDns, httpserver):
+    fake_dns.set("data.example", [LOCAL_ADDRESS])
+    received = _realize_with_headers_through_redirect(tmp_path, httpserver, "data.example", "/final")
+    assert received == CREDENTIAL_HEADERS
+
+
+def test_file_source_http_drops_credential_headers_on_redirect_to_other_host(tmp_path, fake_dns: FakeDns, httpserver):
+    fake_dns.set("data.example", [LOCAL_ADDRESS])
+    fake_dns.set("storage.example", [LOCAL_ADDRESS])
+    received = _realize_with_headers_through_redirect(
+        tmp_path, httpserver, "data.example", f"http://storage.example:{httpserver.port}/final"
+    )
+    assert received == {}
+
+
+def test_file_source_ftp_connects_only_to_checked_address(tmp_path, fake_dns: FakeDns, ftp_server: FtpServerFixture):
+    (ftp_server.root / "data").write_text("local data")
+    fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+    with pytest.raises(exceptions.ConfigDoesNotAllowException):
+        _realize(f"ftp://changing.example:{ftp_server.port}/data", tmp_path)
+
+
+def test_file_source_ftp_downloads_from_allowlisted_address(tmp_path, fake_dns: FakeDns, ftp_server: FtpServerFixture):
+    (ftp_server.root / "data").write_text("local data")
+    fake_dns.set("internal.example", [LOCAL_ADDRESS])
+    target = _realize(
+        f"ftp://internal.example:{ftp_server.port}/data", tmp_path, file_sources_config=LOCALHOST_ALLOWLIST
+    )
+    assert target.read_text() == "local data"
 
 
 def test_file_source_http_without_stock_generic():
@@ -200,7 +408,7 @@ def test_file_source_http_without_stock_specific():
         response.geturl = lambda: test_url
         return response
 
-    with mock.patch.object(urllib.request, "urlopen", new=check_specific_header):
+    with patch_http_open(check_specific_header):
         user_context = user_context_fixture()
         file_sources = configured_file_sources(FILE_SOURCES_CONF_WITHOUT_STOCK)
         file_source_pair = file_sources.get_file_source_path(test_url)
@@ -211,6 +419,7 @@ def test_file_source_http_without_stock_specific():
         assert_realizes_as(file_sources, test_url, "hello specific world 2", user_context=user_context)
 
 
+@pytest.mark.usefixtures("fake_public_dns")
 def test_file_source_http_with_spaces_in_url_error():
     """Test that URLs with unencoded spaces give a helpful error (issue #21221)."""
     test_url = "https://example.com/Markers File.csv"

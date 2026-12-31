@@ -10,6 +10,7 @@ from typing import (
 from celery.result import AsyncResult
 
 from galaxy.exceptions import (
+    AdminRequiredException,
     AuthenticationRequired,
     ConfigDoesNotAllowException,
 )
@@ -174,6 +175,7 @@ class ConsumesModelStores:
         history=None,
         for_library=False,
     ):
+        self.ensure_store_source_allowed(trans, payload)
         galaxy_user = None
         if isinstance(trans.user, User):
             galaxy_user = trans.user
@@ -184,6 +186,15 @@ class ConsumesModelStores:
             history=history,
             for_library=for_library,
         )
+
+    def ensure_store_source_allowed(self, trans, payload) -> None:
+        """Only admins may import a model store from a path on the Galaxy server."""
+        uri = (payload.store_content_uri or "").strip()
+        if not uri or trans.user_is_admin:
+            return
+        scheme, separator, _ = uri.partition("://")
+        if not separator or scheme.lower() == "file":
+            raise AdminRequiredException("Only admins can import a model store from a path on the Galaxy server.")
 
 
 def async_task_summary(async_result: AsyncResult) -> AsyncTaskResultSummary:
