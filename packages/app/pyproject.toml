@@ -92,12 +92,15 @@ test = [
     "mock-ssh-server",
     "pkce",
     "pykube-ng==23.6.0",  # Match the conditional Kubernetes runner dependency.
+    "pyftpdlib",
     "pykwalify",
     "pytest",
     "pytest-asyncio",
+    "pytest-httpserver",
     "pytest-mock",
     "responses",
     "testfixtures",
+    "Werkzeug",
 ]
 
 [project.scripts]

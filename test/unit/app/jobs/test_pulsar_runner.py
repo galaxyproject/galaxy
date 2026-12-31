@@ -440,7 +440,8 @@ def test_rejected_job_fails_without_resubmission():
         fail=lambda message, **kwargs: failures.append(message),
     )
 
-    command_line, *_ = runner._PulsarJobRunner__prepare_job(job_wrapper, None)
+    job_destination = SimpleNamespace(params={})
+    command_line, *_ = runner._PulsarJobRunner__prepare_job(job_wrapper, job_destination)
 
     assert command_line is None
     assert failures == ["Container 'busybox' is not allowed"]
