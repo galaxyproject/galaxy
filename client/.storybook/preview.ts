@@ -1,3 +1,5 @@
+// First, before anything keeps a reference to window.fetch.
+import "./storyRequests";
 import "@/compat-config";
 // The analysis entry loads galaxy-ui's design tokens; its components and the app's use them.
 import "@galaxyproject/galaxy-ui/tokens.css";
@@ -35,8 +37,8 @@ setup((app) => {
 const preview: Preview = {
     loaders: [
         // Before the story's own loaders, so what they request and log is checked too.
-        () => {
-            resetRequests();
+        ({ id }) => {
+            resetRequests(id);
             resetConsoleMessages();
         },
         mswLoader(setupStoryWorker),

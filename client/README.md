@@ -530,7 +530,7 @@ shows them while you develop.
 
 Use a story's `play` function when the test follows what a user does and sees. Find
 elements by role and name, and assert visible results. `pnpm test:browser` fails a
-story that makes an API request without a handler, logs a console warning or error, or
+story that makes a request without a handler, logs a console warning or error, or
 has an [accessibility](.storybook/README.md#accessibility) violation. Accessibility is
 checked once, after the play, so a play's starting state needs its own story only to
 have that checked.
