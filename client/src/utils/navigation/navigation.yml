@@ -1164,6 +1164,7 @@ workflows:
     curated_tab: '#curated a'
     shared_with_me_tab: '#shared-with-me'
     published_tab: '#published a'
+    published_tab_active: '#published a.active'
     new_button: '#workflow-create'
     import_button: '#workflow-import'
     save_button: '#workflow-save-button'
@@ -1192,6 +1193,7 @@ workflows:
     external_link: '[id^="g-card-indicator-workflow-source-url-"]'
     trs_icon: '[id^="g-card-indicator-workflow-source-trs-"]'
     dropdown: '[id="g-card-extra-actions-${id}"]'
+    published_owner_badge: '#g-card-badge-owner-published-${id}'
     share_button: '[id^="g-card-action-workflow-share-"]'
     download_button: '[id^="g-card-action-workflow-download-"]'
     run_button: '[id^="g-card-action-workflow-run-"]'
@@ -1388,6 +1390,8 @@ workflow_editor:
       connector_destroy_callout: "${_} [input-name='${name}'] + .delete-terminal-button"
       workflow_output_toggle: "${_} [data-output-name='${name}'] .callout-terminal "
       workflow_output_toggle_active: "${_} [data-output-name='${name}'] .mark-terminal-active"
+      output_visible_toggle: "${_} [data-output-name='${name}'] .mark-terminal-visible"
+      output_hidden_toggle: "${_} [data-output-name='${name}'] .mark-terminal-hidden"
   changes:
     selectors:
       action_insert_data_input: ".action[data-type='step-insert'][data-step-type='data_input']"
@@ -1478,6 +1482,7 @@ workflow_editor:
         //a/span[text()='${workflow_title}']/following-sibling::span[@title='Insert individual steps.']
     connect_icon: 'div.ui-form-element[id="form-element-${name}"] [data-connected]'
     collapse_icon: 'div.ui-form-element[id="form-element-${name}"] [data-collapsible]'
+    parameter_field: 'div.ui-form-element[id="form-element-${name}"] .ui-form-field'
     edit_subworkflow: 'button[title="Edit this Subworkflow. You will need to upgrade this Workflow Step afterwards."]'
     upgrade_subworkflow: 'button[title="Upgrade this Workflow Step to latest Subworkflow version."]'
     latest_change: '.undo-redo-stack .action.past'
@@ -1561,6 +1566,8 @@ workflow_editor:
     connector_for: "[id='connection-${sink_id}-${source_id}']"
     connector_invalid_for: "[id='connection-${sink_id}-${source_id}'] .connection.invalid"
     save_button: '#workflow-save-button'
+    save_button_idle: '#workflow-save-button:not([data-loading])'
+    error_modal_open: '[data-description="workflow editor error modal"][open]'
     state_upgrade_modal: '[data-description="workflow state upgrade modal"]'
     state_upgrade_modal_close: '[data-description="workflow state upgrade modal"] .g-modal-close-button'
     state_upgrade_modal_ok: '[data-description="workflow state upgrade modal ok"]'
@@ -1718,6 +1725,18 @@ invocations:
     wizard_next_button: '.wizard-actions .go-next-btn'
     wizard_export_button: '.wizard-actions .go-next-btn.btn-primary'
     export_download_link: '.download-link'
+
+  report:
+    selectors:
+      _: '[data-description="invocation report"]'
+      component: '${_} .markdown-component'
+      table: '${_} table'
+      workflow: '${_} .workflow-display'
+    # A row of the report's input or output table (${table} is "input" or "output") and the dataset or collection in it.
+    row:
+      selectors:
+        _: '[data-description="invocation report"] [data-description="${table} table"] [data-label="${label}"]'
+        item: '${_} #${history_content_type}-${id}'
 
 tour:
   popover:

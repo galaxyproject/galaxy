@@ -683,14 +683,6 @@ class TestWithSeleniumMixin(GalaxyTestSeleniumContext, UsesApiTestCaseMixin, Use
         return GALAXY_TEST_SELENIUM_ADMIN_USER_EMAIL
 
     @retry_assertion_during_transitions
-    def assert_workflow_has_changes_and_save(self):
-        save_button = self.components.workflow_editor.save_button
-        save_button.wait_for_visible()
-        assert not save_button.has_class("g-disabled")
-        save_button.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_RENDER)
-
-    @retry_assertion_during_transitions
     def assert_modal_has_text(self, expected_text):
         modal_element = self.components.workflow_editor.state_upgrade_modal.wait_for_visible()
         text = modal_element.text

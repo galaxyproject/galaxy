@@ -1,3 +1,4 @@
+from typing import Any
 from urllib.parse import (
     parse_qs,
     urlencode,
@@ -9,7 +10,9 @@ import yaml
 from galaxy_test.base.workflow_fixtures import (
     WORKFLOW_KEEP_SUCCESSFUL_DATASETS,
     WORKFLOW_KEEP_SUCCESSFUL_DATASETS_TEST_DATA,
+    WORKFLOW_WITH_MAPPED_OUTPUT_COLLECTION,
     WORKFLOW_WITH_OUTPUT_COLLECTION,
+    WORKFLOW_WITH_OUTPUTS,
 )
 from .framework import (
     managed_history,
@@ -17,6 +20,16 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
+
+REPORT_LIST_TEST_DATA = """
+input1:
+  collection_type: list
+  elements:
+    - identifier: i1
+      content: "0"
+    - identifier: i2
+      content: "1"
+"""
 
 # A tool step that keeps running long enough to open the invocation while it runs
 WORKFLOW_WITH_SLOW_STEP = """
@@ -84,6 +97,52 @@ class TestWorkflowInvocationDetails(SeleniumTestCase):
         invocations.step_output_collection_element_identifier(element_identifier="forward").wait_for_and_click()
         datatype = invocations.step_output_collection_element_datatype(order_index="1").wait_for_text()
         assert datatype == "txt"
+
+    @selenium_test
+    def test_report_tab(self):
+        invocation = self._run_and_open_report_tab(WORKFLOW_WITH_OUTPUTS, "input1: hello world")
+        (input_dataset,) = invocation["inputs"].values()
+        output_dataset = invocation["outputs"]["wf_output_1"]
+        # The default report's three sections: this run's labelled input and output, then the workflow's steps.
+        self._wait_for_report_item("input", "input1", "dataset", input_dataset["id"])
+        self._wait_for_report_item("output", "wf_output_1", "dataset", output_dataset["id"])
+
+        @retry_assertion_during_transitions
+        def assert_workflow_lists_step():
+            workflow = self.components.invocations.report._.workflow.wait_for_visible().text
+            assert "first_cat" in workflow, workflow
+
+        assert_workflow_lists_step()
+        self.screenshot("invocation_report_tab")
+
+    @selenium_test
+    def test_report_tab_with_collections(self):
+        invocation = self._run_and_open_report_tab(WORKFLOW_WITH_MAPPED_OUTPUT_COLLECTION, REPORT_LIST_TEST_DATA)
+        (input_collection,) = invocation["inputs"].values()
+        output_collection = invocation["output_collections"]["wf_output_1"]
+        self._wait_for_report_item("input", "input1", "dataset_collection", input_collection["id"])
+        self._wait_for_report_item("output", "wf_output_1", "dataset_collection", output_collection["id"])
+        self.screenshot("invocation_report_tab_collections")
+
+    def _run_and_open_report_tab(self, workflow: str, test_data: str) -> dict[str, Any]:
+        """Run ``workflow`` on ``test_data``, open the invocation on its Report tab and return the invocation."""
+        history_id = self.dataset_populator.new_history()
+        run = self.workflow_populator.run_workflow(
+            workflow, test_data=test_data, history_id=history_id, assert_ok=True, wait=True
+        )
+        self.invocation_open_latest()
+        assert run.invocation_id in self.current_url, self.current_url
+        invocations = self.components.invocations
+        invocations.invocation_tab(label="Report").wait_for_and_click()
+        invocations.report._.wait_for_visible()
+        return self.workflow_populator.get_invocation(run.invocation_id)
+
+    def _wait_for_report_item(self, table: str, label: str, history_content_type: str, id: str) -> None:
+        """Wait for the dataset or collection in the row for ``label`` of the report's input or output ``table``."""
+        row = self.components.invocations.report.row._(table=table, label=label)
+        # The row loads its item only once it has been in view.
+        self.scroll_into_view(row.wait_for_present())
+        row.item(history_content_type=history_content_type, id=id).wait_for_visible()
 
     @selenium_test
     @managed_history  # failed job messes with some history wait code we probably shouldn't be using

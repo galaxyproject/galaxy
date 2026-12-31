@@ -100,6 +100,7 @@ provide("invocationId", props.invocationId);
 <template>
     <Markdown
         v-if="isConfigLoaded"
+        data-description="invocation report"
         :markdown-config="markdownConfig"
         :edit-button-config="editButtonConfig"
         :enable_beta_markdown_export="config.enable_beta_markdown_export"

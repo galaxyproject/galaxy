@@ -305,6 +305,11 @@ def galaxy_url(base: str, path: str = "") -> str:
     return urljoin(base.rstrip("/") + "/", path.lstrip("/")) if path else base
 
 
+def workflow_search_term(name: str) -> str:
+    """The longest part of ``name`` free of ``:``, which the workflow list's search reads as ``key:value``."""
+    return max((part.strip() for part in name.split(":")), key=len)
+
+
 class NavigatesGalaxy(HasDriverProxy[WaitType]):
     """Class with helpers methods for driving components of the Galaxy interface.
 
@@ -1693,6 +1698,24 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         editor = self.components.workflow_editor
         editor.annotation_input.wait_for_and_clear_and_send_keys(annotation)
 
+    def workflow_editor_set_output_hidden(self, node: EditorNodeReference, output: str, hidden: bool = True) -> None:
+        """Click the eye icon of ``node``'s ``output`` so runs hide (or show) that dataset in the history."""
+        target = self.workflow_editor_node(node)
+        toggle = {True: target.output_hidden_toggle(name=output), False: target.output_visible_toggle(name=output)}
+        if toggle[hidden].is_absent:
+            toggle[not hidden].wait_for_and_click()
+            toggle[hidden].wait_for_present()
+
+    def workflow_editor_set_runtime_value(self, parameter: str, node: EditorNodeReference | None = None) -> None:
+        """Make the open step's tool ``parameter`` *set at runtime* (the caret icon by its name)."""
+        editor = self.components.workflow_editor
+        self.workflow_editor_ensure_tool_form_open(node)
+        caret = editor.collapse_icon(name=parameter)
+        caret.wait_for_visible()
+        if not editor.parameter_field(name=parameter).is_absent:
+            caret.wait_for_and_click()
+            editor.parameter_field(name=parameter).wait_for_absent()
+
     def workflow_editor_ensure_tool_form_open(self, node: EditorNodeReference | None = None):
         # if node is_empty just assume current tool step is open
         editor = self.components.workflow_editor
@@ -1726,9 +1749,34 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Open the run form from the editor's Run activity."""
         return self.components.workflow_editor.tool_bar.run.wait_for_and_click()
 
-    def workflow_editor_click_save(self):
-        self.wait_for_and_click_selector("#workflow-save-button")
-        self.sleep_for(self.wait_types.DATABASE_OPERATION)
+    def workflow_editor_click_save(self) -> None:
+        """Click Save and wait for the save to finish.
+
+        The editor marks the button as loading before the click returns, and until the saved
+        workflow is loaded back. A save the editor reports as failed raises here. A workflow
+        with errors asks for confirmation first, so this returns with that dialog open and
+        nothing saved.
+        """
+        editor = self.components.workflow_editor
+        editor.save_button.wait_for_and_click()
+        editor.save_button_idle.wait_for_present(wait_type=self.wait_types.DATABASE_OPERATION)
+        error_modal = editor.error_modal_open
+        if not error_modal.is_absent:
+            raise AssertionError(f"The workflow editor reported an error on save: {error_modal.wait_for_text()}")
+
+    def workflow_editor_wait_for_changes(self, wait_type: WaitType = WAIT_TYPES.UX_TRANSITION) -> None:
+        """Wait for the editor to have unsaved changes, which is when it enables Save."""
+        save_button = self.components.workflow_editor.save_button
+        save_button.wait_for_visible()
+        self._wait_on(
+            lambda: not save_button.has_class("g-disabled"),
+            "the workflow editor to have changes to save",
+            wait_type=wait_type,
+        )
+
+    def assert_workflow_has_changes_and_save(self) -> None:
+        self.workflow_editor_wait_for_changes()
+        self.workflow_editor_click_save()
 
     def workflow_editor_search_for_workflow(self, name: str):
         editor = self.components.workflow_editor
@@ -2008,6 +2056,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.home()
         self.components.workflows.activity.wait_for_and_click()
         self.components.workflows.published_tab.wait_for_and_click()
+        self.components.workflows.published_tab_active.wait_for_visible()
 
     def navigate_to_curated_workflows(self):
         self.home()
@@ -2283,30 +2332,35 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self._workflow_card_action(name, self.navigation.workflows.view_button, tab=tab)
         return self.components.workflows.workflow_preview_container.wait_for_visible()
 
-    def _workflow_card_action(self, name: str, action: Target, tab: Target | None = None):
-        """Search the workflow list (``tab``, default My workflows), click ``action`` and return its card."""
+    def _workflow_card_action(self, name: str, action: Target, tab: Target | None = None) -> None:
+        """Search the workflow list (``tab``, default My workflows) and click ``action`` on the card for ``name``."""
+        self._with_workflow_card(name, lambda card: card.find_element(*action.element_locator).click(), tab=tab)
+
+    def _with_workflow_card(self, name: str, use: Callable[[WebElementProtocol], T], tab: Target | None = None) -> T:
+        """Search the workflow list (``tab``, default My workflows) and return ``use`` of the card for ``name``."""
         self.workflow_index_open()
         if tab is not None:
             self.wait_for_and_click(tab)
-        self.workflow_index_search_for(name)
+        search_term = workflow_search_term(name)
+        self.workflow_index_search_for(search_term)
 
-        def click_action():
+        def use_card() -> T:
             card = self._wait_on(
                 lambda: self._workflow_card_named(name),
-                f"search results with a workflow titled or uniquely containing [{name}]",
+                f"a workflow titled [{name}], or only one listed and its title containing that, searching [{search_term}]",
                 wait_type=self.wait_types.DATABASE_OPERATION,
             )
-            card.find_element(*action.element_locator).click()
-            return card
+            return use(card)
 
         # Cards stay mounted under a loading overlay while the search reloads them.
-        return retry_call_during_transitions(click_action)
+        return retry_call_during_transitions(use_card)
 
-    def _workflow_card_named(self, name: str):
-        """Card titled exactly ``name``, else the only card, once every listed title contains ``name``.
+    def _workflow_card_named(self, name: str) -> WebElementProtocol | None:
+        """The first card titled exactly ``name``, else the only card listed if its title contains ``name``.
 
-        Until then the list still shows unfiltered workflows (search input is debounced). Like the
-        server's search, containment ignores case.
+        An exact title is taken from the list as it stands: the search is debounced, and the server
+        ignores raw search words under four characters, so the list may not be filtered yet, or ever.
+        Like the server's search, containment ignores case. Only the current page's cards are read.
         """
         cards = self.components.workflows.workflow_card.all()
         title_locator = self.navigation.workflows.workflow_card_title.element_locator
@@ -2316,11 +2370,11 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             if not exception_indicates_stale_element(e):
                 raise
             return None
-        if not titles or any(name.lower() not in title.lower() for title in titles):
-            return None
         if name in titles:
             return cards[titles.index(name)]
-        return cards[0] if len(cards) == 1 else None
+        if len(cards) == 1 and name.lower() in titles[0].lower():
+            return cards[0]
+        return None
 
     def workflow_shared_with_me_open(self):
         self.workflow_index_open()
@@ -2376,13 +2430,19 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def workflow_delete_by_name(self, name: str):
         """Delete the workflow titled ``name`` (else the only one whose title contains it)."""
         workflows = self.navigation.workflows
-        card = self._workflow_card_action(name, workflows.workflow_drop_down)
-        # Every card renders its own (hidden) menu, so the item must come from this card.
-        delete_item = card.find_element(*workflows.delete_button.element_locator)
-        self._wait_on(
-            delete_item.is_displayed, f"delete item of workflow [{name}]", wait_type=self.wait_types.UX_RENDER
-        )
-        delete_item.click()
+
+        def click_delete(card: WebElementProtocol) -> None:
+            # Every card renders its own (hidden) menu, so the item must come from this card.
+            delete_item = card.find_element(*workflows.delete_button.element_locator)
+            # A retry finds the menu already open, and a second click would close it.
+            if not delete_item.is_displayed():
+                card.find_element(*workflows.workflow_drop_down.element_locator).click()
+                self._wait_on(
+                    delete_item.is_displayed, f"delete item of workflow [{name}]", wait_type=self.wait_types.UX_RENDER
+                )
+            delete_item.click()
+
+        self._with_workflow_card(name, click_delete)
         self.components.confirm_dialog.ok_button.wait_for_and_click()
 
     def workflow_bookmark_by_name(self, name: str):
@@ -2404,6 +2464,18 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
     def workflow_share_click(self):
         self.components.workflows.share_button.wait_for_and_click()
+
+    def workflow_card_download_href(self, name: str) -> str:
+        """The absolute URL behind the Download button on the card of workflow ``name``."""
+        download = self.navigation.workflows.download_button.element_locator
+
+        def download_href(card: WebElementProtocol) -> str:
+            href = card.find_element(*download).get_attribute("href")
+            assert href, f"Download button of workflow [{name}] has no href"
+            # Selenium resolves the attribute against the page, Playwright returns it as written.
+            return urljoin(self.current_url, href)
+
+        return self._with_workflow_card(name, download_href)
 
     def workflow_index_view_external_link(self, workflow_index=0):
         self.components.workflows.workflow_drop_down.wait_for_and_click()
@@ -2461,9 +2533,6 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         import_button.click()
         # Wait for workflow list to appear after import completes
         self.components.workflows.workflow_cards.wait_for_visible()
-
-    def workflow_sharing_click_publish(self):
-        self.wait_for_and_click_selector("input[name='make_accessible_and_publish']")
 
     def tagging_add(self, tags, auto_closes=True, parent_selector=""):
         for i, tag in enumerate(tags):
@@ -2545,11 +2614,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         annotation = annotation or self._get_random_name()
         self.workflow_editor_set_annotation(annotation)
         if save_workflow:
-            save_button = self.components.workflow_editor.save_button
-            save_button.wait_for_visible()
-            assert not save_button.has_class("g-disabled")
-            save_button.wait_for_and_click()
-            self.sleep_for(self.wait_types.UX_RENDER)
+            self.assert_workflow_has_changes_and_save()
         return name
 
     def workflow_editor_set_annotation(self, annotation: str):

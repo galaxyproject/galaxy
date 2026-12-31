@@ -1116,7 +1116,7 @@ steps:
             details = self.dataset_populator.get_history_dataset_details(history_id, content_id=selected[label])
             assert details["name"] == name, f"{label} got {details['name']!r}"
         self.get(f"workflows/invocations/report?id={invocation['id']}")
-        self.wait_for_selector_visible(".markdown-component")
+        self.components.invocations.report._.component.wait_for_visible()
         self.screenshot("workflow_report_custom_1")
 
     @selenium_test
@@ -1131,10 +1131,10 @@ steps:
         self.screenshot("workflow_run_images_in_report_invocation")
         invocation = self._wait_for_single_invocation(history_id)
         self.get(f"workflows/invocations/report?id={invocation['id']}")
-        self.wait_for_selector_visible(".markdown-component")
+        self.components.invocations.report._.component.wait_for_visible()
         self.screenshot("workflow_report_images_rendered")
         # Wait for the table to be present - this verifies the inline ${galaxy ...} syntax works
-        self.wait_for_selector_visible("table")
+        self.components.invocations.report._.table.wait_for_visible()
         self.screenshot("workflow_report_with_table")
 
     @selenium_test
