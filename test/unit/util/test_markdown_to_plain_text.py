@@ -1,6 +1,6 @@
 """Test Markdown to plain text conversion, used for the text/plain part of emails."""
 
-from galaxy.managers.markdown_util import to_plain_text
+from galaxy.util.markdown_convert import to_plain_text
 
 
 def test_links_keep_their_url():
