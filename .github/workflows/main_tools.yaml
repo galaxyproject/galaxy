@@ -75,7 +75,7 @@ jobs:
           # The per-worker conda prefixes outgrow the per-user quota of the tmpfs /tmp on ubuntu-26.04.
           TMPDIR: ${{ runner.temp }}
         working-directory: 'galaxy root'
-      - uses: codecov/codecov-action@v7.1.1
+      - uses: codecov/codecov-action@v7.2.0
         if: github.event_name != 'pull_request'
         with:
           flags: main-tools
