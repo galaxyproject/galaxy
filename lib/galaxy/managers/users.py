@@ -802,7 +802,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             )
         if message := validate_email(trans, email, check_dup=False):
             raise exceptions.RequestParameterInvalidException(message)
-        reset_user, prt = self.get_reset_token(trans, email)
+        reset_user, prt, issued = self._live_or_new_reset_token(trans, email)
         if reset_user is None or prt is None:
             log.warning("Password reset requested for an address without an active account.")
             return
@@ -817,11 +817,13 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         try:
             util.send_mail(self.app.config.email_from, email, f"{app_name} Password Reset", body, self.app.config)
         except Exception:
-            # Keep delivery errors private and invalidate the undelivered token.
+            # Keep delivery errors private and invalidate the undelivered token. A token from an
+            # earlier request stays valid: its link was already sent.
             log.exception("Failed to send password reset email.")
-            prt.expiration_time = now()
-            trans.sa_session.add(prt)
-            trans.sa_session.commit()
+            if issued:
+                prt.expiration_time = now()
+                trans.sa_session.add(prt)
+                trans.sa_session.commit()
             return
         trans.log_event(f"User reset password: {email}")
         log.info("Sent a password reset email for user %s.", reset_user.id)
@@ -866,6 +868,13 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             trans.sa_session.add(token)
 
     def get_reset_token(self, trans: ProvidesAppContext, email):
+        reset_user, prt, _ = self._live_or_new_reset_token(trans, email)
+        return reset_user, prt
+
+    def _live_or_new_reset_token(
+        self, trans: ProvidesAppContext, email: str
+    ) -> tuple[User | None, model.PasswordResetToken | None, bool]:
+        """Return the user, their reset token and whether the token was issued by this call."""
         reset_user = self.by_email(email)
         if not reset_user:
             reset_user = self.by_email(email, case_sensitive=False)
@@ -880,12 +889,13 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                 .limit(1)
             )
             prt = trans.sa_session.scalars(stmt).first()
+            issued = prt is None
             if prt is None:
                 prt = PasswordResetToken(reset_user)
                 trans.sa_session.add(prt)
                 trans.sa_session.commit()
-            return reset_user, prt
-        return None, None
+            return reset_user, prt, issued
+        return None, None, False
 
     def send_subscription_email(self, email):
         if self.app.config.smtp_server is None:

@@ -590,6 +590,21 @@ class TestUserManager(BaseTestCase):
         )
         assert prt.expiration_time <= now()
 
+    def test_failed_password_reset_delivery_keeps_a_token_that_was_already_sent(self):
+        user = self.user_manager.create(email="user@nopassword.com", username="nopassword")
+        _, sent = self.user_manager.get_reset_token(self.trans, user.email)
+
+        with patch("galaxy.util.send_mail", side_effect=OSError("smtp down")):
+            self.user_manager.request_password_reset(
+                self.trans, user.email, reset_url_for=lambda token: f"https://reset/{token}"
+            )
+
+        (prt,) = self.trans.sa_session.scalars(
+            select(model.PasswordResetToken).where(model.PasswordResetToken.user_id == user.id)
+        )
+        assert prt.token == sent.token
+        assert prt.expiration_time > now()
+
     def test_reset_email_user_deleted(self):
         self.trans.app.config.allow_user_deletion = True
         self.log("should not produce the password reset email if user is deleted")
