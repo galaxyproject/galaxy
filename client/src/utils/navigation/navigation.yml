@@ -1847,6 +1847,7 @@ gies:
 upload_activity:
   selectors:
     activity: '#activity-upload'
+    panel: '.activity-panel[data-description="upload panel"]'
     method_card: '[data-method-id="${method_id}"]'
     local_file_input: '#local-file-input'
     paste_content_textarea: '.paste-textarea'

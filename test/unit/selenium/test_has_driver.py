@@ -18,6 +18,7 @@ from galaxy.selenium.availability import (
     PLAYWRIGHT_BROWSER_NOT_AVAILABLE_MESSAGE,
     SELENIUM_BROWSER_NOT_AVAILABLE_MESSAGE,
 )
+from galaxy.selenium.clipping import is_fully_clipped
 from galaxy.selenium.has_driver import (
     exception_indicates_click_intercepted,
     exception_indicates_not_clickable,
@@ -1592,3 +1593,31 @@ class TestActiveElement:
         has_driver_instance.press(Key.TAB)
 
         assert has_driver_instance.active_element().get_attribute("id") == "key-target"
+
+
+class TestClipping:
+    """Tests for is_fully_clipped(), which must agree across backends."""
+
+    def test_is_fully_clipped(self, has_driver_instance: HasDriverProtocol, base_url: str) -> None:
+        """Only an ancestor's ``overflow: hidden`` or ``clip`` that leaves nothing in view counts."""
+        expected = {
+            "inside-box": False,
+            "partly-clipped": False,
+            "scrolled-out-of-view": False,
+            "below-box-clipped-on-x-only": False,
+            "inside-inline-ancestor": False,
+            "clipped-on-x": True,
+            "clipped-on-y": True,
+            "clipped-by-outer-ancestor": True,
+            "clipped-under-border": True,
+        }
+        has_driver_instance.navigate_to(f"{base_url}/clipping.html")
+
+        clipped = {
+            element_id: is_fully_clipped(
+                has_driver_instance.execute_script, has_driver_instance.find_element_by_id(element_id)
+            )
+            for element_id in expected
+        }
+
+        assert clipped == expected
