@@ -35,6 +35,7 @@ REQUIRED_MODULES = {
         {"type": "rspace", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
         {"type": "huggingface", "endpoint": f"http://{INTERNAL}"},
         {"type": "iiif", "manifest_url": f"http://{INTERNAL}/manifest.json"},
+        {"type": "omero", "host": INTERNAL, "port": 4064, "username": "user", "password": "password"},
     ],
     ids=lambda conf: conf["type"],
 )

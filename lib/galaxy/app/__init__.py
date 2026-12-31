@@ -1006,9 +1006,15 @@ class UniverseApplication(StructuredApp, GalaxyManagerApplication, InstallationT
             self.config.fixed_delegated_auth = (
                 len(list(self.config.oidc)) == 1 and len(list(self.auth_manager.authenticators)) == 0
             )
-            # The python-social-auth pipeline associates a first login with the account that has its email.
+            # The default pipeline associates a login by email only for a user who is logged in
+            # (associate_by_email_if_logged_in). A configured pipeline can still use the step of social_core,
+            # which associates a first login with the account that has its email.
+            configured_pipeline = [
+                *(self.config.oidc_auth_pipeline or []),
+                *(self.config.oidc_auth_pipeline_extra or []),
+            ]
             self.config.oidc_logins_associate_by_email = (
-                "psa" in self.authnz_manager.oidc_backends_implementation.values()
+                "social_core.pipeline.social_auth.associate_by_email" in configured_pipeline
             )
 
         if not self.config.enable_celery_tasks and self.config.history_audit_table_prune_interval > 0:
