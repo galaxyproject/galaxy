@@ -8,6 +8,7 @@ from typing import (
 )
 
 from boltons.iterutils import get_path
+from sqlalchemy.exc import DBAPIError
 from typing_extensions import Protocol
 
 from galaxy import model
@@ -119,6 +120,12 @@ def __invoke(
         workflow_invocation.fail()
         failure = InvocationUnexpectedFailure(reason=FailureReason.unexpected_failure, details=str(e))
         workflow_invocation.add_message(failure)
+    except DBAPIError:
+        # The database rejected a statement, as it does for a deadlock or a statement timeout. That
+        # fails the scheduling attempt, not the invocation: the scheduling manager tries it again.
+        # A failed flush leaves the session unusable, so the invocation cannot be marked as failed
+        # with it. Tool execution rolls the session back when the handler assignment fails.
+        raise
     except Exception:
         # Could potentially be large and/or contain raw ids or other secrets, don't add details
         log.exception("Failed to execute scheduled workflow.")

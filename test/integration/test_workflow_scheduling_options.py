@@ -789,9 +789,19 @@ class TestFailedSchedulingAttemptWithJobsTrackedInDatabase(integration_util.Inte
             "execution": {"default": "local", "environments": {"local": {"runner": "local"}}},
         }
 
+    def test_failed_handler_assignment_is_tried_again(self):
+        # The job handler is assigned in the transaction that creates the jobs. If that fails, no
+        # job of the step is committed and the next attempt creates them.
+        self._schedule_with_failing_handler_assignment()
+
     def test_recorded_jobs_enqueued_by_next_attempt(self):
-        # Jobs are committed before a job handler is assigned to them. If the attempt fails in
-        # between, the next attempt does not create them again, so it has to assign the handler.
+        # Jobs that were committed before a job handler was assigned to them, which is what an
+        # attempt that failed in between left behind before the handler was assigned in the same
+        # transaction. The next attempt does not create them again, so it has to assign the handler.
+        with patch.object(JobManager, "enqueue_within_transaction", False):
+            self._schedule_with_failing_handler_assignment()
+
+    def _schedule_with_failing_handler_assignment(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""
 class: GalaxyWorkflow
 inputs:
