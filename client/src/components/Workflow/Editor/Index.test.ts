@@ -1,6 +1,7 @@
 import { expect, jest } from "@jest/globals";
 import { createTestingPinia } from "@pinia/testing";
 import { shallowMount } from "@vue/test-utils";
+import flushPromises from "flush-promises";
 import { PiniaVuePlugin, setActivePinia } from "pinia";
 import { getLocalVue, mockUnprivilegedToolsRequest } from "tests/jest/helpers";
 
@@ -10,7 +11,7 @@ import { getWorkflowFull } from "@/components/Workflow/workflows.services";
 import { getAppRoot } from "@/onload/loadConfig";
 import { useDatatypesMapperStore } from "@/stores/datatypesMapperStore";
 
-import { getVersions } from "./modules/services";
+import { getModule, getVersions, saveWorkflow } from "./modules/services";
 import { getStateUpgradeMessages } from "./modules/utilities";
 
 import Index from "./Index.vue";
@@ -33,6 +34,8 @@ const mockGetAppRoot = getAppRoot as jest.Mocked<typeof getAppRoot>;
 const mockGetStateUpgradeMessages = getStateUpgradeMessages as jest.Mock<typeof getStateUpgradeMessages>;
 const mockLoadWorkflow = getWorkflowFull as jest.Mocked<typeof getWorkflowFull>;
 const MockGetVersions = getVersions as jest.Mocked<typeof getVersions>;
+const mockGetModule = getModule as jest.Mock<typeof getModule>;
+const mockSaveWorkflow = saveWorkflow as jest.Mock<typeof saveWorkflow>;
 
 describe("Index", () => {
     let wrapper: any; // don't know how to add type hints here, see https://github.com/vuejs/vue-test-utils/issues/255
@@ -141,5 +144,27 @@ describe("Index", () => {
         await wrapper.vm.onChange();
         const confirmationRequired = wrapper.emitted()["update:confirmation"][0][0];
         expect(confirmationRequired).toBeTruthy();
+    });
+
+    it("applies pending node form edits before it saves", async () => {
+        const events: string[] = [];
+        mockGetModule.mockImplementation(async (requestData: any) => ({ tool_state: requestData.inputs }));
+        mockSaveWorkflow.mockImplementation(async () => {
+            events.push("save");
+            return {};
+        });
+        jest.spyOn(wrapper.vm.stepActions, "updateStep").mockImplementation((_id: any, step: any) => {
+            events.push(`update step to max ${step.tool_state.max}`);
+        });
+        // wait for the workflow to load, it uses the same queue as the node form edits
+        await flushPromises();
+        wrapper.vm.name = "workflow name";
+
+        // the queue is in its throttle period after the load: the edits wait, and the second replaces the first
+        wrapper.vm.onSetData(0, { inputs: { max: "3" } });
+        wrapper.vm.onSetData(0, { inputs: { max: "3.14" } });
+        await wrapper.vm.onSave();
+
+        expect(events).toEqual(["update step to max 3.14", "save"]);
     });
 });

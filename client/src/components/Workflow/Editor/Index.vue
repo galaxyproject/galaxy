@@ -806,7 +806,8 @@ export default {
         onUpdateStepPosition(stepId, position) {
             this.stepActions.setPosition(this.steps[stepId], position);
         },
-        onAttemptRefactor(actions) {
+        async onAttemptRefactor(actions) {
+            await this.applyPendingStepUpdates();
             if (this.hasChanges) {
                 const r = window.confirm(
                     "You've made changes to your workflow that need to be saved before attempting the requested action. Save those changes and continue?",
@@ -924,6 +925,7 @@ export default {
             const rename_annotation = this.saveAsAnnotation ?? "";
 
             try {
+                await this.applyPendingStepUpdates();
                 const newSaveAsWf = { ...this, name: rename_name, annotation: rename_annotation };
                 const { id, name, number_of_steps } = await this.services.createWorkflow(newSaveAsWf);
                 const message = `Created new workflow '${name}' with ${number_of_steps} steps.`;
@@ -1019,6 +1021,7 @@ export default {
                 return;
             }
             try {
+                await this.applyPendingStepUpdates();
                 const { id, name, number_of_steps } = await this.services.createWorkflow(this);
                 const message = `Created new workflow '${name}' with ${number_of_steps} steps.`;
                 this.hasChanges = false;
@@ -1046,20 +1049,29 @@ export default {
             return true;
         },
         onSetData(stepId, newData) {
-            this.lastQueue
-                .enqueue(() => getModule(newData, stepId, this.stateStore.setLoadingState))
-                .then((data) => {
-                    const partialStep = {
-                        content_id: data.content_id,
-                        inputs: data.inputs,
-                        outputs: data.outputs,
-                        config_form: data.config_form,
-                        tool_state: data.tool_state,
-                        tool_version: data.tool_version,
-                        errors: data.errors,
-                    };
-                    this.stepActions.updateStep(stepId, partialStep);
-                });
+            // The action updates the step itself, so that the step is up to date when the queue is flushed.
+            this.lastQueue.enqueue(async () => {
+                const data = await getModule(newData, stepId, this.stateStore.setLoadingState);
+                const partialStep = {
+                    content_id: data.content_id,
+                    inputs: data.inputs,
+                    outputs: data.outputs,
+                    config_form: data.config_form,
+                    tool_state: data.tool_state,
+                    tool_version: data.tool_version,
+                    errors: data.errors,
+                };
+                this.stepActions.updateStep(stepId, partialStep);
+            });
+        },
+        /**
+         * Node form edits reach the steps through a throttled request (see `onSetData`).
+         * Wait for them before you save, or the workflow is saved without the last edits.
+         */
+        async applyPendingStepUpdates() {
+            await this.lastQueue.flush();
+            // the step store marks the workflow as changed in a watcher
+            await nextTick();
         },
         onLabel(nodeId, newLabel) {
             this.stepActions.setLabel(this.steps[nodeId], newLabel);
@@ -1086,6 +1098,10 @@ export default {
         },
         async onNavigate(url, forceSave = false, ignoreChanges = false, appendVersion = false) {
             let proceed = false;
+            if (!ignoreChanges) {
+                // a pending node form edit is a change too
+                await this.applyPendingStepUpdates();
+            }
             if (this.isNewTempWorkflow) {
                 await this.onCreate();
                 proceed = true;
@@ -1112,11 +1128,12 @@ export default {
             await nextTick();
             this.$router.push(url);
         },
-        onSave(hideProgress = false) {
+        async onSave(hideProgress = false) {
             if (!this.nameValidate()) {
                 return;
             }
             !hideProgress && this.onWorkflowMessage("Saving workflow...", "progress");
+            await this.applyPendingStepUpdates();
             return saveWorkflow(this)
                 .then((data) => {
                     getVersions(this.id).then((versions) => {

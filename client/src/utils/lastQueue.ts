@@ -19,6 +19,9 @@ export class LastQueue<T extends (arg: any) => R, R = ReturnType<T>> {
     rejectSkipped: boolean;
     private queuedPromises: Record<string | number, QueuedAction<T, R>> = {};
     private pendingPromise = false;
+    /** Resolves when the running action is done, also if the action failed. */
+    private runningAction?: Promise<void>;
+    private throttleTimeout?: ReturnType<typeof setTimeout>;
 
     constructor(throttlePeriod = 1000, rejectSkipped = false) {
         this.throttlePeriod = throttlePeriod;
@@ -50,16 +53,39 @@ export class LastQueue<T extends (arg: any) => R, R = ReturnType<T>> {
             delete this.queuedPromises[nextKey];
             this.pendingPromise = true;
 
-            try {
-                const payload = await item.action(item.arg);
-                item.resolve(payload);
-            } catch (e) {
-                item.reject(e as Error);
-            } finally {
-                setTimeout(() => {
-                    this.pendingPromise = false;
-                    this.dequeue();
-                }, this.throttlePeriod);
+            this.runningAction = this.run(item);
+            await this.runningAction;
+            this.runningAction = undefined;
+
+            this.throttleTimeout = setTimeout(() => {
+                this.pendingPromise = false;
+                this.dequeue();
+            }, this.throttlePeriod);
+        }
+    }
+
+    private async run(item: QueuedAction<T, R>) {
+        try {
+            const payload = await item.action(item.arg);
+            item.resolve(payload);
+        } catch (e) {
+            item.reject(e as Error);
+        }
+    }
+
+    /**
+     * Runs the queued actions now, without waiting for the throttle period, and resolves when
+     * no action is running or queued. Use it before you read state that the actions write.
+     */
+    async flush(): Promise<void> {
+        while (this.runningAction || Object.keys(this.queuedPromises).length > 0) {
+            if (this.runningAction) {
+                await this.runningAction;
+            } else {
+                // The last action is done and the queue waits for the throttle period to end.
+                clearTimeout(this.throttleTimeout);
+                this.pendingPromise = false;
+                this.dequeue();
             }
         }
     }
