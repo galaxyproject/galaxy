@@ -111,7 +111,7 @@ jobs:
           # Coverage slows the tests down; collect it for pushes and scheduled runs only.
           GALAXY_TEST_COVERAGE: ${{ github.event_name != 'pull_request' && '1' || '' }}
         working-directory: 'galaxy root'
-      - uses: codecov/codecov-action@v7.1.1
+      - uses: codecov/codecov-action@v7.2.0
         if: github.event_name != 'pull_request'
         with:
           flags: integration-selenium

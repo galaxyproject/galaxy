@@ -81,7 +81,7 @@ jobs:
           # Coverage slows the tests down; collect it for pushes only, so nightly runs don't skew dev coverage.
           TOX_ENV: ${{ github.event_name == 'push' && 'unit-coverage' || 'unit' }}
         working-directory: 'galaxy root'
-      - uses: codecov/codecov-action@v7.1.1
+      - uses: codecov/codecov-action@v7.2.0
         if: github.event_name == 'push'
         with:
           flags: py-unit

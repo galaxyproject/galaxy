@@ -245,7 +245,7 @@ jobs:
             ./run_tests.sh -integration test/integration -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n "$XDIST_WORKERS" --dist loadscope --no-loadscope-reorder
           fi
         working-directory: 'galaxy root'
-      - uses: codecov/codecov-action@v7.1.1
+      - uses: codecov/codecov-action@v7.2.0
         if: github.event_name == 'schedule'
         with:
           flags: integration
