@@ -93,7 +93,11 @@ class AgentOperationsManager:
         return self.app.toolbox_search.search(q=query, panel_view=panel_view, config=self.app.config)  # type: ignore[attr-defined]
 
     def _get_toolbox_tool(self, tool_id: str) -> ToolLike | None:
-        return self.app.toolbox.get_tool(tool_id)
+        tool = self.app.toolbox.get_tool(tool_id)
+        # A tool the user may not access is treated like one that is not installed, as the tools API does.
+        if tool is not None and not tool.allow_user_access(self.trans.user, attempting_access=False):
+            return None
+        return tool
 
     def _get_materialized_tool(self, tool_id: str, reason: MaterializationReasonName):
         tool = self._get_toolbox_tool(tool_id)

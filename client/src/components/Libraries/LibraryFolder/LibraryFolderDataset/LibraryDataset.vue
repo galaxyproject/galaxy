@@ -136,7 +136,7 @@
         </div>
 
         <!-- Peek View -->
-        <div v-if="dataset.peek" v-sanitize-html="dataset.peek" data-test-id="peek-view" class="break-word" />
+        <div v-if="dataset.peek" v-sanitize-html:peek="dataset.peek" data-test-id="peek-view" class="break-word" />
     </div>
 </template>
 

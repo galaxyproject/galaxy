@@ -7,6 +7,8 @@ created (or copied) by users over the course of an analysis.
 
 import json
 import logging
+from collections.abc import Callable
+from datetime import datetime
 from typing import (
     Any,
     cast,
@@ -18,6 +20,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     asc,
+    case,
     desc,
     exists,
     false,
@@ -800,7 +803,12 @@ class HistoryExportManager:
         export_associations = self.export_tracker.get_object_exports(
             object_id=history_id, object_type=self.export_object_type, limit=limit, offset=offset
         )
-        return [self._serialize_task_export(export, history) for export in export_associations]
+        may_use = self._export_access(trans, history)
+        return [
+            self._serialize_task_export(export, history)
+            for export in export_associations
+            if may_use(export.create_time, self._task_export_user_id(export, history))
+        ]
 
     def get_task_export_by_id(self, store_export_id: int) -> model.StoreExportAssociation:
         return self.export_tracker.get_export_association(store_export_id)
@@ -872,7 +880,7 @@ class HistoryExportManager:
     def get_exports(self, trans: ProvidesHistoryContext, history_id: int) -> list[JobExportHistoryArchiveModel]:
         """Returns job-based exports associated with this history"""
         history = self._history(trans, history_id)
-        matching_exports = history.exports
+        matching_exports = self.usable_exports(trans, history)
         return [self.serialize(trans, history_id, e) for e in matching_exports]
 
     def serialize(
@@ -899,7 +907,7 @@ class HistoryExportManager:
         self, trans: ProvidesHistoryContext, history_id: int, jeha_id: int | Literal["latest"] = "latest"
     ):
         history = self._history(trans, history_id)
-        matching_exports = history.exports
+        matching_exports = self.usable_exports(trans, history)
         if jeha_id != "latest":
             matching_exports = [e for e in matching_exports if e.id == jeha_id]
         if len(matching_exports) == 0:
@@ -910,6 +918,118 @@ class HistoryExportManager:
             raise MessageException("Export not available or not yet ready.")
 
         return jeha
+
+    def usable_exports(self, trans, history: model.History) -> list[model.JobExportHistoryArchive]:
+        """Returns the job-based exports of the history that the requester may see and download, latest first."""
+        may_use = self._export_access(trans, history)
+        return [e for e in history.exports if e.job and may_use(e.job.create_time, e.job.user_id, e.job.session_id)]
+
+    def latest_export(self, trans, history: model.History):
+        """
+        Like ``history.latest_export``, but among the exports the requester may use. If there is
+        none, they need an export of their own.
+        """
+        exports = self.usable_exports(trans, history)
+        return exports and exports[0]
+
+    def _export_access(self, trans, history: model.History) -> Callable[..., bool]:
+        """
+        Returns a check for whether the requester may use an existing export of the history, given
+        when it was created and for whom: a user id, or no user and a session id if anonymous.
+
+        An export holds what the user it was created for could read. Someone else may use it only
+        if both of them can read every dataset of the history: it then holds nothing they may not
+        read and misses nothing their own export would have.
+        """
+        requester_id = trans.user.id if trans.user else None
+        requester_session_id = trans.galaxy_session.id if trans.galaxy_session else None
+        readable_since: dict[int | None, datetime] = {}
+
+        def everything_readable_since(user_id: int | None) -> datetime:
+            if user_id not in readable_since:
+                user = self.app.user_manager.by_id(user_id) if user_id is not None else None
+                if user and self.app.user_manager.is_admin(user):
+                    readable_since[user_id] = datetime.min
+                else:
+                    readable_since[user_id] = self._everything_readable_since(trans, history, user)
+            return readable_since[user_id]
+
+        def may_use(created: datetime, user_id: int | None, session_id: int | None = None) -> bool:
+            if user_id is not None:
+                created_for_requester = user_id == requester_id
+            else:
+                created_for_requester = (
+                    requester_id is None and requester_session_id is not None and session_id == requester_session_id
+                )
+            if created_for_requester:
+                return True
+            if trans.user_is_admin:
+                if user_id is not None and user_id == history.user_id:
+                    # The owner's export is taken to be complete, without looking at the history.
+                    return True
+            elif created <= everything_readable_since(requester_id):
+                return False
+            return created > everything_readable_since(user_id)
+
+        return may_use
+
+    def _everything_readable_since(self, trans, history: model.History, user: model.User | None) -> datetime:
+        """
+        Returns the time from which exports of the history hold only what the user (None if
+        anonymous) can read: ``datetime.min`` if they can read every dataset, ``datetime.max`` if
+        they cannot read one that still exists. One that is purged can only be in exports made
+        before it was purged.
+
+        The datasets of a history are those of its HDAs and of the elements of its collections,
+        which may be HDAs of another history.
+        """
+        hda = model.HistoryDatasetAssociation
+        element = model.DatasetCollectionElement
+        permission = model.DatasetPermissions
+        collections = (
+            select(model.HistoryDatasetCollectionAssociation.collection_id.label("id"))
+            .where(model.HistoryDatasetCollectionAssociation.history_id == history.id)
+            .cte("history_collections", recursive=True)
+        )
+        collections = collections.union(
+            select(element.child_collection_id).where(
+                element.dataset_collection_id == collections.c.id, element.child_collection_id.is_not(None)
+            )
+        )
+        in_history = select(hda.dataset_id).where(hda.history_id == history.id)
+        in_collections = (
+            select(hda.dataset_id)
+            .join(element, element.hda_id == hda.id)
+            .where(element.dataset_collection_id.in_(select(collections.c.id)))
+        )
+        # As in GalaxyRBACAgent.can_access_dataset: reading a dataset takes every role it restricts access to.
+        role_ids = [role.id for role in user.all_roles_exploiting_cache()] if user else []
+        access = self.app.security_agent.permitted_actions.DATASET_ACCESS.action
+        unreadable = (
+            exists()
+            .where(permission.dataset_id == model.Dataset.id, permission.action == access)
+            .where(or_(permission.role_id.is_(None), permission.role_id.not_in(role_ids)))
+        )
+        still_exists = or_(model.Dataset.purged.is_not(true()), model.Dataset.update_time.is_(None))
+        stmt = select(func.count(case((still_exists, 1))), func.max(model.Dataset.update_time)).where(
+            model.Dataset.id.in_(in_history.union(in_collections)), unreadable
+        )
+        existing, last_purged = trans.sa_session.execute(stmt).one()
+        if existing:
+            return datetime.max
+        return last_purged or datetime.min
+
+    def _task_export_user_id(self, export: model.StoreExportAssociation, history: model.History) -> int | None:
+        """Returns the user a task-based export was created for."""
+        metadata: Any = export.export_metadata
+        if not metadata:
+            # Nothing was recorded for the request, so there is no archive; the record is shown like the owner's.
+            return history.user_id
+        if not isinstance(metadata, dict):
+            metadata = json.loads(metadata)
+        # Validating the metadata as an ExportObjectMetadata would encode the stored id once more.
+        encoded_user_id = metadata["request_data"].get("user_id")
+        return Security.security.decode_id(encoded_user_id) if encoded_user_id else None
 
     def _history(self, trans: ProvidesHistoryContext, history_id: int) -> model.History:
         history = self.app.history_manager.get_accessible(history_id, trans.user, current_history=trans.history)

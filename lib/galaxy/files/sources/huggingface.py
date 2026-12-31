@@ -29,6 +29,7 @@ except ImportError:
     HfFileSystem = None  # type: ignore[misc, assignment, unused-ignore]
 
 from galaxy.exceptions import MessageException
+from galaxy.files.checked_http import check_server_address
 from galaxy.files.sources._fsspec import (
     CacheOptionsDictType,
     FsspecBaseFileSourceConfiguration,
@@ -87,11 +88,21 @@ class HuggingFaceFilesSource(
             raise self.required_package_exception
 
         config = context.config
+        self._check_endpoint(config)
         return HfFileSystem(
             token=config.token or False,  # Use False to disable authentication
             endpoint=config.endpoint,
             **cache_options,
         )
+
+    def _check_endpoint(self, config: HuggingFaceFileSourceConfiguration) -> None:
+        """Check a custom endpoint against ``fetch_url_allowlist`` before a client is created for it.
+
+        The Hugging Face client resolves the host again when it connects and follows redirects on its own:
+        neither is checked.
+        """
+        if config.endpoint:
+            check_server_address(config.endpoint, self._file_sources_config.fetch_url_allowlist)
 
     def _to_filesystem_path(self, path: str, config: HuggingFaceFileSourceConfiguration) -> str:
         """Transform entry path to Hugging Face filesystem path."""
@@ -149,6 +160,7 @@ class HuggingFaceFilesSource(
         if HfApi is None:
             raise self.required_package_exception
 
+        self._check_endpoint(config)
         api = HfApi(
             token=config.token or False,  # Use False to disable authentication
             endpoint=config.endpoint,

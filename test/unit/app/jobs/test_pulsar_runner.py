@@ -440,7 +440,8 @@ def test_rejected_job_fails_without_resubmission():
         fail=lambda message, **kwargs: failures.append(message),
     )
 
-    command_line, *_ = runner._PulsarJobRunner__prepare_job(job_wrapper, None)
+    job_destination = SimpleNamespace(params={})
+    command_line, *_ = runner._PulsarJobRunner__prepare_job(job_wrapper, job_destination)
 
     assert command_line is None
     assert failures == ["Container 'busybox' is not allowed"]
@@ -1237,7 +1238,7 @@ def _prepare_job(monkeypatch, destination_params, default_file_action="remote_tr
     runner.get_client_from_wrapper = lambda job_wrapper: client
     runner._job_state = lambda job, job_wrapper: SimpleNamespace()
     runner.work_queue = SimpleNamespace(put=lambda item: fail_messages.append(item[1].fail_message))
-    runner._PulsarJobRunner__prepare_job(job_wrapper, None)
+    runner._PulsarJobRunner__prepare_job(job_wrapper, SimpleNamespace(params={}))
     return prepared, fail_messages
 
 

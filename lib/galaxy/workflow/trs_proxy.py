@@ -2,9 +2,12 @@ import logging
 import os
 import re
 import urllib.parse
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import yaml
+from requests import Session as RequestsSession
 
 from galaxy.config import Configuration
 from galaxy.exceptions import (
@@ -13,13 +16,17 @@ from galaxy.exceptions import (
     RequestParameterInvalidException,
     UpstreamProxyError,
 )
-from galaxy.files.uris import validate_non_local
+from galaxy.files.uris import (
+    validate_non_local,
+    ValidatingSession,
+)
 from galaxy.util import (
     asbool,
     requests,
 )
 from galaxy.util.config_parsers import IpAllowedListEntryT
 from galaxy.util.search import parse_filters
+from galaxy.util.user_agent import get_default_headers
 
 log = logging.getLogger(__name__)
 
@@ -154,7 +161,7 @@ class TrsProxy:
         return TrsServer(trs_url)
 
     def server_from_url(self, trs_url):
-        return TrsServer(trs_url)
+        return TrsServer(trs_url, session_factory=partial(ValidatingSession, self.fetch_url_allowlist_ips or []))
 
     def get_trs_id_and_version_from_trs_url(self, trs_url):
         parts = self.match_url(trs_url, self.fetch_url_allowlist_ips)
@@ -167,7 +174,7 @@ class TrsProxy:
         return server.get_version_descriptor(trs_tool_id, trs_version_id)
 
     def match_url(self, url, ip_allowlist: list[IpAllowedListEntryT]):
-        if url.lstrip().startswith("file://"):
+        if url.lstrip().lower().startswith("file://"):
             # requests doesn't know what to do with file:// anyway, but just in case we swap
             # out the implementation
             raise RequestParameterInvalidException(f"Invalid TRS URL {url}")
@@ -179,8 +186,9 @@ class TrsProxy:
 
 
 class TrsServer:
-    def __init__(self, trs_url):
+    def __init__(self, trs_url, session_factory: Callable[[], RequestsSession] = RequestsSession):
         self._trs_url = trs_url
+        self._session_factory = session_factory
 
     def get_tools(self, **kwd):
         query_kwd = {}
@@ -228,7 +236,8 @@ class TrsServer:
 
     def _get(self, url, params=None):
         try:
-            response = requests.get(url, params=params, timeout=TRS_REQUEST_TIMEOUT)
+            with self._session_factory() as session:
+                response = session.get(url, params=params, timeout=TRS_REQUEST_TIMEOUT, headers=get_default_headers())
         except requests.exceptions.Timeout as e:
             log.warning("Request to TRS server %s timed out: %s", self._trs_url, e)
             raise GatewayTimeoutException(f"TRS server {self._trs_url} did not respond in time.") from e

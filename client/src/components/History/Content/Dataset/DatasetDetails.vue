@@ -70,7 +70,7 @@ function toggleHighlights() {
                     :show-highlight="showHighlight"
                     :item-urls="itemUrls"
                     @toggleHighlights="toggleHighlights" />
-                <pre v-if="result.peek" v-sanitize-html="result.peek" class="dataset-peek p-1" />
+                <pre v-if="result.peek" v-sanitize-html:peek="result.peek" class="dataset-peek p-1" />
             </div>
         </div>
         <div v-else class="dataset">

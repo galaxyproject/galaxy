@@ -1777,9 +1777,12 @@ the test. Two tools cover that gap:
 
 - ``skip_if_site_down(url, unavailable_pattern=...)`` also skips the test if it
   raises an exception whose message or HTTP response body matches the regular
-  expression. ``skip_if_workflowhub_down`` uses this to recognize the errors
-  Galaxy's TRS proxy reports when WorkflowHub, or Cloudflare in front of it,
-  is down or blocking CI runners.
+  expression. ``skip_if_dockstore_down`` and ``skip_if_workflowhub_down`` use
+  this to recognize the errors Galaxy's TRS proxy reports when the server, or a
+  CDN in front of it, is down or blocking CI runners. In a browser test such an
+  error is only shown on the page, so the test has to put it into the exception,
+  as ``with_page_errors`` in ``test/integration_selenium/test_trs_import.py``
+  does.
 - ``skip_on_network_error`` skips the test if it raises a ``requests``
   ``ConnectionError`` or ``Timeout``, without probing anything up front.
 

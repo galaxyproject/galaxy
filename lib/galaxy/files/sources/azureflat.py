@@ -1,5 +1,6 @@
 import logging
 
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.files.models import (
     AnyRemoteEntry,
     FilesSourceRuntimeContext,
@@ -11,6 +12,7 @@ from galaxy.files.sources._fsspec import (
     FsspecBaseFileSourceTemplateConfiguration,
     FsspecFilesSource,
 )
+from galaxy.files.sources.azure import ACCOUNT_NAME
 from galaxy.util.config_templates import TemplateExpansion
 
 try:
@@ -45,6 +47,14 @@ class AzureFlatFilesSource(
     required_package = REQUIRED_PACKAGE
     template_config_class = AzureFlatFileSourceTemplateConfiguration
     resolved_config_class = AzureFlatFileSourceConfiguration
+
+    def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[AzureFlatFileSourceConfiguration]) -> None:
+        # as in AzureFileSource: the account name becomes the first label of the host name the client connects to
+        if self._from_user_template and not ACCOUNT_NAME.fullmatch(context.config.account_name):
+            raise RequestParameterInvalidException(
+                f"{self.label} needs a storage account name of 3 to 24 lowercase letters and digits."
+            )
+        super()._refuse_private_addresses(context)
 
     def _open_fs(
         self, context: FilesSourceRuntimeContext[AzureFlatFileSourceConfiguration], cache_options: CacheOptionsDictType

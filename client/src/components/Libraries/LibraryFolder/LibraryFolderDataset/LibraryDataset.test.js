@@ -162,7 +162,7 @@ describe("Libraries/LibraryFolder/LibraryFolderDataset/LibraryDataset.vue", () =
         vi.mocked(sanitizeHtml).mockClear();
         await mountLibraryDatasetWrapper(localVue, router, UNRESTRICTED_DATASET_ID);
 
-        expect(sanitizeHtml).toHaveBeenCalledWith(EXPECTED_DATASET_DATA.peek, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(EXPECTED_DATASET_DATA.peek, "peek");
     });
 
     it("should display input fields when `Modify` button is clicked", async () => {

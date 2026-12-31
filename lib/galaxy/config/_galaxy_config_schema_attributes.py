@@ -146,6 +146,7 @@ class GalaxyAppConfigurationAttributes:
     smtp_username: str | None
     smtp_password: str | None
     smtp_ssl: bool
+    smtp_verify_certificate: bool
     mailing_join_addr: str | None
     mailing_join_subject: str
     mailing_join_body: str

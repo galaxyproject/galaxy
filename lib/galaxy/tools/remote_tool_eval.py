@@ -33,6 +33,10 @@ from galaxy.tools.data import (
     ToolDataTableManager,
 )
 from galaxy.util.bunch import Bunch
+from galaxy.util.config_parsers import (
+    IpAllowedListEntryT,
+    parse_allowlist_ips,
+)
 
 
 class ToolAppConfig(NamedTuple):
@@ -46,6 +50,7 @@ class ToolAppConfig(NamedTuple):
     is_admin_user: Callable
     admin_users: list = []
     expose_dataset_path: bool = False
+    fetch_url_allowlist_ips: list[IpAllowedListEntryT] = []
 
 
 class ToolApp(MinimalToolApp):
@@ -98,6 +103,8 @@ def evaluate_tool(tmpdir: str, working_directory: str, import_store_directory: s
         builds_file_path=job_io.builds_file_path,
         root=tmpdir,
         is_admin_user=lambda _: job_io.user_context.is_admin,
+        # data source and data manager tools hand this to the script that fetches their URL
+        fetch_url_allowlist_ips=parse_allowlist_ips(job_io.file_sources_dict["config"]["fetch_url_allowlist"]),
     )
     with open(os.path.join(import_store_directory, "tool_data_tables.json")) as data_tables_json:
         tdtm = from_dict(json.load(data_tables_json))

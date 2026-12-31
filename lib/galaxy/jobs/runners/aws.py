@@ -393,6 +393,9 @@ class AWSBatchJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         job = job_wrapper.get_job()
         external_id = job.get_job_runner_external_id()
         job_name = self.JOB_NAME_PREFIX + job_wrapper.get_id_tag()
+        if external_id is None:
+            log.debug(f"Job {job_name!r} was not submitted to AWS Batch, nothing to terminate")
+            return
 
         self._batch_client.terminate_job(jobId=external_id, reason="Terminated by Galaxy!")
         msg = "Job {name!r} is terminated"

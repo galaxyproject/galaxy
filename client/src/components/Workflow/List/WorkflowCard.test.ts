@@ -31,7 +31,7 @@ const { server, http } = useServerMock();
 
 const OWNER = "fake_username";
 
-function mountWorkflowCard() {
+function mountWorkflowCard(overrides: Record<string, unknown> = {}) {
     const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
     setActivePinia(pinia);
     useUserStore().currentUser = getFakeRegisteredUser({ username: OWNER });
@@ -41,6 +41,7 @@ function mountWorkflowCard() {
         ...generateRandomWorkflow(OWNER),
         tags: [],
         deleted: false,
+        ...overrides,
     }) as unknown as WorkflowSummary;
     const wrapper = mount(WorkflowCard as object, {
         props: { workflow },
@@ -110,5 +111,13 @@ describe("WorkflowCard", () => {
         expect(mockedUpdateWorkflow).toHaveBeenCalledWith(workflow.id, { tags: ["group=liver"] });
         expect(wrapper.findComponent(StatelessTags).props("modelValue")).toEqual(["group:liver"]);
         expect(wrapper.emitted("refreshList")).toBeUndefined();
+    });
+
+    it("keeps the formatting of the workflow annotation", () => {
+        const { wrapper } = mountWorkflowCard({ annotations: ["Maps <b>paired</b> reads with A &amp; B"] });
+
+        const description = wrapper.find(".g-card-description");
+        expect(description.find("b").text()).toBe("paired");
+        expect(description.text()).toContain("Maps paired reads with A & B");
     });
 });

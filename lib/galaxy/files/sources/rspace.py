@@ -38,6 +38,7 @@ from typing import (
     IO,
 )
 
+from galaxy.files.checked_http import check_server_address
 from galaxy.files.models import (
     AnyRemoteEntry,
     BaseFileSourceConfiguration,
@@ -147,6 +148,10 @@ class RSpaceFilesSource(PyFilesystem2FilesSource[RSpaceFileSourceTemplateConfigu
         """
         if RSpaceGalleryFilesystem is None:
             raise self.required_package_exception
+
+        # The RSpace client resolves the host again when it connects and follows redirects on its own: neither
+        # is checked.
+        check_server_address(context.config.endpoint, self._file_sources_config.fetch_url_allowlist)
 
         # patch the `upload()` method to keep track of the global id of the most recently uploaded file, change the
         # target path and fake the name of the file
