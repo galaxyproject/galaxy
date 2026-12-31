@@ -63,6 +63,7 @@ ADDRESS_FIELDS = (
     "hostid",
     "onezone_domain",
     "drive_api_base",
+    "manifest_url",
 )
 
 

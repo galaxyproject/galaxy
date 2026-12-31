@@ -1,3 +1,4 @@
+import base64
 import ipaddress
 
 import pytest
@@ -18,6 +19,7 @@ REQUIRED_MODULES = {
     "huggingface": "huggingface_hub",
     "azure": "fs.azblob",
     "azureflat": "adlfs",
+    "iiif": "iiif_fsspec",
 }
 
 
@@ -32,6 +34,7 @@ REQUIRED_MODULES = {
         {"type": "elabftw", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
         {"type": "rspace", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
         {"type": "huggingface", "endpoint": f"http://{INTERNAL}"},
+        {"type": "iiif", "manifest_url": f"http://{INTERNAL}/manifest.json"},
     ],
     ids=lambda conf: conf["type"],
 )
@@ -101,3 +104,33 @@ def test_user_template_azure_source_refuses_account_name_that_is_not_one(plugin_
     )
     with pytest.raises(RequestParameterInvalidException, match="storage account name"):
         file_source.list("/")
+
+
+def _iiif_path(resource_url):
+    # iiif-fsspec names a manifest below the root by its URL, base64 encoded without padding
+    token = base64.urlsafe_b64encode(resource_url.encode()).decode().rstrip("=")
+    return f"/manifest-internal--{token}.json"
+
+
+# a IIIF source from the file sources configuration has the scheme iiif
+@pytest.mark.parametrize("scheme", ["gxuserfiles", "iiif"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        _iiif_path(f"http://{INTERNAL}/latest/meta-data"),
+        f"{_iiif_path(f'http://{INTERNAL}/latest/meta-data')}/canvas.jpg",
+        f"/http://{INTERNAL}/manifest.json",
+    ],
+    ids=["manifest", "canvas", "url"],
+)
+def test_iiif_source_refuses_path_that_names_this_servers_network(scheme, path, tmp_path, fake_public_dns):
+    pytest.importorskip(REQUIRED_MODULES["iiif"])
+    # whoever names the path chooses the server, also in a source from the file sources configuration
+    conf = {"type": "iiif", "id": "mine", "manifest_url": "https://iiif.example.org/manifest.json"}
+    if scheme == "gxuserfiles":
+        conf["scheme"] = scheme
+    file_source = configured_file_sources([conf]).get_file_source_path(f"{scheme}://mine/").file_source
+    with pytest.raises(ConfigDoesNotAllowException):
+        file_source.list(path)
+    with pytest.raises(ConfigDoesNotAllowException):
+        file_source.realize_to(path, str(tmp_path / "canvas.jpg"))
