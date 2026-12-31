@@ -192,7 +192,7 @@ def _get_access_info(
 
 
 def _download_s3_file(s3_url: str, target_path: StrPath, headers: Optional[dict] = None) -> None:
-    """Download file from S3 URL directly using s3fs or requests (for signed URLs)."""
+    """Download a public file from an S3 URL with s3fs, or with requests for signed URLs."""
     try:
         # If the URL has query parameters (signed URL), use requests directly
         if "?" in s3_url and ("X-Amz-Algorithm" in s3_url or "Signature" in s3_url):
@@ -205,40 +205,21 @@ def _download_s3_file(s3_url: str, target_path: StrPath, headers: Optional[dict]
                     f.write(chunk)
             return
 
-        # For raw S3 URLs, try s3fs with different access patterns
+        # The server that answered the DRS request names the bucket and key, so the object is read
+        # anonymously, never with the credentials of this process.
         log.debug(f"Using s3fs for S3 URL: {s3_url}")
         import s3fs
 
         s3_path = s3_url[5:]  # Remove 's3://' prefix
-
-        # Try different S3 access methods in order of preference
-        access_methods = [
-            ("anonymous", lambda: s3fs.S3FileSystem(anon=True)),
-            ("authenticated", lambda: s3fs.S3FileSystem()),
-            ("requester_pays", lambda: s3fs.S3FileSystem(requester_pays=True)),
-        ]
-
-        last_error = None
-        for method_name, fs_factory in access_methods:
-            try:
-                fs = fs_factory()
-                with fs.open(s3_path, "rb") as s3_file:
-                    with open(target_path, "wb") as local_file:
-                        while True:
-                            chunk = s3_file.read(CHUNK_SIZE)
-                            if not chunk:
-                                break
-                            local_file.write(chunk)
-                log.debug(f"S3 download successful using {method_name} access")
-                return
-            except Exception as e:
-                log.debug(f"S3 {method_name} access failed: {e}")
-                last_error = e
-                continue
-
-        # If all methods failed, raise the last error
-        if last_error:
-            raise last_error
+        fs = s3fs.S3FileSystem(anon=True)
+        with fs.open(s3_path, "rb") as s3_file:
+            with open(target_path, "wb") as local_file:
+                while True:
+                    chunk = s3_file.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    local_file.write(chunk)
+        log.debug("S3 download successful using anonymous access")
 
     except ImportError as e:
         raise ImportError("s3fs package is required for S3 URL support") from e
@@ -479,7 +460,8 @@ def fetch_drs_to_file(
                 }
                 opts.extra_props = PartialFilesSourceProperties(**extra_props)
 
-            # Handle S3 URLs directly using s3fs instead of going through file sources
+            # Public S3 objects are read directly with s3fs. An object that needs credentials is left
+            # to the file sources below, so only an S3 source that is configured for it can read it.
             if access_url.startswith("s3://"):
                 try:
                     log.debug(f"Handling S3 URL directly: {access_url}")
@@ -487,8 +469,7 @@ def fetch_drs_to_file(
                     downloaded = True
                     break
                 except Exception as e:
-                    log.debug(f"Failed to fetch via {access_method['type']} access method: {e}")
-                    continue
+                    log.debug(f"Anonymous access to {access_url} failed, trying the configured file sources: {e}")
 
             file_sources = ensure_file_sources(user_context.file_sources if user_context else None)
             try:

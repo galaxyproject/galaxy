@@ -338,6 +338,46 @@ def test_file_source_drs_s3(_validate_non_local):
     )
 
 
+def _refusing_s3_filesystem(**kwargs):
+    """Stand in for ``s3fs.S3FileSystem``: the object cannot be read with the access asked for."""
+    filesystem = mock.Mock()
+    filesystem.open.side_effect = PermissionError("Access Denied")
+    return filesystem
+
+
+def _mock_drs_object_with_s3_access_url(object_id: str) -> str:
+    object_url = f"https://drs.example.org/ga4gh/drs/v1/objects/{object_id}"
+    responses.get(
+        object_url,
+        json={"access_methods": [{"type": "s3", "access_url": {"url": "s3://private-bucket/data/file.txt"}}]},
+    )
+    return f"drs://drs.example.org/{object_id}"
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_drs_s3_access_url_is_only_read_anonymously(tmp_path):
+    drs_uri = _mock_drs_object_with_s3_access_url("314170")
+    with mock.patch("s3fs.S3FileSystem", side_effect=_refusing_s3_filesystem) as s3_filesystem:
+        with pytest.raises(NotImplementedError):
+            fetch_drs_to_file(drs_uri, tmp_path / "out", user_context=None)
+    assert s3_filesystem.call_args_list == [mock.call(anon=True)]
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_drs_s3_access_url_that_needs_credentials_goes_to_configured_file_sources(tmp_path):
+    drs_uri = _mock_drs_object_with_s3_access_url("314171")
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+    user_context = user_context_fixture(file_sources=file_sources)
+    with mock.patch("s3fs.S3FileSystem", side_effect=_refusing_s3_filesystem):
+        with mock.patch("galaxy.files.sources.util.stream_url_to_file") as stream_url_to_file:
+            fetch_drs_to_file(drs_uri, tmp_path / "out", user_context=user_context)
+    assert stream_url_to_file.call_args.args == ("s3://private-bucket/data/file.txt",)
+    assert stream_url_to_file.call_args.kwargs["file_sources"] is file_sources
+
+
 @pytest.mark.usefixtures("fake_public_dns")
 @responses.activate
 def test_file_source_drs_attach_oidc_token():
