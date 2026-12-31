@@ -5,6 +5,7 @@ import { computed } from "vue";
 import { hasDetails } from "@/api";
 import { STATES } from "@/components/History/Content/model/states";
 import { useDatasetStore } from "@/stores/datasetStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 import type { ItemUrls } from ".";
 
@@ -32,6 +33,8 @@ const emit = defineEmits<{
 
 const result = computed(() => datasetStore.getDataset(props.id));
 const isLoading = computed(() => datasetStore.isLoadingDataset(props.id));
+
+const sanitizedPeek = computed(() => sanitizePeek(result.value && hasDetails(result.value) ? result.value.peek : null));
 
 const stateText = computed(() => result.value && STATES[result.value.state] && STATES[result.value.state].text);
 
@@ -67,7 +70,7 @@ function toggleHighlights() {
                     :show-highlight="showHighlight"
                     :item-urls="itemUrls"
                     @toggleHighlights="toggleHighlights" />
-                <pre v-if="result.peek" class="dataset-peek p-1" v-html="result.peek" />
+                <pre v-if="result.peek" class="dataset-peek p-1" v-html="sanitizedPeek" />
             </div>
         </div>
         <div v-else class="dataset">

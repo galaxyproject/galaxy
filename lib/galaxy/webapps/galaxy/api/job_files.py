@@ -189,6 +189,7 @@ class JobFilesAPIController(BaseGalaxyAPIController):
                 error_message = f"Job files action requires a valid '{key}'."
                 raise exceptions.ObjectAttributeMissingException(error_message)
 
+        trans.app.config.check_job_keys_allowed()
         job_id = trans.security.decode_id(encoded_job_id)
         job_key = trans.security.encode_id(job_id, kind="jobs_files")
         if not util.safe_str_cmp(str(kwargs["job_key"]), job_key):

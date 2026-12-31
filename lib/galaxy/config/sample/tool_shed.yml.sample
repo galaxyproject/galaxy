@@ -186,18 +186,28 @@ tool_shed:
   #email_from: null
 
   # If your SMTP server requires a username and password, you can
-  # provide them here (password in cleartext here, but if your server
-  # supports STARTTLS it will be sent over the network encrypted).
+  # provide them here (password in cleartext here, but it is only sent
+  # over the network encrypted, using STARTTLS or smtp_ssl).
   #smtp_username: null
 
   # If your SMTP server requires a username and password, you can
-  # provide them here (password in cleartext here, but if your server
-  # supports STARTTLS it will be sent over the network encrypted).
+  # provide them here (password in cleartext here, but it is only sent
+  # over the network encrypted, using STARTTLS or smtp_ssl).
   #smtp_password: null
 
   # If your SMTP server requires SSL from the beginning of the
   # connection
   #smtp_ssl: false
+
+  # Verify the certificate of the SMTP server when smtp_ssl is set, or
+  # when smtp_username and smtp_password are sent after STARTTLS. Set
+  # this to false only if the certificate of your SMTP server cannot be
+  # verified, for instance because it is self-signed. A certificate
+  # signed by your own certificate authority is verified if the
+  # SSL_CERT_FILE environment variable points to that authority's
+  # certificate. The certificate is never verified for a server on
+  # localhost, or for STARTTLS without smtp_username and smtp_password.
+  #smtp_verify_certificate: true
 
   # The URL linked by the "Support" link in the "Help" menu.
   #support_url: https://galaxyproject.org/support/

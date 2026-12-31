@@ -8,6 +8,7 @@ import { fetchDatasetDetails } from "@/api/datasets";
 import type { JobDetails } from "@/api/jobs";
 import { useConfig } from "@/composables/config";
 import { useUserStore } from "@/stores/userStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 import { errorMessageAsString } from "@/utils/simple-error";
 import { stateIsTerminal } from "@/utils/utils";
 
@@ -39,6 +40,8 @@ const dataset = ref<HDADetailed | null>(null);
 const jobLoadingError = ref<string | null>(null);
 const datasetLoadingError = ref<string | null>(null);
 const loading = computed(() => !dataset.value && !datasetLoadingError.value);
+
+const sanitizedPeek = computed(() => sanitizePeek(dataset.value?.peek));
 
 async function getDatasetDetails() {
     try {
@@ -125,7 +128,7 @@ onUnmounted(() => {
                 <div v-if="dataset.peek">
                     <Heading id="dataset-peek-heading" h2 separator inline size="md"> Dataset Peek </Heading>
 
-                    <div class="dataset-peek" v-html="dataset.peek" />
+                    <div class="dataset-peek" v-html="sanitizedPeek" />
                 </div>
             </div>
 
