@@ -2693,13 +2693,16 @@ dependencies = [
 test = [
     { name = "mock-ssh-server" },
     { name = "pkce" },
+    { name = "pyftpdlib" },
     { name = "pykube-ng" },
     { name = "pykwalify" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "pytest-httpserver" },
     { name = "pytest-mock" },
     { name = "responses" },
     { name = "testfixtures" },
+    { name = "werkzeug" },
 ]
 
 [package.metadata]
@@ -2743,12 +2746,14 @@ requires-dist = [
     { name = "pulsar-galaxy-lib", specifier = ">=0.16.7" },
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.99.0" },
+    { name = "pyftpdlib", marker = "extra == 'test'" },
     { name = "pyjwt" },
     { name = "pykube-ng", marker = "extra == 'test'", specifier = "==23.6.0" },
     { name = "pykwalify", marker = "extra == 'test'" },
     { name = "pysam", specifier = ">=0.21" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pytest-asyncio", marker = "extra == 'test'" },
+    { name = "pytest-httpserver", marker = "extra == 'test'" },
     { name = "pytest-mock", marker = "extra == 'test'" },
     { name = "python-slugify" },
     { name = "pyyaml" },
@@ -2764,6 +2769,7 @@ requires-dist = [
     { name = "typing-extensions" },
     { name = "tzdata" },
     { name = "webob", specifier = ">=1.8.9" },
+    { name = "werkzeug", marker = "extra == 'test'" },
     { name = "whoosh" },
 ]
 provides-extras = ["test"]
@@ -2933,15 +2939,18 @@ dependencies = [
 
 [package.optional-dependencies]
 test = [
+    { name = "cryptography" },
     { name = "gcsfs" },
     { name = "pyftpdlib" },
     { name = "pytest" },
+    { name = "pytest-httpserver" },
     { name = "responses" },
     { name = "s3fs" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", marker = "extra == 'test'" },
     { name = "fs" },
     { name = "fsspec" },
     { name = "galaxy-util", extras = ["config-template", "template"], editable = "packages/util" },
@@ -2950,6 +2959,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pyftpdlib", marker = "extra == 'test'" },
     { name = "pytest", marker = "extra == 'test'" },
+    { name = "pytest-httpserver", marker = "extra == 'test'" },
     { name = "responses", marker = "extra == 'test'" },
     { name = "s3fs", marker = "extra == 'test'", specifier = ">=2023.1.0" },
     { name = "typing-extensions" },
@@ -3600,6 +3610,7 @@ template = [
     { name = "future" },
 ]
 test = [
+    { name = "cryptography" },
     { name = "pytest" },
     { name = "pytest-httpserver" },
     { name = "responses" },
@@ -3611,6 +3622,7 @@ test = [
 requires-dist = [
     { name = "bleach" },
     { name = "boltons" },
+    { name = "cryptography", marker = "extra == 'test'" },
     { name = "ct3", marker = "extra == 'template'", specifier = ">=3.3.3" },
     { name = "dictobj", marker = "extra == 'jstree'" },
     { name = "docutils", specifier = "!=0.17,!=0.17.1" },
@@ -3679,6 +3691,7 @@ dependencies = [
 
 [package.optional-dependencies]
 test = [
+    { name = "cryptography" },
     { name = "httpx" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -3689,6 +3702,7 @@ requires-dist = [
     { name = "a2wsgi" },
     { name = "apispec" },
     { name = "babel" },
+    { name = "cryptography", marker = "extra == 'test'" },
     { name = "ct3", specifier = ">=3.3.3" },
     { name = "fastapi", specifier = ">=0.137.2" },
     { name = "fastmcp", specifier = ">=4.0.0" },

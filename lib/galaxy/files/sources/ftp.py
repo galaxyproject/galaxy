@@ -6,6 +6,7 @@ except ImportError:
     FTPFS = None  # type: ignore[misc,assignment]
 
 
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
     BaseFileSourceTemplateConfiguration,
@@ -64,6 +65,12 @@ class FtpFilesSource(PyFilesystem2FilesSource[FTPFileSourceTemplateConfiguration
             proxy=config.proxy,
         )
         return fs.opendir(config.root) if config.root else fs
+
+    def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[FTPFileSourceConfiguration]) -> None:
+        # an FTP client given an empty host connects to localhost
+        if self._from_user_template and not context.config.host.strip():
+            raise RequestParameterInvalidException(f"{self.label} needs the host name of an FTP server.")
+        super()._refuse_private_addresses(context)
 
     def _realize_to(
         self, source_path: str, native_path: str, context: FilesSourceRuntimeContext[FTPFileSourceConfiguration]

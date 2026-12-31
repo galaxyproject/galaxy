@@ -64,6 +64,12 @@ log = get_logger(__name__)
 DEFAULT_SCHEDULER_ID = "default"  # well actually this should be called DEFAULT_DEFAULT_SCHEDULER_ID...
 DEFAULT_SCHEDULER_PLUGIN_TYPE = "core"
 DEFAULT_SCHEDULER_BACKFILL_SECONDS = int(os.getenv("GALAXY_SCHEDULER_BACKFILL_SECONDS", 300))
+# A scheduling attempt that raises is tried again. The delay before the next attempt starts at
+# FAILED_ATTEMPT_DELAY_SECONDS and doubles with every attempt that fails in a row. The invocation
+# is failed when MAX_FAILED_SCHEDULING_ATTEMPTS attempts failed in a row, a few seconds after the
+# first one. That is enough for a deadlock or a statement timeout to pass.
+MAX_FAILED_SCHEDULING_ATTEMPTS = 3
+FAILED_ATTEMPT_DELAY_SECONDS = 1.0
 
 EXCEPTION_MESSAGE_SHUTDOWN = "Exception raised while attempting to shutdown workflow scheduler."
 EXCEPTION_MESSAGE_NO_SCHEDULERS = "Failed to defined workflow schedulers - no workflow schedulers defined."
@@ -332,6 +338,11 @@ class InvocationUpdateSnapshot(NamedTuple):
     pending: SchedulingDependencies | None = None
 
 
+class FailedSchedulingAttempts(NamedTuple):
+    attempts: int
+    retry_time: datetime
+
+
 class WorkflowRequestMonitor(Monitors):
     def __init__(self, app: "MinimalManagerApp", workflow_scheduling_manager: WorkflowSchedulingManager) -> None:
         self.app = app
@@ -341,6 +352,7 @@ class WorkflowRequestMonitor(Monitors):
         )
         self.invocation_grabber = None
         self.update_time_tracking_dict: dict[int, InvocationUpdateSnapshot] = {}
+        self.failed_attempts: dict[int, FailedSchedulingAttempts] = {}
         backfill_seconds = (
             min(app.config.maximum_workflow_invocation_duration, DEFAULT_SCHEDULER_BACKFILL_SECONDS)
             if app.config.maximum_workflow_invocation_duration > 0
@@ -578,11 +590,41 @@ class WorkflowRequestMonitor(Monitors):
                     workflow_invocation.mark_cancelled()
                     session.commit()
                     self.update_time_tracking_dict.pop(invocation_id, None)
+                    self.failed_attempts.pop(invocation_id, None)
+                    # An invocation this one is a subworkflow invocation of has to find out.
+                    parent_invocation = workflow_invocation.get_parent_invocation()
+                    while parent_invocation is not None:
+                        self.update_time_tracking_dict.pop(parent_invocation.id, None)
+                        parent_invocation = parent_invocation.get_parent_invocation()
                     return False
 
                 if not workflow_invocation or not workflow_invocation.active:
                     self.update_time_tracking_dict.pop(invocation_id, None)
+                    self.failed_attempts.pop(invocation_id, None)
                     return False
+
+                failed_attempts = self.failed_attempts.get(invocation_id)
+                if failed_attempts and now() < failed_attempts.retry_time:
+                    return False
+
+                parent_invocation = workflow_invocation.get_parent_invocation()
+                if parent_invocation is not None:
+                    states = model.WorkflowInvocation.states
+                    if parent_invocation.state == states.FAILED:
+                        # The parent is not going to schedule the steps that are left. It fails its
+                        # subworkflow invocations when it fails, unless an earlier version of
+                        # Galaxy failed it.
+                        parent_invocation.fail_subworkflow_invocations()
+                        session.commit()
+                        return False
+                    if parent_invocation.state not in (states.SCHEDULED, states.COMPLETED):
+                        # A subworkflow invocation is scheduled by the subworkflow step of its
+                        # parent. Only the parent knows how the subworkflow is mapped over and
+                        # whether it is skipped.
+                        return False
+                    # The parent finished scheduling and left steps in this subworkflow invocation.
+                    # It was started by a version of Galaxy that scheduled subworkflow invocations
+                    # on their own as well, so finish it that way.
 
                 # This ensures we're only ever working on the 'first' active
                 # workflow invocation in a given history, to force sequential
@@ -596,17 +638,48 @@ class WorkflowRequestMonitor(Monitors):
                 snapshot = self.invocation_update_snapshot(workflow_invocation)
                 if self.ready_to_schedule_more(workflow_invocation, snapshot):
                     pending = workflow_scheduler.schedule(workflow_invocation)
+                    self.failed_attempts.pop(invocation_id, None)
                     self._log_untracked_delays(invocation_id, pending)
                     self.update_time_tracking_dict[invocation_id] = snapshot._replace(pending=pending)
                     log.debug("Workflow invocation [%s] scheduled", invocation_id)
+                # A workflow was obtained and scheduled...
+                return True
             except Exception:
                 self.update_time_tracking_dict.pop(invocation_id, None)
-                # TODO: eventually fail this - or fail it right away?
                 log.exception("Exception raised while attempting to schedule workflow request.")
-                return False
 
-        # A workflow was obtained and scheduled...
-        return True
+        # The session of the failed attempt is closed, it may not be usable after a database error.
+        self.__record_failed_attempt(invocation_id)
+        return False
+
+    def __record_failed_attempt(self, invocation_id: int) -> None:
+        previous = self.failed_attempts.get(invocation_id)
+        count = previous.attempts + 1 if previous else 1
+        if count < MAX_FAILED_SCHEDULING_ATTEMPTS:
+            delay = timedelta(seconds=FAILED_ATTEMPT_DELAY_SECONDS * 2 ** (count - 1))
+            self.failed_attempts[invocation_id] = FailedSchedulingAttempts(attempts=count, retry_time=now() + delay)
+            return
+        self.failed_attempts.pop(invocation_id, None)
+        try:
+            with self.app.model.context() as session:
+                workflow_invocation = session.get(model.WorkflowInvocation, invocation_id)
+                # A cancelling invocation is left for the next attempt to cancel.
+                if workflow_invocation and workflow_invocation.active:
+                    log.error(
+                        "Failing workflow invocation [%s] after %s scheduling attempts that failed in a row.",
+                        invocation_id,
+                        count,
+                    )
+                    workflow_invocation.fail()
+                    workflow_invocation.add_message(
+                        InvocationUnexpectedFailure(
+                            reason=FailureReason.unexpected_failure,
+                            details=f"Scheduling the workflow invocation failed {count} times in a row.",
+                        )
+                    )
+                    session.commit()
+        except Exception:
+            log.exception("Failed to mark workflow invocation [%s] as failed.", invocation_id)
 
     def _log_untracked_delays(self, invocation_id: int, pending: SchedulingDependencies) -> None:
         if not pending.untracked:

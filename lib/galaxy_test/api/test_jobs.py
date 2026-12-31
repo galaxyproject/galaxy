@@ -13,6 +13,7 @@ from galaxy.util.unittest_utils import transient_failure
 from galaxy_test.api.test_tools import TestsTools
 from galaxy_test.base.api_asserts import assert_status_code_is_ok
 from galaxy_test.base.decorators import (
+    requires_admin,
     requires_new_history,
     requires_new_user,
 )
@@ -1521,6 +1522,34 @@ steps:
         empty_search_response = self._post("jobs/search", data=search_payload, json=True)
         self._assert_status_code_is(empty_search_response, 200)
         assert len(empty_search_response.json()) == 0
+
+    @requires_admin
+    @requires_new_history
+    @skip_without_tool("cat_data_and_sleep")
+    def test_cancel_and_resume_job_requires_ownership(self, history_id):
+        dataset_id = self.__history_with_ok_dataset(history_id)
+        payload = self.dataset_populator.run_tool_payload(
+            tool_id="cat_data_and_sleep",
+            inputs={"sleep_time": 60, "input1": {"src": "hda", "id": dataset_id}},
+            history_id=history_id,
+        )
+        run_response = self._post("tools", data=payload).json()
+        job_id = run_response["jobs"][0]["id"]
+        # The data of new users is private by default, so make the output public.
+        self.dataset_populator.make_dataset_public(history_id, run_response["outputs"][0]["id"])
+        with self._different_user():
+            # The outputs are public, so another user can view the job ...
+            self._assert_status_code_is(self._get(f"jobs/{job_id}"), 200)
+            # ... but cannot cancel or resume it.
+            self._assert_status_code_is(self._delete(f"jobs/{job_id}"), 403)
+            self._assert_status_code_is(self._put(f"jobs/{job_id}/resume"), 403)
+        with self._different_user(anon=True):
+            self._assert_status_code_is(self._delete(f"jobs/{job_id}"), 403)
+            self._assert_status_code_is(self._put(f"jobs/{job_id}/resume"), 403)
+        assert self.dataset_populator.get_job_details(job_id).json()["state"] not in ("deleted", "deleting")
+        delete_job_response = self._delete(f"jobs/{job_id}")
+        self._assert_status_code_is(delete_job_response, 200)
+        assert delete_job_response.json() is True
 
     @requires_new_history
     @transient_failure(issue=21242, potentially_fixed=True)

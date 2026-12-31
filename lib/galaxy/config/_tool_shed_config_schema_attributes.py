@@ -50,6 +50,7 @@ class ToolShedAppConfigurationAttributes:
     smtp_username: str | None
     smtp_password: str | None
     smtp_ssl: bool
+    smtp_verify_certificate: bool
     support_url: str
     mailing_join_addr: str
     ga4gh_service_id: str | None

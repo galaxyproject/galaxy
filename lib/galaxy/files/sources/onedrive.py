@@ -16,6 +16,7 @@ from galaxy.exceptions import (
     MessageException,
     RequestParameterInvalidException,
 )
+from galaxy.files.checked_http import checked_request
 from galaxy.files.models import (
     AnyRemoteEntry,
     BaseFileSourceConfiguration,
@@ -101,7 +102,15 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
         **kwargs,
     ) -> requests.Response:
         try:
-            response = requests.request(method, url, headers=self._headers(context.config), timeout=timeout, **kwargs)
+            # drive_api_base is part of the configuration, so the address is checked like that of any other server.
+            response = checked_request(
+                method,
+                url,
+                self._file_sources_config.fetch_url_allowlist,
+                headers=self._headers(context.config),
+                timeout=timeout,
+                **kwargs,
+            )
         except requests.exceptions.RequestException as exc:
             raise MessageException(f"Error connecting to OneDrive. Reason: {exc}") from exc
 

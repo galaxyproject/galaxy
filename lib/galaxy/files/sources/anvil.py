@@ -3,6 +3,7 @@ try:
 except ImportError:
     AnVILFS = None
 
+from galaxy.files.checked_http import check_server_address
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
     BaseFileSourceTemplateConfiguration,
@@ -41,6 +42,11 @@ class AnVILFilesSource(PyFilesystem2FilesSource[AnVILFileSourceTemplateConfigura
             raise self.required_package_exception
 
         config = context.config
+        for url in (config.api_url, config.drs_url):
+            if url:
+                # Covers the address as configured: the client resolves the host again when it connects,
+                # and the redirects it follows are not checked.
+                check_server_address(url, self._file_sources_config.fetch_url_allowlist)
         handle = AnVILFS(
             namespace=config.namespace,
             workspace=config.workspace,

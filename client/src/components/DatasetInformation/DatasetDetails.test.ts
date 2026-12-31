@@ -104,7 +104,7 @@ describe("DatasetDetails", () => {
         vi.mocked(sanitizeHtml).mockImplementation((html) => `<span class="sanitized">${html}</span>`);
         const wrapper = await mountDatasetDetails();
 
-        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "peek");
         expect(wrapper.find(".dataset-peek .sanitized td").text()).toBe("col1");
     });
 

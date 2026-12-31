@@ -102,4 +102,16 @@ describe("DetailsLayout", () => {
 
         expect(wrapper.emitted("save")).toBeUndefined();
     });
+
+    it("shows a summarized annotation as text", () => {
+        const annotation = 'Reads <b onclick="alert(1)">trimmed</b> with default settings';
+        const wrapper = mount(DetailsLayout, {
+            localVue,
+            pinia: createPinia(),
+            propsData: { name: "history name", annotation, summarized: "both" },
+        });
+        const annotationDisplay = wrapper.find("[data-description='annotation value']");
+        expect(annotationDisplay.find("b").exists()).toBe(false);
+        expect(annotationDisplay.text()).toBe(annotation);
+    });
 });

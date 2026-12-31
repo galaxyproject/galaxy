@@ -100,14 +100,23 @@ class UsersService(ServiceBase):
     def get_or_create_api_key(self, trans: ProvidesUserContext, user_id: int) -> str:
         """Returns the current API key (as plain string) or creates a new one."""
         user = self.get_user(trans, user_id)
+        self._check_may_obtain_api_key(trans, user)
         return self.api_key_manager.get_or_create_api_key(user)
 
     def create_api_key(self, trans: ProvidesUserContext, user_id: int) -> APIKeyModel:
         """Creates a new API key for the given user"""
         user = self.get_user(trans, user_id)
+        self._check_may_obtain_api_key(trans, user)
         api_key = self.api_key_manager.create_api_key(user)
         result = APIKeyModel.model_construct(key=api_key.key, create_time=api_key.create_time)
         return result
+
+    def _check_may_obtain_api_key(self, trans: ProvidesUserContext, user: User) -> None:
+        """Admins may create a key for any account, e.g. one they manage before it is activated."""
+        if not trans.user_is_admin and not self.user_manager.may_obtain_api_key(user):
+            raise glx_exceptions.InsufficientPermissionsException(
+                "Activate your account with the link sent to your email address to obtain an API key."
+            )
 
     def delete_api_key(self, trans: ProvidesUserContext, user_id: int) -> None:
         """Deletes a particular API key"""

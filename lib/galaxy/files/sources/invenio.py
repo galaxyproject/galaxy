@@ -407,7 +407,7 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         }
 
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.records_url, json=create_record_request, headers=headers)
+        response = self._request("POST", self.records_url, json=create_record_request, headers=headers)
         self._ensure_response_has_expected_status_code(response, 201)
         record = response.json()
         record["title"] = self._get_record_title(record)
@@ -454,7 +454,7 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         headers = self._get_request_headers(context, auth_required=True)
 
         # Add file metadata entry
-        response = requests.post(upload_file_url, json=[{"key": filename}], headers=headers)
+        response = self._request("POST", upload_file_url, json=[{"key": filename}], headers=headers)
         self._ensure_response_has_expected_status_code(response, 201)
 
         # Upload file content
@@ -463,11 +463,11 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         upload_file_content_url = file_entry["links"]["content"]
         commit_file_upload_url = file_entry["links"]["commit"]
         with open(file_path, "rb") as file:
-            response = requests.put(upload_file_content_url, data=file, headers=headers)
+            response = self._request("PUT", upload_file_content_url, data=file, headers=headers)
             self._ensure_response_has_expected_status_code(response, 200)
 
         # Commit file upload
-        response = requests.post(commit_file_upload_url, headers=headers)
+        response = self._request("POST", commit_file_upload_url, headers=headers)
         self._ensure_response_has_expected_status_code(response, 200)
 
     def _upload_file_multipart(
@@ -507,7 +507,7 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
                 "part_size": part_size,
             },
         }
-        response = requests.post(upload_file_url, json=[file_metadata], headers=headers)
+        response = self._request("POST", upload_file_url, json=[file_metadata], headers=headers)
         self._ensure_response_has_expected_status_code(response, 201)
 
         # Get part upload URLs from response
@@ -524,7 +524,7 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         # Sort part links by part number to ensure correct ordering
         part_links = sorted(part_links, key=lambda p: p.get("part", 0))
         self._upload_parts(file_path, file_size, part_size, part_links, headers)
-        response = requests.post(commit_url, json={}, headers=headers)
+        response = self._request("POST", commit_url, json={}, headers=headers)
         self._ensure_response_has_expected_status_code(response, 200)
         log.info(f"Multipart upload completed for '{filename}'")
 
@@ -593,7 +593,8 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         with open(file_path, "rb") as f:
             f.seek(start_byte)
             reader = _LimitedFileReader(f, part_content_length)
-            response = requests.put(part_url, data=reader, headers=part_headers)
+            # The repository names the URL of each part, on its own server or on its object storage.
+            response = self._request("PUT", part_url, data=reader, headers=part_headers)
             self._ensure_response_has_expected_status_code(response, 200)
 
     def download_file_from_container(
@@ -609,8 +610,8 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
             # pass the token as a header only when using the API
             headers = self._get_request_headers(context)
         try:
-            with requests.get(
-                download_file_content_url, headers=headers, stream=True, timeout=DEFAULT_SOCKET_TIMEOUT
+            with self._request(
+                "GET", download_file_content_url, headers=headers, stream=True, timeout=DEFAULT_SOCKET_TIMEOUT
             ) as response:
                 response.raise_for_status()
                 with open(file_path, "wb") as f:
@@ -653,13 +654,13 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
     def _is_draft_record(self, record_id: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]):
         request_url = self._get_draft_record_url(record_id)
         headers = self._get_request_headers(context)
-        response = requests.head(request_url, headers=headers)
+        response = self._request("HEAD", request_url, headers=headers, allow_redirects=False)
         return response.status_code == 200
 
     def _is_published_record(self, record_id: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]):
         request_url = self._get_record_url(record_id)
         headers = self._get_request_headers(context)
-        response = requests.head(request_url, headers=headers)
+        response = self._request("HEAD", request_url, headers=headers, allow_redirects=False)
         return response.status_code == 200
 
     def _is_record_content_restricted(
@@ -778,7 +779,7 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         auth_required: bool = False,
     ) -> dict:
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(request_url, params=params, headers=headers)
+        response = self._request("GET", request_url, params=params, headers=headers)
         self._ensure_response_has_expected_status_code(response, 200)
         return response.json()
 

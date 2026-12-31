@@ -108,7 +108,7 @@ def get_session(
     if galaxysession:
         session_key = security.decode_guid(galaxysession)
         if session_key:
-            return session_manager.get_session_from_session_key(session_key)
+            return session_manager.get_api_session(session_key)
         # TODO: What should we do if there is no session? Since this is the API, maybe nothing is the right choice?
     return None
 

@@ -8,6 +8,7 @@ from typing import (
 )
 
 from boltons.iterutils import get_path
+from sqlalchemy.exc import DBAPIError
 from typing_extensions import Protocol
 
 from galaxy import model
@@ -119,6 +120,12 @@ def __invoke(
         workflow_invocation.fail()
         failure = InvocationUnexpectedFailure(reason=FailureReason.unexpected_failure, details=str(e))
         workflow_invocation.add_message(failure)
+    except DBAPIError:
+        # The database rejected a statement, as it does for a deadlock or a statement timeout. That
+        # fails the scheduling attempt, not the invocation: the scheduling manager tries it again.
+        # A failed flush leaves the session unusable, so the invocation cannot be marked as failed
+        # with it. Tool execution rolls the session back when the handler assignment fails.
+        raise
     except Exception:
         # Could potentially be large and/or contain raw ids or other secrets, don't add details
         log.exception("Failed to execute scheduled workflow.")
@@ -212,6 +219,8 @@ class WorkflowInvoker:
                 replacement_dict=workflow_run_config.replacement_dict,
             )
         self.progress = progress
+        # Whether the last call of invoke left steps that another scheduling iteration has to visit.
+        self.has_unscheduled_steps = False
 
     def invoke(self) -> dict[int, Any]:
         workflow_invocation = self.workflow_invocation
@@ -222,8 +231,11 @@ class WorkflowInvoker:
                 f"Workflow invocation [{workflow_invocation.id}] exceeded maximum number of seconds allowed for scheduling [{maximum_duration}], failing."
             )
             workflow_invocation.set_state(model.WorkflowInvocation.states.FAILED)
+            workflow_invocation.fail_subworkflow_invocations()
             # All jobs ran successfully, so we can save now
             self.trans.sa_session.add(workflow_invocation)
+            # A parent that invoked this as a subworkflow must not finish scheduling without it.
+            self.has_unscheduled_steps = True
 
             # Not flushing in here, because web controller may create multiple
             # invocations.
@@ -285,6 +297,9 @@ class WorkflowInvoker:
                 step_delayed = delayed_steps = True
                 self.progress.mark_step_outputs_delayed(step, why=de.why)
                 self.progress.record_delay(de)
+            except modules.CancelWorkflowEvaluation:
+                # Not a failure to schedule the step.
+                raise
             except Exception as e:
                 log_function = log.error
                 failure_details = []
@@ -333,7 +348,10 @@ class WorkflowInvoker:
             if not step_delayed:
                 log.debug(f"Workflow step {step.id} of invocation {workflow_invocation.id} invoked {step_timer}")
 
-        if delayed_steps or max_jobs_per_iteration_reached:
+        self.has_unscheduled_steps = (
+            delayed_steps or max_jobs_per_iteration_reached or self.progress.has_unscheduled_subworkflow
+        )
+        if self.has_unscheduled_steps:
             state = model.WorkflowInvocation.states.READY
         else:
             state = model.WorkflowInvocation.states.SCHEDULED
@@ -430,6 +448,7 @@ class WorkflowProgress:
         replacement_dict: dict[str, str] | None = None,
         subworkflow_collection_info=None,
         when_values=None,
+        parent_progress: Optional["WorkflowProgress"] = None,
     ) -> None:
         self.outputs: dict[int, Any] = {}
         self.tracked_dependencies: set[SchedulingDependency] = set()
@@ -440,7 +459,12 @@ class WorkflowProgress:
         self.inputs_by_step_id = inputs_by_step_id
         self.param_map = param_map
         self.jobs_per_scheduling_iteration = jobs_per_scheduling_iteration
-        self.jobs_scheduled_this_iteration = 0
+        # A subworkflow is scheduled as part of the scheduling iteration of its parent, so it
+        # starts from the jobs that iteration has created and adds its own to the parent's count.
+        self.parent_progress = parent_progress
+        self.jobs_scheduled_this_iteration: int = (
+            parent_progress.jobs_scheduled_this_iteration if parent_progress else 0
+        )
         self.copy_inputs_to_history = copy_inputs_to_history
         self.use_cached_job = use_cached_job
         self.replacement_dict = replacement_dict or {}
@@ -448,6 +472,10 @@ class WorkflowProgress:
         self.subworkflow_collection_info = subworkflow_collection_info
         self.subworkflow_structure = subworkflow_collection_info.structure if subworkflow_collection_info else None
         self.when_values = when_values
+        # Set by a subworkflow step whose subworkflow invocation has steps left to schedule. The
+        # scheduler does not schedule a subworkflow invocation on its own, so this invocation has
+        # to stay ready and invoke the subworkflow again.
+        self.has_unscheduled_subworkflow = False
 
     @property
     def maximum_jobs_to_schedule_or_none(self) -> int | None:
@@ -458,6 +486,8 @@ class WorkflowProgress:
 
     def record_executed_job_count(self, job_count: int) -> None:
         self.jobs_scheduled_this_iteration += job_count
+        if self.parent_progress:
+            self.parent_progress.record_executed_job_count(job_count)
 
     def remaining_steps(
         self,
@@ -487,6 +517,11 @@ class WorkflowProgress:
             invocation_step = step_invocations_by_id.get(step_id, None)
             if invocation_step and invocation_step.state == "scheduled":
                 self._recover_mapping(invocation_step)
+                if step.type == "subworkflow" and self._subworkflow_invocation(step).active:
+                    # A subworkflow step is scheduled when the outputs of its subworkflow are known.
+                    # The subworkflow can have steps left that these outputs do not depend on, and
+                    # they are scheduled by invoking the subworkflow from this step again.
+                    remaining_steps.append((step, invocation_step))
             else:
                 remaining_steps.append((step, invocation_step))
         return remaining_steps
@@ -869,10 +904,12 @@ class WorkflowProgress:
             subworkflow_inputs,
             self.module_injector,
             param_map=param_map,
+            jobs_per_scheduling_iteration=self.jobs_per_scheduling_iteration,
             use_cached_job=self.use_cached_job,
             replacement_dict=self.replacement_dict,
             subworkflow_collection_info=subworkflow_collection_info,
             when_values=when_values,
+            parent_progress=self,
         )
 
     def raw_to_galaxy(self, value: dict):

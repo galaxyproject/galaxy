@@ -5,7 +5,7 @@
         >
         <GAlert v-if="!!error" variant="danger" show>Error: {{ error }}</GAlert>
         <pre v-if="miscInfo"><code>{{ miscInfo }}</code></pre>
-        <pre v-if="peek"><code v-sanitize-html="peek" /></pre>
+        <pre v-if="peek"><code v-sanitize-html:peek="peek" /></pre>
         <div v-if="node && node.elements && node.elements.length" :class="{ 'ml-3': !skipHead }">
             <CollectionNode v-for="child in node.elements" :key="child.id" :node="child" />
         </div>
