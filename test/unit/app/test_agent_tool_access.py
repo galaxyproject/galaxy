@@ -9,6 +9,7 @@ pydantic_ai = pytest.importorskip("pydantic_ai")
 from pydantic_ai.models.test import TestModel  # noqa: E402
 
 from galaxy.agents import GalaxyAgentDependencies  # noqa: E402
+from galaxy.agents.operations import AgentOperationsManager  # noqa: E402
 from galaxy.agents.registry import AgentRegistry  # noqa: E402
 from galaxy.agents.tools import (  # noqa: E402
     SimplifiedToolRecommendationResult,
@@ -130,3 +131,25 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
     def test_categories_leave_out_admin_only_section_for_regular_user(self):
         assert self._get_tool_categories(USER_EMAIL) == ["Regular Tools"]
         assert self._get_tool_categories(ADMIN_EMAIL) == ["Admin Only Tools", "Regular Tools"]
+
+    def _operations(self, email: str) -> AgentOperationsManager:
+        user = User(email=email, username=email.split("@")[0])
+        # The test case builds the toolbox, and hands it to the app, on first use.
+        assert self.toolbox
+        return AgentOperationsManager(app=self.app, trans=WorkRequestContext(app=self.app, user=user))
+
+    def test_operations_treat_admin_only_tool_as_missing_for_regular_user(self):
+        operations = self._operations(USER_EMAIL)
+        assert operations.get_tool_details(REGULAR_TOOL_ID)["name"] == "Test Tool"
+        for lookup in (operations.get_tool_details, operations.get_tool_citations, operations.get_tool_run_examples):
+            with pytest.raises(ValueError, match="not found"):
+                lookup(ADMIN_ONLY_TOOL_ID)
+        assert [tool["id"] for tool in operations.search_tools("tool")["tools"]] == [REGULAR_TOOL_ID]
+        by_keywords = operations.search_tools_by_keywords(["tool"])
+        assert [tool["id"] for tool in by_keywords["tools"]] == [REGULAR_TOOL_ID]
+
+    def test_operations_describe_admin_only_tool_to_admin(self):
+        operations = self._operations(ADMIN_EMAIL)
+        assert operations.get_tool_details(ADMIN_ONLY_TOOL_ID)["name"] == "Admin Only Data Manager"
+        found = [tool["id"] for tool in operations.search_tools("tool")["tools"]]
+        assert found == [REGULAR_TOOL_ID, ADMIN_ONLY_TOOL_ID]
