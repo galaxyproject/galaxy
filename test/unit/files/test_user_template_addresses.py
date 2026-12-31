@@ -12,7 +12,13 @@ from ._util import configured_file_sources
 
 INTERNAL = "169.254.169.254"
 # optional packages some plugins need before they can be built
-REQUIRED_MODULES = {"webdav": "webdavfs", "rspace": "rspace_client", "huggingface": "huggingface_hub"}
+REQUIRED_MODULES = {
+    "webdav": "webdavfs",
+    "rspace": "rspace_client",
+    "huggingface": "huggingface_hub",
+    "azure": "fs.azblob",
+    "azureflat": "adlfs",
+}
 
 
 @pytest.mark.parametrize(
@@ -86,11 +92,12 @@ def test_user_template_ftp_source_needs_a_host(host, ftp_server):
         file_source.list("/")
 
 
+@pytest.mark.parametrize("plugin_type", ["azure", "azureflat"])
 @pytest.mark.parametrize("account_name", ["169.254.169.254/x?", "internal.example.org#", "Account", "ab"])
-def test_user_template_azure_source_refuses_account_name_that_is_not_one(account_name):
-    pytest.importorskip("fs.azblob")
+def test_user_template_azure_source_refuses_account_name_that_is_not_one(plugin_type, account_name):
+    pytest.importorskip(REQUIRED_MODULES[plugin_type])
     file_source = _user_source(
-        {"type": "azure", "account_name": account_name, "container_name": "container", "account_key": "key"}
+        {"type": plugin_type, "account_name": account_name, "container_name": "container", "account_key": "key"}
     )
     with pytest.raises(RequestParameterInvalidException, match="storage account name"):
         file_source.list("/")
