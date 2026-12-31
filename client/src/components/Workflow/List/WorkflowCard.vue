@@ -134,6 +134,7 @@ function onKeyDown(event: KeyboardEvent) {
         :title-badges="workflowCardTitleBadges"
         :title-n-lines="2"
         :description="description || ''"
+        description-is-html
         :grid-view="props.gridView"
         :badges="workflowCardBadges"
         :indicators="workflowCardIndicators"

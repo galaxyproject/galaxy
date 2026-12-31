@@ -177,3 +177,49 @@ class TestDisplayApplicationDatasetAccess(ApiTestCase):
         hub_url = parse_qs(urlparse(response.headers["location"]).query)["hubUrl"][0]
         assert hub_url.endswith("/myHub/hub.txt")
         return hub_url[: -len("/myHub/hub.txt")]
+
+
+class TestDisplayAs(ApiTestCase):
+    dataset_populator: DatasetPopulator
+
+    def setUp(self):
+        super().setUp()
+        self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
+
+    def _display_as(self, **params):
+        instance_url = self.galaxy_interactor.api_url.split("/api")[0]
+        return self._get(f"{instance_url}/display_as", data=params, anon=True)
+
+    def _new_dataset_id(self, history_id: str, content: str, file_type: str) -> int:
+        dataset = self.dataset_populator.new_dataset(history_id, content=content, file_type=file_type, wait=True)
+        # display_as takes the unencoded dataset id
+        return self._get(f"configuration/decode/{dataset['id']}", admin=True).json()["decoded_id"]
+
+    @requires_admin
+    def test_supported_display_type_serves_dataset(self, history_id):
+        bed = "chr1\t1\t100\n"
+        dataset_id = self._new_dataset_id(history_id, bed, "bed")
+        response = self._display_as(id=dataset_id, display_app="ucsc", authz_method="display_at")
+        self._assert_status_code_is(response, 200)
+        assert response.text == bed
+
+    @requires_admin
+    def test_unsupported_display_type_is_plain_text_error(self, history_id):
+        dataset_id = self._new_dataset_id(history_id, "<html><body>report</body></html>", "html")
+        response = self._display_as(id=dataset_id, display_app="<b>unsupported</b>")
+        self._assert_status_code_is(response, 400)
+        assert response.headers["content-type"].startswith("text/plain")
+        assert "is not implemented for this datatype (html)" in response.text
+
+    @requires_admin
+    def test_access_denied_is_plain_text_error(self, history_id):
+        dataset_id = self._new_dataset_id(history_id, "chr1\t1\t100\n", "bed")
+        response = self._display_as(id=dataset_id, display_app="ucsc", authz_method="unknown")
+        self._assert_status_code_is(response, 403)
+        assert response.headers["content-type"].startswith("text/plain")
+
+    def test_unknown_dataset_is_plain_text_error(self):
+        response = self._display_as(id=2147483647, display_app="ucsc")
+        self._assert_status_code_is(response, 400)
+        assert response.headers["content-type"].startswith("text/plain")
+        assert "No data with id" in response.text

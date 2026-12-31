@@ -580,7 +580,7 @@ def prepare_dataset_collection_download(
     task_user_id: Optional[int] = None,
 ):
     """Create a short term storage file tracked and available for download of target collection."""
-    collection_manager.write_dataset_collection(request)
+    collection_manager.write_dataset_collection(request, user_id=task_user_id)
 
 
 @galaxy_task(action="preparing Galaxy Markdown PDF for download")

@@ -43,6 +43,7 @@ from galaxy.managers.histories import (
     HistorySerializer,
 )
 from galaxy.managers.history_graph import HistoryGraphManager
+from galaxy.managers.model_stores import ModelStoreManager
 from galaxy.managers.users import UserManager
 from galaxy.model import (
     HistoryDatasetAssociation,
@@ -144,9 +145,11 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         filters: HistoryFilters,
         short_term_storage_allocator: ShortTermStorageAllocator,
         notification_service: NotificationService,
+        model_store_manager: ModelStoreManager,
     ):
         super().__init__(security)
         self.manager = manager
+        self.model_store_manager = model_store_manager
         self.user_manager = user_manager
         self.serializer = serializer
         self.deserializer = deserializer
@@ -283,10 +286,11 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             archive_file = payload.archive_file
             if archive_source:
                 archive_type = payload.archive_type or HistoryImportArchiveSourceType.url
-                if archive_type == HistoryImportArchiveSourceType.url:
+                if archive_type == HistoryImportArchiveSourceType.url and "://" in archive_source:
                     validate_uri_access(archive_source, trans.user_is_admin, trans.app.config.fetch_url_allowlist_ips)
                 else:
-                    # A source named by path is read from the server, same rules as a fetch with src=path.
+                    # A source named by path, or one that is not a URL, is read from the server: same rules
+                    # as a fetch with src=path.
                     validate_path_upload(trans)
             elif archive_file is not None and hasattr(archive_file, "file"):
                 archive_source = archive_file.file.name
@@ -354,6 +358,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         payload: CreateHistoryFromStore,
     ) -> AsyncTaskResultSummary:
         self._ensure_can_create_history(trans)
+        # Before a store sent with the request becomes a temporary file:// URI.
+        self.ensure_store_source_allowed(trans, payload)
         source_uri = payload_to_source_uri(payload)
         request = ImportModelStoreTaskRequest(
             user=trans.async_request_user,
@@ -472,6 +478,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             export_association_id=export_association.id,
             **payload.model_dump(),
         )
+        # Recorded before the task starts, so the export is listed for the user who asked for it.
+        self.model_store_manager.set_history_export_request_metadata(request)
         result = prepare_history_download.delay(request=request, task_user_id=getattr(trans.user, "id", None))
         task_summary = async_task_summary(result)
         export_association.task_uuid = task_summary.id
@@ -489,6 +497,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             export_association_id=export_association.id,
             **payload.model_dump(),
         )
+        # Recorded before the task starts, so the export is listed for the user who asked for it.
+        self.model_store_manager.set_history_export_request_metadata(request)
         result = write_history_to.delay(request=request, task_user_id=getattr(trans.user, "id", None))
         task_summary = async_task_summary(result)
         export_association.task_uuid = task_summary.id
@@ -678,7 +688,7 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         if payload is None:
             payload = ExportHistoryArchivePayload()
         history = self.manager.get_accessible(history_id, trans.user, current_history=trans.history)
-        jeha = history.latest_export
+        jeha = self.history_export_manager.latest_export(trans, history)
         exporting_to_uri = payload.directory_uri
         # always just issue a new export when exporting to a URI.
         up_to_date = not payload.force and not exporting_to_uri and (jeha and jeha.up_to_date)

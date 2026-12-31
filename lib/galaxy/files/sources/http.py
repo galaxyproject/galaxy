@@ -12,7 +12,13 @@ from galaxy.files.models import (
     BaseFileSourceTemplateConfiguration,
     FilesSourceRuntimeContext,
 )
-from galaxy.files.uris import validate_non_local
+from galaxy.files.uris import (
+    validate_non_local,
+    ValidatingFTPHandler,
+    ValidatingHTTPHandler,
+    ValidatingHTTPSHandler,
+    ValidatingRedirectHandler,
+)
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
     get_charset_from_http_headers,
@@ -27,6 +33,8 @@ from . import (
 )
 
 log = logging.getLogger(__name__)
+
+FETCH_SCHEMES = ("http", "https", "ftp")
 
 # ASCII control characters, space, and DEL must be percent-encoded in a URL;
 # same character set http.client refuses in a request line.
@@ -80,6 +88,7 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
         self, source_path: str, native_path: str, context: FilesSourceRuntimeContext[HTTPFileSourceConfiguration]
     ):
         config = context.config
+        allowlist = self._allowlist or config.fetch_url_allowlist
         request_url = source_path
         if urlsplit(source_path).scheme.lower() in ("http", "https"):
             # The fragment is not sent to the server, so it may contain spaces.
@@ -89,11 +98,17 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
                     "The URL source should properly percent-encode the path."
                 )
             request_url = _requote_http_url(source_path)
+        validate_non_local(request_url, allowlist, schemes=FETCH_SCHEMES)
         req = urllib.request.Request(request_url, headers=config.http_headers)
-        page = urllib.request.urlopen(req, timeout=DEFAULT_SOCKET_TIMEOUT)
-        with page:
+        opener = urllib.request.build_opener(
+            ValidatingRedirectHandler(allowlist, schemes=FETCH_SCHEMES),
+            ValidatingHTTPHandler(allowlist),
+            ValidatingHTTPSHandler(allowlist),
+            ValidatingFTPHandler(allowlist),
+        )
+        with opener.open(req, timeout=DEFAULT_SOCKET_TIMEOUT) as page:
             # Verify url post-redirects is still allowlisted
-            validate_non_local(page.geturl(), self._allowlist or config.fetch_url_allowlist)
+            validate_non_local(page.geturl(), allowlist, schemes=FETCH_SCHEMES)
             return stream_to_path(page, native_path, source_encoding=get_charset_from_http_headers(page.headers))
 
     def _write_from(

@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 try:
@@ -12,6 +13,7 @@ from typing import (
     Union,
 )
 
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
     BaseFileSourceTemplateConfiguration,
@@ -21,6 +23,8 @@ from galaxy.util.config_templates import TemplateExpansion
 from ._pyfilesystem2 import PyFilesystem2FilesSource
 
 AzureNamespaceType = Literal["hierarchical", "flat"]
+# the account name becomes the first label of the host name the client connects to
+ACCOUNT_NAME = re.compile(r"[a-z0-9]{3,24}")
 
 
 class AzureFileSourceTemplateConfiguration(BaseFileSourceTemplateConfiguration):
@@ -44,6 +48,13 @@ class AzureFileSource(PyFilesystem2FilesSource[AzureFileSourceTemplateConfigurat
 
     template_config_class = AzureFileSourceTemplateConfiguration
     resolved_config_class = AzureFileSourceConfiguration
+
+    def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[AzureFileSourceConfiguration]) -> None:
+        if self._from_user_template and not ACCOUNT_NAME.fullmatch(context.config.account_name):
+            raise RequestParameterInvalidException(
+                f"{self.label} needs a storage account name of 3 to 24 lowercase letters and digits."
+            )
+        super()._refuse_private_addresses(context)
 
     def _open_fs(self, context: FilesSourceRuntimeContext[AzureFileSourceConfiguration]):
         config = context.config

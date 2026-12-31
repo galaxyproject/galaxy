@@ -9,6 +9,8 @@ import GCard from "./GCard.vue";
 
 const localVue = getLocalVue();
 
+const SUMMARIZED = "Trimmed <b>paired</b> reads";
+
 function mountCard(propsData: object) {
     return mount(GCard as object, {
         propsData: { id: "card", title: "Card", ...propsData },
@@ -31,6 +33,23 @@ describe("GCard", () => {
         expect(html).toContain("<strong>bold</strong>");
         expect(html).toContain('href="https://example.org" target="_blank"');
         expect(html).toContain("&lt;b&gt;raw&lt;/b&gt;");
+    });
+
+    it("renders a summarized description as text by default", () => {
+        vi.mocked(sanitizeHtml).mockClear();
+        const description = mountCard({ description: SUMMARIZED }).find(".g-card-description");
+
+        expect(description.find("b").exists()).toBe(false);
+        expect(description.find(".html-paragraph").text()).toBe(SUMMARIZED);
+        expect(sanitizeHtml).not.toHaveBeenCalled();
+    });
+
+    it("renders a summarized HTML description through the text profile of v-sanitize-html", () => {
+        vi.mocked(sanitizeHtml).mockClear();
+        const description = mountCard({ description: SUMMARIZED, descriptionIsHtml: true }).find(".g-card-description");
+
+        expect(sanitizeHtml).toHaveBeenCalledWith(SUMMARIZED, "text");
+        expect(description.find("b").text()).toBe("paired");
     });
 
     it("allows clicking actions that only navigate", async () => {

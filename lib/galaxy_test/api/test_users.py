@@ -1,4 +1,9 @@
-from urllib.parse import quote
+from urllib.parse import (
+    quote,
+    urljoin,
+)
+
+import requests
 
 from galaxy.exceptions import error_codes
 from galaxy_test.api._framework import ApiTestCase
@@ -21,6 +26,7 @@ TEST_USER_EMAIL = "user_for_users_index_test@bx.psu.edu"
 TEST_USER_EMAIL_INDEX_DELETED = "user_for_users_index_deleted_test@bx.psu.edu"
 TEST_USER_EMAIL_DELETE = "user_for_delete_test@bx.psu.edu"
 TEST_USER_EMAIL_DELETE_CANCEL_JOBS = "user_for_delete_cancel_jobs_test@bx.psu.edu"
+TEST_USER_EMAIL_DELETE_SESSION = "user_for_delete_session_test@bx.psu.edu"
 TEST_USER_EMAIL_PURGE = "user_for_purge_test@bx.psu.edu"
 TEST_USER_EMAIL_UNDELETE = "user_for_undelete_test@bx.psu.edu"
 TEST_USER_EMAIL_SHOW = "user_for_show_test@bx.psu.edu"
@@ -130,6 +136,28 @@ class TestUsersApi(ApiTestCase):
 
     @requires_admin
     @requires_new_user
+    def test_update_active_requires_admin(self):
+        email = "active_flag_update@bx.psu.edu"
+        user = self._setup_user(email)
+        with self._different_user(email=email):
+            # activation is the email-verification gate, so users cannot flip it on themselves
+            update_response = self.__update(user, data={"active": True})
+            self._assert_status_code_is(update_response, 403)
+
+        update_url = self._api_url(f"users/{user['id']}")
+        for active in (False, True):
+            update_response = self._put(update_url, data={"active": active}, admin=True, json=True)
+            self._assert_status_code_is(update_response, 200)
+            # `active` is not on DetailedUserModel, so it is read back from the index.
+            listed = self._get("users", data={"f_email": email}, admin=True).json()
+            assert [u for u in listed if u["id"] == user["id"]][0]["active"] is active
+
+        # null is not a bool; reject it before it reaches the NOT NULL column
+        update_response = self._put(update_url, data={"active": None}, admin=True, json=True)
+        self._assert_status_code_is(update_response, 400)
+
+    @requires_admin
+    @requires_new_user
     def test_delete_user(self):
         user = self._setup_user(TEST_USER_EMAIL_DELETE)
         self._delete(f"users/{user['id']}", admin=True)
@@ -163,6 +191,32 @@ class TestUsersApi(ApiTestCase):
         self._post(f"users/deleted/{user['id']}/undelete", admin=True)
         undeleted_user = self._get(f"users/{user['id']}", admin=True).json()
         assert undeleted_user["deleted"] is False, undeleted_user
+
+    @requires_admin
+    @requires_new_user
+    def test_delete_user_revokes_browser_session(self):
+        with self._browser_session(TEST_USER_EMAIL_DELETE_SESSION) as session:
+            current_user = session.get(self._api_url("users/current"))
+            self._assert_status_code_is(current_user, 200)
+            user_id = current_user.json()["id"]
+            create_response = session.post(self._api_url("histories"), json={"name": "before deletion"})
+            self._assert_status_code_is(create_response, 200)
+            history_id = create_response.json()["id"]
+
+            self._assert_status_code_is_ok(self._delete(f"users/{user_id}", admin=True))
+            self._assert_session_is_anonymous(session, history_id)
+
+            # Undeleting the user must not make the old session work again.
+            self._assert_status_code_is_ok(self._post(f"users/deleted/{user_id}/undelete", admin=True))
+            self._assert_session_is_anonymous(session, history_id)
+
+    def _assert_session_is_anonymous(self, session, history_id):
+        histories = session.get(self._api_url("histories"))
+        self._assert_status_code_is(histories, 200)
+        assert history_id not in [history["id"] for history in histories.json()]
+        current_user = session.get(self._api_url("users/current"))
+        self._assert_status_code_is(current_user, 200)
+        assert "id" not in current_user.json(), current_user.json()
 
     @requires_admin
     @requires_new_user
@@ -224,6 +278,29 @@ class TestUsersApi(ApiTestCase):
         response = self._get(url).json()
         assert len(response["addresses"]) == 1
         assert response["addresses"][0]["desc"] == "_desc"
+
+    @requires_new_user
+    def test_information_addresses_of_another_user(self):
+        owner_email = "address_owner@bx.psu.edu"
+        owner = self._setup_user(owner_email)
+        owner_url = f"users/{owner['id']}/information/inputs"
+        with self._different_user(email=owner_email):
+            self._assert_status_code_is(self._put(owner_url, data={"address_0|desc": "owner"}, json=True), 200)
+            address_id = self._get(owner_url).json()["addresses"][0]["id"]
+            response = self._put(owner_url, data={"address_0|id": address_id, "address_0|desc": "owner2"}, json=True)
+            self._assert_status_code_is(response, 200)
+
+        other_email = "address_other@bx.psu.edu"
+        other = self._setup_user(other_email)
+        other_url = f"users/{other['id']}/information/inputs"
+        with self._different_user(email=other_email):
+            response = self._put(other_url, data={"address_0|id": address_id, "address_0|desc": "other"}, json=True)
+            self._assert_status_code_is(response, 404)
+            response = self._put(other_url, data={"address_0|id": "notanid", "address_0|desc": "other"}, json=True)
+            self._assert_status_code_is(response, 400)
+
+        owner_addresses = self._get(owner_url, admin=True).json()["addresses"]
+        assert [(address["id"], address["desc"]) for address in owner_addresses] == [(address_id, "owner2")]
 
     @requires_new_user
     def test_manage_api_key(self):
@@ -527,3 +604,84 @@ class TestUsersApi(ApiTestCase):
                 self._assert_status_code_is(response, 403)
                 builds = self._get(f"users/{user_id}/custom_builds").json()
                 assert "inaccessible_build" not in [build["id"] for build in builds]
+
+    @requires_admin
+    @requires_new_user
+    def test_change_password_requires_an_encoded_user_id(self):
+        email = "change_password_raw_id@bx.psu.edu"
+        user = self._setup_user(email)
+        raw_id = self._get(f"configuration/decode/{user['id']}", admin=True).json()["decoded_id"]
+        for user_id in (raw_id, str(raw_id), True):
+            messages = set()
+            for current in ("testpass", "not the password"):
+                response = self._change_password(id=user_id, current=current)
+                self._assert_status_code_is(response, 400)
+                messages.add(response.json()["err_msg"])
+            # The answer must not tell whether the password was right.
+            assert len(messages) == 1, messages
+        assert self._password_is(email, "testpass")
+
+    @requires_new_user
+    def test_change_password_with_encoded_user_id_and_current_password(self):
+        email = "change_password_encoded_id@bx.psu.edu"
+        user = self._setup_user(email)
+        response = self._change_password(id=user["id"], current="not the password")
+        self._assert_status_code_is(response, 400)
+        assert self._password_is(email, "testpass")
+
+        response = self._change_password(id=user["id"], current="testpass")
+        self._assert_status_code_is(response, 200)
+        assert self._password_is(email, "newtestpass")
+        # The form for expired passwords relies on the user being logged in afterwards.
+        current_user = requests.get(self._api_url("users/current"), cookies=response.cookies)
+        assert current_user.json()["id"] == user["id"]
+
+    @requires_admin
+    @requires_new_user
+    def test_change_password_refused_for_deleted_user(self):
+        email = "change_password_deleted@bx.psu.edu"
+        user = self._setup_user(email)
+        self._assert_status_code_is_ok(self._delete(f"users/{user['id']}", admin=True))
+        response = self._change_password(id=user["id"], current="testpass")
+        self._assert_status_code_is(response, 400)
+        assert requests.get(self._api_url("whoami"), cookies=response.cookies).json() is None
+        self._assert_status_code_is_ok(self._post(f"users/deleted/{user['id']}/undelete", admin=True))
+        assert self._password_is(email, "testpass")
+
+    @requires_new_user
+    def test_set_password(self):
+        email = "set_password_own@bx.psu.edu"
+        user = self._setup_user(email)
+        with self._different_user(email=email):
+            self._assert_status_code_is(self._set_password(user), 200)
+        assert self._password_is(email, "newtestpass")
+
+    @requires_new_user
+    def test_set_password_of_another_user(self):
+        email = "set_password_other@bx.psu.edu"
+        user = self._setup_user(email)
+        with self._different_user(email="set_password_caller@bx.psu.edu"):
+            self._assert_status_code_is(self._set_password(user), 403)
+        assert self._password_is(email, "testpass")
+
+    @requires_new_user
+    def test_set_password_ignores_user_id_in_payload(self):
+        email = "set_password_payload_id@bx.psu.edu"
+        user = self._setup_user(email)
+        other_email = "set_password_payload_id_other@bx.psu.edu"
+        other = self._setup_user(other_email)
+        with self._different_user(email=email):
+            self._assert_status_code_is(self._set_password(user, id=other["id"]), 200)
+        assert self._password_is(email, "newtestpass")
+        assert self._password_is(other_email, "testpass")
+
+    def _change_password(self, **payload):
+        payload = {"password": "newtestpass", "confirm": "newtestpass", **payload}
+        return requests.post(urljoin(self.url, "user/change_password"), json=payload)
+
+    def _set_password(self, user, **payload):
+        payload = {"current": "testpass", "password": "newtestpass", "confirm": "newtestpass", **payload}
+        return self._put(f"users/{user['id']}/password/inputs", data=payload, json=True)
+
+    def _password_is(self, email: str, password: str) -> bool:
+        return requests.get(self._api_url("authenticate/baseauth"), auth=(email, password)).ok

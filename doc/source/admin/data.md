@@ -281,6 +281,37 @@ pointed to by the configuration option `file_source_templates_config_file` in `g
 Alternatively, the configuration can be placed directly into `galaxy.yml` using the
 `file_source_templates` configuration option.
 
+### Network Addresses of File Sources
+
+Several file source types talk to a server whose address is part of the configuration, and
+a template usually leaves that address to the user as a variable. Galaxy refuses to connect
+such a file source to an address on a private network (loopback, link-local and private
+ranges), unless the address is listed in the `fetch_url_allowlist` option of `galaxy.yml`.
+This is the same list that covers the "Upload from URL" dialog and other server-side URL
+fetches.
+
+Every file source created from a template is checked, also when the template fixes the
+address instead of leaving it to the user. For the types in the first two rows of the table
+below, the check applies to file sources configured by an administrator in
+`file_sources_conf.yml` as well. A file source for a server on your internal network
+therefore needs the address of that server in `fetch_url_allowlist`, for example
+`fetch_url_allowlist: 10.10.10.10,10.0.1.0/24`. An address on the list is open to every
+use the option covers, on every port. Without the entry, listing or reading the file source
+fails with a message that names `fetch_url_allowlist`, or with "Access to this address is
+not permitted by server configuration".
+
+Galaxy resolves the name of the server itself to make this check, also when it sends its
+requests through a proxy, so the Galaxy server needs a DNS that knows the name. Give a
+server with an IPv6 address by a host name: an address in brackets, as in
+`https://[fd00::5]/`, is refused.
+
+| File source type | What is checked |
+|------------------|-----------------|
+| `inveniordm`, `zenodo`, `dataverse`, `elabftw` | Every request: the configured URL, each redirect, and the address Galaxy connects to. |
+| `huggingface` (custom `endpoint`), `rspace`, `onedata`, `basespace` (`basespace_server`), `anvil` (`api_url`, `drs_url`) | The configured address, before each use. These types use a client library that connects on its own; redirects and the hosts the server refers the client to are not checked. |
+| Other types with a server address, such as `ftp`, `ssh`, `webdav` and `s3fs` (`endpoint_url`) | File sources created from templates only: the configured address, before each use. The client library connects on its own, as above. File sources in `file_sources_conf.yml` are not checked. |
+| `azure` | File sources created from templates only: the account name has to be a storage account name (3 to 24 lowercase letters and digits). |
+
 ### File Source Types
 
 #### `posix`

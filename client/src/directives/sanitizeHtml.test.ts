@@ -85,11 +85,53 @@ describe("sanitizeHtml", () => {
         }
     });
 
+    test("peek profile keeps table and plain text markup only, on the shared DOMPurify instance", () => {
+        expect(sanitizeHtml("<table></table>", "peek")).toBe("clean(<table></table>)");
+        expect(linksInstance.sanitize).not.toHaveBeenCalled();
+        const config = defaultInstance.sanitize.mock.calls[0]![1]!;
+        const tags = config.ALLOWED_TAGS as string[];
+        for (const tag of ["table", "thead", "tbody", "tr", "th", "td", "pre", "br", "span", "b", "i"]) {
+            expect(tags).toContain(tag);
+        }
+        for (const tag of [
+            ...["a", "img", "picture", "video", "audio", "source", "svg", "math", "iframe", "object", "embed"],
+            ...["form", "input", "button", "select", "textarea", "details", "summary", "style", "script", "link"],
+        ]) {
+            expect(tags).not.toContain(tag);
+        }
+        expect(config.ALLOWED_ATTR).toEqual([
+            ...["colspan", "rowspan", "cellspacing", "cellpadding", "border", "align", "bgcolor"],
+        ]);
+        expect(config.ALLOW_DATA_ATTR).toBe(false);
+        expect(config.ALLOW_ARIA_ATTR).toBe(false);
+    });
+
+    test("text profile keeps text formatting, lists, plain tables and links only, with the rel hook", () => {
+        expect(sanitizeHtml("<b>x</b>", "text")).toBe("clean(<b>x</b>)");
+        expect(defaultInstance.sanitize).not.toHaveBeenCalled();
+        const config = linksInstance.sanitize.mock.calls[0]![1]!;
+        const tags = config.ALLOWED_TAGS as string[];
+        for (const tag of ["a", "b", "em", "code", "p", "h3", "ul", "li", "table", "td", "br"]) {
+            expect(tags).toContain(tag);
+        }
+        for (const tag of [
+            ...["img", "picture", "video", "audio", "source", "svg", "math", "iframe", "object", "embed"],
+            ...["form", "input", "button", "select", "textarea", "details", "summary", "style", "script", "link"],
+        ]) {
+            expect(tags).not.toContain(tag);
+        }
+        expect(config.ALLOWED_ATTR).toEqual(["href", "title", "target"]);
+        expect(config.ALLOW_DATA_ATTR).toBe(false);
+        expect(config.ALLOW_ARIA_ATTR).toBe(false);
+    });
+
     test("the rel hook is only added to the links instance, once", () => {
         sanitizeHtml("a", "links");
         sanitizeHtml("b", "links");
         sanitizeHtml("c", "markdown");
         sanitizeHtml("d");
+        sanitizeHtml("e", "text");
+        sanitizeHtml("f", "peek");
         expect(createInstance).toHaveBeenCalledTimes(1);
         expect(linksInstance.addHook).toHaveBeenCalledTimes(1);
         expect(defaultInstance.addHook).not.toHaveBeenCalled();
