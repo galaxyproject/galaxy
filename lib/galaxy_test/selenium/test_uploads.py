@@ -78,6 +78,29 @@ class TestUploads(SeleniumTestCase, UsesHistoryItemAssertions):
         self.assert_item_dbkey_displayed_as(1, "?")
 
     @selenium_test
+    def test_upload_files_from_one_selection(self):
+        """Several files picked in one file chooser selection each become a dataset."""
+        file_names = ["1.bed", "1.fasta"]
+        uploader = self.upload_context("local-file")
+        uploader.stage_local_files([self.get_filename(f) for f in file_names])
+        self.upload_screenshot_when_startable("upload_local_files_one_selection_staged")
+        assert uploader.start_and_wait_for_uploaded_hids() == [1, 2]
+        hdas = sorted((hda["name"], hda["extension"]) for hda in self.history_contents())
+        assert hdas == [("1.bed", "bed"), ("1.fasta", "fasta")], hdas
+
+    @selenium_test
+    def test_upload_without_auto_decompress(self):
+        """With Auto-decompress turned off in advanced mode, a gzipped file is stored still compressed."""
+        path = self.get_filename("4.bed.gz")
+        uploader = self.upload_context("local-file").activate_advanced_mode()
+        uploader.stage_local_file(path, {"auto_decompress": False})
+        self.upload_screenshot_when_startable("upload_local_file_auto_decompress_off")
+        assert uploader.start_and_wait_for_uploaded_hids() == [1]
+        hda = self.dataset_populator.get_history_dataset_details(self.current_history_id(), hid=1)
+        assert hda["file_size"] == os.path.getsize(path), hda["file_size"]
+        assert hda["extension"] != "bed", hda["extension"]
+
+    @selenium_test
     def test_upload_deferred(self):
         uploader = self.upload_context("paste-links")
         url = "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed"

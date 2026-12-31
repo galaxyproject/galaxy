@@ -1862,9 +1862,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             self.send_enter(elem)
             self.sleep_for(self.wait_types.UX_RENDER)
 
-    def navigate_to_histories_page(self):
+    def navigate_to_histories_activity(self) -> None:
+        """Open the Histories activity from the home page, without waiting for a tab's content."""
         self.home()
         self.components.histories.activity.wait_for_and_click()
+
+    def navigate_to_histories_page(self):
+        self.navigate_to_histories_activity()
         self.components.histories.history_cards.wait_for_present()
 
     def navigate_to_storage_dashboard(self):
@@ -1942,8 +1946,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         visualizations.show_all_button.wait_for_and_click()
 
     def navigate_to_histories_shared_with_me_page(self):
-        self.home()
-        self.components.histories.activity.wait_for_and_click()
+        self.navigate_to_histories_activity()
         self.components.shared_histories.shared_tab.wait_for_and_click()
 
     def navigate_to_manage_information(self):
@@ -2064,8 +2067,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflows.curated_tab.wait_for_and_click()
 
     def navigate_to_published_histories(self):
-        self.home()
-        self.components.histories.activity.wait_for_and_click()
+        self.navigate_to_histories_activity()
         self.components.published_histories.tab.wait_for_and_click()
 
     def navigate_to_tools(self):
@@ -3104,6 +3106,29 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             copy_modal.name_input.wait_for_and_clear_aggressive_and_send_keys(new_name)
         copy_modal.copy_button.wait_for_and_click()
         copy_modal._.wait_for_absent_or_hidden()
+
+    def history_panel_archive(self, screenshot_name: str | None = None) -> None:
+        """Archive the current history: History options > Archive History > Archive history."""
+        self.click_history_option(self.components.history_panel.options_archive_history)
+        archive = self.components.histories.archive
+        archive.archive_button.wait_for_visible()
+        self.screenshot_if(screenshot_name)
+        archive.archive_button.wait_for_and_click()
+        archive.archived_alert.wait_for_visible()
+
+    def navigate_to_archived_histories(self) -> None:
+        """Open Histories > Archived Histories."""
+        # not navigate_to_histories_page: that waits for a card, and My Histories may be empty
+        self.navigate_to_histories_activity()
+        self.components.histories.archived_tab.wait_for_and_click()
+        self.components.histories.archived_tab_active.wait_for_visible()
+
+    def histories_unarchive(self, history_id: str) -> None:
+        """Unarchive a history from its card on Histories > Archived Histories, confirming the dialog."""
+        card = self.components.histories.history_card.selector(history_id=history_id)
+        card.unarchive.wait_for_and_click()
+        self.components.confirm_dialog.ok_button.wait_for_and_click()
+        card.wait_for_absent_or_hidden()
 
     def click_history_option_extract_workflow(self):
         self.use_bootstrap_dropdown(option="extract workflow", menu="history options")
@@ -4295,8 +4320,8 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         else:
             self.action_chains().move_to_element(element).key_down(Keys.SHIFT).click().key_up(Keys.SHIFT).perform()
 
-    def set_file_input(self, file_input: WebElementProtocol, test_path: str) -> None:
-        """Attach a local file to a file input element, visible or not.
+    def set_file_input(self, file_input: WebElementProtocol, test_path: str | list[str]) -> None:
+        """Attach local files to a file input element, visible or not; a list needs a ``multiple`` input.
 
         Playwright types into an element rather than setting its value, so a file
         input there has to go through set_input_files.
@@ -4305,7 +4330,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             pw_driver = cast("HasPlaywrightDriver", self._driver_impl)
             pw_driver._unwrap_element(file_input).set_input_files(test_path)
         else:
-            file_input.send_keys(test_path)
+            file_input.send_keys(test_path if isinstance(test_path, str) else "\n".join(test_path))
 
     def send_keys_to_page(self, *value: str) -> None:
         """Send keys to the currently focused element / page.

@@ -467,6 +467,9 @@ history_panel:
     other_sources_over_quota:
       selector: 'other sources over quota message'
       type: data-description
+    archived_message:
+      selector: 'history archived message'
+      type: data-description
 
     annotation_icon: '.actions .history-annotate-btn'
     annotation_area: '.details .history-annotation'
@@ -487,6 +490,7 @@ history_panel:
       selector: '.history-options-button-menu > a:contains("${option_label}")'
     options_show_export_history_to_file: 'a[data-description="export to file"]'
     options_extract_workflow: '[data-description="extract workflow"]'
+    options_archive_history: '[data-description="archive history"]'
     page_button: '[data-description="history page button"]'
 
     collection_menu_button: '.collection-menu'
@@ -770,6 +774,8 @@ histories:
     bulk_open_multiview_button: 'button[id="history-list-footer-bulk-open-multiview-button"]'
     sort_button: '[data-title="Sort by ${field} ${direction}"]'
     list_loading: '#history-list-overlay .g-overlay'
+    archived_tab: '#histories-archived-tab'
+    archived_tab_active: '#histories-archived-tab .nav-link.active'
   history_card:
     selectors:
       _: '.history-card-list #g-card-history-${history_id}'
@@ -777,6 +783,13 @@ histories:
       select: '${_} input[id^="g-card-select-history-"]'
       tags_toggle: '${_} .stateless-tags .toggle-button'
       tag: '${_} .stateless-tags .tag[data-option="${tag}"]'
+      unarchive: '${_} [id^="g-card-action-restore-history-"]'
+      set_as_current: '${_} [id^="g-card-action-switch-history-"]'
+      current: '${_} [id^="g-card-action-current-history-"]'
+  archive:
+    selectors:
+      archive_button: '.history-archive-wizard .archive-history-btn'
+      archived_alert: '#history-archived-alert'
   multiview:
     selectors:
       activity: '#activity-multiview'
@@ -2119,6 +2132,8 @@ upload_activity:
     composite_type_option_by_id_visible: '#composite-type-selector .single-item-selector.multiselect--active [data-test-id="single-item-selector-option"][data-id="${id}"]'
     composite_type_options_visible: '#composite-type-selector .single-item-selector.multiselect--active [data-test-id="single-item-selector-option"]'
     composite_first_slot: '.composite-file-upload .composite-slot-row:nth-of-type(1)'
+    # the current method's name in the upload view's heading: plain text, with no tooltip or hover style
+    method_heading: '.upload-method-view .breadcrumb-heading-header-inactive'
     start_button: '[data-test-id="start-upload"]'
     start_button_enabled: '[data-test-id="start-upload"]:not([aria-disabled])'
     cancel_button:
@@ -2126,13 +2141,18 @@ upload_activity:
       selector: '//button[normalize-space() = "Cancel"]'
     row_name_input: '[data-test-id="upload-row-${row}-name"]'
     table_sortable_header: 'th.g-table-sortable[id^="g-table-field-${field}-"]'
-    row_extension_select: '[data-test-id="upload-row-${row}-extension"] .single-item-selector'
-    row_dbkey_select: '[data-test-id="upload-row-${row}-dbkey"] .single-item-selector'
+    # only once enabled: a row's selects are disabled until the upload configuration (datatypes, genomes) has loaded
+    row_extension_select: '[data-test-id="upload-row-${row}-extension"] .single-item-selector:not(.multiselect--disabled)'
+    row_dbkey_select: '[data-test-id="upload-row-${row}-dbkey"] .single-item-selector:not(.multiselect--disabled)'
+    # ${option} is one of space-to-tab, to-posix-lines, deferred, auto-decompress
+    row_option_checkbox: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"]'
+    row_option_label: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"] + .g-checkbox-label'
+    # the staged table header's checkbox, which sets ${option} on every row
+    header_option_checkbox: '[data-test-id="${option}-toggle-all"]'
+    header_option_label: '[data-test-id="${option}-toggle-all"] + .g-checkbox-label'
     paste_content_row_toggle_button: '[data-test-id="paste-content-toggle-${row}"]'
     paste_content_row_textarea: '[data-test-id="paste-content-textarea-${row}"]'
     row_remove_button: '[data-test-id="upload-row-${row}-remove"]'
-    paste_links_row_deferred_checkbox: '.url-table tbody tr:nth-child(${row}) [data-test-id="deferred-toggle"]'
-    paste_links_row_deferred_label: '.url-table tbody tr:nth-child(${row}) [data-test-id="deferred-toggle"] + .g-checkbox-label'
     # Target-history selectors (TargetHistorySelector inside UploadMethodView)
     target_history_banner: '.target-history-banner'
     target_history_change_link: '.target-history-banner .change-history-link'
@@ -2178,6 +2198,7 @@ upload_activity:
       selector: '//span[contains(@data-test-id, "data-library-browser-item-label") and normalize-space()="${label}"]/ancestor::*[contains(@class, "media") or contains(@class, "row") or contains(@role, "row")]//input[@type="checkbox"]'
     data_library_add_selected: '[data-test-id="data-library-add-selected"]'
     data_library_add_selected_enabled: '[data-test-id="data-library-add-selected"]:not([aria-disabled])'
+    progress_error: '[data-test-id="upload-file-error"]'
 
 upload_method_inline:
   selectors:

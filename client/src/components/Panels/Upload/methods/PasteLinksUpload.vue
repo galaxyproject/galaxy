@@ -366,8 +366,11 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                         <UploadTableOptionsHeader v-bind="headerOptionProps" v-on="headerOptionEvents" />
                     </template>
 
-                    <template v-slot:cell(options)="{ item }">
-                        <UploadTableOptionsCell v-bind="getRowOptionProps(item)" v-on="getRowOptionEvents(item)" />
+                    <template v-slot:cell(options)="{ item, index }">
+                        <UploadTableOptionsCell
+                            :data-test-id="`upload-row-${index + 1}-options`"
+                            v-bind="getRowOptionProps(item)"
+                            v-on="getRowOptionEvents(item)" />
                     </template>
 
                     <!-- Actions column -->

@@ -2,6 +2,8 @@
 import type { HeaderOptionDescriptor } from "@/composables/upload/uploadOptionBindings";
 import type { UploadOptionKey } from "@/composables/upload/uploadOptionModel";
 
+import { uploadOptionTestIds } from "./uploadOptionTestIds";
+
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 
 interface Props {
@@ -29,6 +31,7 @@ function handleToggle(key: UploadOptionKey) {
                 :key="option.key"
                 v-g-tooltip.hover
                 size="small"
+                :data-test-id="`${uploadOptionTestIds[option.key]}-toggle-all`"
                 :indeterminate="option.indeterminate"
                 :model-value="option.checked"
                 :title="option.title"
