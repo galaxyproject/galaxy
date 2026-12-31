@@ -1,0 +1,44 @@
+class: GalaxyWorkflow
+inputs:
+  mapped_list:
+    type: collection
+    collection_type: list
+  run_inner_workflow: boolean
+outputs:
+  copies:
+    outputSource: nested_workflow/workflow_output
+steps:
+  nested_workflow:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        mapped_input: data
+        run_inner_workflow: boolean
+      outputs:
+        workflow_output:
+          outputSource: copy_again/out_file1
+      steps:
+        inner_workflow:
+          run:
+            class: GalaxyWorkflow
+            inputs:
+              should_run: boolean
+            outputs: {}
+            steps:
+              create:
+                tool_id: create_2
+          in:
+            should_run: run_inner_workflow
+          when: $(inputs.should_run)
+        copy:
+          tool_id: cat1
+          in:
+            input1: mapped_input
+        # Scheduled after the inner workflow because it depends on another step.
+        copy_again:
+          tool_id: cat1
+          in:
+            input1: copy/out_file1
+    in:
+      mapped_input: mapped_list
+      run_inner_workflow: run_inner_workflow

@@ -3865,6 +3865,33 @@ class TestToolsApi(ApiTestCase, TestsTools):
                 else:
                     assert implicit_collection["elements"][0]["element_identifier"] == "B"
 
+    @skip_without_tool("identifier_source")
+    def test_default_identifier_source_map_over_dce(self):
+        with self.dataset_populator.test_history() as history_id:
+            input_a_hdca_id = self.dataset_collection_populator.create_list_in_history(
+                history_id, contents=[("p", "p content"), ("q", "q content")], wait=True
+            ).json()["outputs"][0]["id"]
+            inner_hdca_id = self.dataset_collection_populator.create_list_in_history(
+                history_id, contents=[("x", "x content"), ("y", "y content")], wait=True
+            ).json()["outputs"][0]["id"]
+            list_list = self.dataset_collection_populator.create_nested_collection(
+                history_id, collection_type="list:list", collection=[inner_hdca_id]
+            ).json()
+            dce_id = list_list["elements"][0]["id"]
+            inputs = {
+                "inputA": {"batch": True, "values": [dict(src="hdca", id=input_a_hdca_id)]},
+                "inputB": {"batch": True, "values": [dict(src="dce", id=dce_id)]},
+            }
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            create = self._run("identifier_source", history_id, inputs, assert_ok=True)
+            identifiers = {
+                implicit_collection["output_name"]: [
+                    element["element_identifier"] for element in implicit_collection["elements"]
+                ]
+                for implicit_collection in create["implicit_collections"]
+            }
+            assert identifiers == {"outputA": ["p", "q"], "outputB": ["x", "y"]}
+
     @skip_without_tool("collection_creates_pair")
     def test_map_over_collection_output(self):
         with self.dataset_populator.test_history() as history_id:
@@ -3932,6 +3959,40 @@ class TestToolsApi(ApiTestCase, TestsTools):
             # TODO: Fix this error checking once switch over to new API decorator
             # on server.
             assert run_response.status_code >= 400
+
+    @skip_without_tool("cat1")
+    @pytest.mark.parametrize("flat_first", [True, False])
+    def test_cannot_link_empty_collections_of_different_types(self, history_id, flat_first):
+        empty_list_id = self._create_empty_collection(history_id, "list")
+        empty_nested_id = self._create_empty_collection(history_id, "list:paired")
+        first, second = (empty_list_id, empty_nested_id) if flat_first else (empty_nested_id, empty_list_id)
+        response = self._run_cat1(history_id, self._linked_cat1_inputs(first, second))
+        self._assert_status_code_is(response, 400)
+        assert "Cannot match collection types" in response.json()["err_msg"]
+
+    @skip_without_tool("cat1")
+    def test_link_empty_lists(self, history_id):
+        inputs = self._linked_cat1_inputs(
+            self._create_empty_collection(history_id, "list"), self._create_empty_collection(history_id, "list")
+        )
+        response = self._run_cat1(history_id, inputs, assert_ok=True)
+        assert response["jobs"] == []
+        (implicit_collection,) = response["implicit_collections"]
+        assert implicit_collection["collection_type"] == "list"
+        assert implicit_collection["elements"] == []
+
+    def _create_empty_collection(self, history_id: str, collection_type: str) -> str:
+        response = self.dataset_collection_populator.create_nested_collection(
+            history_id, collection_type, element_identifiers=[]
+        )
+        self._assert_status_code_is_ok(response)
+        return response.json()["id"]
+
+    def _linked_cat1_inputs(self, hdca1_id: str, hdca2_id: str):
+        return {
+            "input1": {"batch": True, "values": [{"src": "hdca", "id": hdca1_id}]},
+            "queries_0|input2": {"batch": True, "values": [{"src": "hdca", "id": hdca2_id}]},
+        }
 
     @skip_without_tool("__FILTER_FROM_FILE__")
     def test_map_over_collection_structured_like(self):

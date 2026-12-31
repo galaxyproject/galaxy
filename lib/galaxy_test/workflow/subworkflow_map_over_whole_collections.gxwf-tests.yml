@@ -1,0 +1,80 @@
+- doc: |
+    Test to verify steps in a mapped-over subworkflow can take whole collections. The subworkflow
+    is mapped over a list of pairs, and passes the pair of each execution to another subworkflow.
+    A list that it is not mapped over is reduced once in each execution.
+  job:
+    pairs:
+      class: Collection
+      collection_type: list:paired
+      elements:
+      - class: Collection
+        identifier: sample1
+        elements:
+        - identifier: forward
+          class: File
+          filetype: txt
+          contents: "forward 1\n"
+        - identifier: reverse
+          class: File
+          filetype: txt
+          contents: "reverse 1\n"
+      - class: Collection
+        identifier: sample2
+        elements:
+        - identifier: forward
+          class: File
+          filetype: txt
+          contents: "forward 2\n"
+        - identifier: reverse
+          class: File
+          filetype: txt
+          contents: "reverse 2\n"
+    shared_list:
+      class: Collection
+      collection_type: list
+      elements:
+      - identifier: shared1
+        class: File
+        filetype: txt
+        contents: "shared 1\n"
+      - identifier: shared2
+        class: File
+        filetype: txt
+        contents: "shared 2\n"
+  outputs:
+    pair_output:
+      class: Collection
+      collection_type: list
+      elements:
+        sample1:
+          asserts:
+          - that: has_line
+            line: "forward 1"
+          - that: has_line
+            line: "reverse 1"
+          - that: has_n_lines
+            n: 2
+        sample2:
+          asserts:
+          - that: has_line
+            line: "forward 2"
+          - that: has_line
+            line: "reverse 2"
+          - that: has_n_lines
+            n: 2
+    reduced_output:
+      class: Collection
+      collection_type: list
+      elements:
+        sample1:
+          asserts:
+          - that: has_line
+            line: "shared 1"
+          - that: has_line
+            line: "shared 2"
+        sample2:
+          asserts:
+          - that: has_line
+            line: "shared 1"
+          - that: has_line
+            line: "shared 2"

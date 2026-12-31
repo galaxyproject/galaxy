@@ -1,0 +1,12 @@
+- doc: |
+    Test to verify a subworkflow that maps an empty nested list over a paired_or_unpaired input is
+    scheduled and produces an empty nested list.
+  job:
+    input1:
+      class: File
+      filetype: txt
+      contents: "a"
+  outputs:
+    mapped_output:
+      class: Collection
+      collection_type: list:list

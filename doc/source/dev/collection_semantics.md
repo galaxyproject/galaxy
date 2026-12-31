@@ -197,6 +197,10 @@ as the inputs and where each output in the implicit collection corresponds to th
 being executed with the two inputs corresponding to that position in the input
 collections.
 
+Empty collections follow the same rule. An empty ``list`` can be mapped over along with
+another empty ``list``, which runs no jobs and produces an empty ``list``. It cannot be
+matched with a ``list`` that has elements, or with an empty ``list:paired``.
+
 The default behavior here is the collections are linked and the act of mapping over
 inputs to the tool are sort of a flat map or a dot product. No extra dimensionality
 in the resulting collections.
@@ -1154,6 +1158,161 @@ $$tool(i=C) \rightarrow \left\{o: \text{dataset}\right\}$$
 
 </details><br>
 
+
+
+## Mapping Axes
+
+This section is for implementers. It describes how the backend turns the collections mapped
+over a tool or workflow step into executions and implicit collections. The implementation is
+``MappingPlan`` in `lib/galaxy/model/dataset_collections/mapping_axes.py`.
+
+### Axes
+
+A *mapping axis* is one independent dimension of a map-over. Linked inputs advance together, so
+they all share one axis. An unlinked input is combined with every element of the others, so it
+has an axis of its own. The executions are nested loops over the axes. Unlinked axes come first,
+ordered by input name, and the linked axis is last, so it varies fastest.
+
+| Inputs mapped over a dataset input | Axes | Executions | Implicit collections |
+|---|---|---|---|
+| linked `list` of 3 and `list` of 3 | 1 | 3 | `list` |
+| unlinked `list` of 2, linked `list` of 3 | 2 | 6 | `list:list` |
+| `list:paired` of 2 pairs | 1 | 4 | `list:paired` |
+
+The last row has one axis because its levels are not independent: each pair has its own datasets.
+The number of levels is the *rank* of the axis, 2 here. A *coordinate* on the axis has one index
+per level, so `(1, 0)` is the first dataset of the second pair.
+
+### Implicit collections
+
+An execution is identified by one coordinate per axis. Joined together, they are the position of
+its outputs in the implicit collections, whose structure is every axis nested in the ones before
+it. Outputs are placed by counting, so jobs have to be created in the order of those positions.
+An axis without elements leaves no executions, and gives empty implicit collections.
+
+### Conditional steps
+
+A conditional step evaluates its `when` expression once per execution, and skips the executions
+where it is false. Skipped executions keep their place in the implicit collections.
+
+If the step is a subworkflow, each step inside takes the value of the subworkflow execution it
+belongs to. The start of a coordinate says which one that is. If a subworkflow is mapped over a
+`list` and a step inside goes on to map over a `list:list` with the same outer elements, the
+step's executions `(1, 0)` and `(1, 1)` both belong to subworkflow execution `(1)`.
+
+Every execution of the step belongs to exactly one subworkflow execution, also if the step maps
+over an unrelated collection or consumes a whole inner list, because a step inside a subworkflow
+runs in each of the subworkflow's executions (see "Callable workflow boundaries").
+
+
+## Callable workflow boundaries
+
+A subworkflow is a callable step. Mapping the call establishes ordered mapping
+axes for the whole child workflow; it does not clone the child invocation once
+per input element. **One child invocation is the permanent execution model.**
+The jobs scheduled inside that invocation carry element cardinality and provenance.
+Additional child invocation rows are not a future completion criterion for mapping.
+
+The axes are the ones described in "Mapping Axes". An axis also has an identity, which lets
+downstream steps recognize a coordinate inherited from the callable rather than map over it
+again. An input binding records which axis coordinates select the input's elements; a step can
+inherit an axis without binding any input to it.
+
+Every executable child step inherits the call's axes, including a step with no data
+dependency on the input that caused the call to map. A local child mapping axis is
+appended after inherited axes and forms a Cartesian product. Linked inputs on the
+same axis remain zipped. The declared child input type does not change: a direct
+``list`` input is still a ``list`` even when child outputs gain an outer ``list``.
+
+### Worked examples
+
+Let the parent map a child call over ``A = [X, Y]`` and pass a direct collection
+``B = [P, Q, R]`` to another child input.
+
+- A child step consuming the mapped dataset runs 2 jobs and produces ``list[A]``
+  ([framework assertions](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/workflow/subworkflow_mapping_per_step.gxwf-tests.yml),
+  [API cardinality test](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/api/test_workflows.py),
+  ``test_subworkflow_mapping_callable_boundary_job_cardinality``).
+- A child step mapping over ``B`` runs 6 jobs and produces ``list[A]:list[B]`` in
+  stable ``A``-then-``B`` order (the same framework and API cardinality tests).
+- A child step consuming both inputs has the same 6-coordinate product (the same
+  framework and API cardinality tests, plus mapping plan unit
+  ``test_nested_plan_runs_in_every_outer_execution``).
+- A child step that maps over a list with other elements than ``A`` follows the same rule, whatever
+  the lengths: its jobs for ``Y`` are skipped if the call is conditional and false for ``Y`` (unit
+  ``test_unrelated_list_is_mapped_over_in_every_subworkflow_execution``).
+- A child step that consumes ``B`` whole, for example with a ``multiple="true"`` data parameter, runs
+  2 jobs that each get all of ``B``
+  ([framework assertions](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/workflow/subworkflow_map_over_whole_collections.gxwf-tests.yml)).
+- If the call is mapped over a ``list:paired`` for a child input that takes a ``paired``, each coordinate
+  has one pair, and passing that input on to another subworkflow passes that pair (the same framework
+  assertions).
+- A child step that consumes a whole inner list, when the call is mapped over the datasets of that
+  nested list, still runs once per dataset, with the ``when`` value of that dataset. Its jobs for
+  the datasets of one inner list get the same input (unit
+  ``test_step_consuming_an_inner_list_runs_for_every_subworkflow_execution``).
+- A child output wired directly to ``B`` runs no producer jobs, but is shaped as
+  ``list[A]:list[B]``. Each ``A`` element owns a distinct child collection while
+  both children share the original HDAs (the framework assertions and API
+  cardinality test above).
+- A child output wired directly to the mapped dataset reuses the existing
+  ``list[A]`` object when it already covers the complete axis path (the framework
+  assertions and API cardinality test above; refined partial paths are pinned by
+  unit ``test_partial_refined_axis_passthrough_is_broadcast_over_missing_suffix``).
+- An empty ``A`` schedules no child jobs and still produces correctly typed empty
+  outputs ([second framework case](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/workflow/subworkflow_mapping_per_step.gxwf-tests.yml)).
+  A false conditional coordinate is represented by skipped ``expression.json``
+  leaves rather than leaking the input value (API
+  ``test_run_workflow_conditional_subworkflow_step_map_over_expression_tool``).
+
+At another nested callable boundary, inherited axes compose once in the same order;
+they are not rediscovered or duplicated
+([nested framework assertions](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/workflow/subworkflow_mapping_nested_passthrough.gxwf-tests.yml)).
+Scheduler recovery reconstructs these axis identities before downstream steps are
+considered (integration
+``test_subworkflow_mapping_axes_survive_scheduling_rounds``).
+
+### Pass-through and representation boundaries
+
+Dataset and collection pass-through outputs are supported. Materialized collection
+wrappers preserve identifiers, order, collection type, and sample-sheet column/row
+metadata. They are new structural objects, so collection-association tags are not
+part of this guarantee; leaf HDAs (and their dataset metadata/tags) are shared.
+
+Mapped parameter/``output_value`` pass-through is intentionally unsupported because
+there is no dataset collection model object in which to persist the mapped values.
+It requires a separate public type and persistence design (unit
+``test_mapped_parameter_passthrough_is_explicitly_unsupported`` in
+[workflow module tests](https://github.com/galaxyproject/galaxy/blob/dev/test/unit/workflows/test_modules.py)).
+
+One currently rejected topology is a branch-dependent declared suffix discovered
+after more than one already-independent inherited axis—for example independent
+``A × B`` axes where only some branches reveal an additional ``C`` suffix. Encoding
+that faithfully requires collapsing the Cartesian prefix into a dependent tree.
+Galaxy rejects this shape rather than silently under-slicing or inventing duplicate
+jobs (unit ``test_direct_linked_peer_deeper_than_embedded_component_is_rejected``
+in the workflow module tests above).
+
+### Executable specification
+
+The contract is pinned across layers:
+
+- [workflow-editor terminal tests](https://github.com/galaxyproject/galaxy/blob/dev/client/src/components/Workflow/Editor/modules/terminals.test.ts)
+  cover representative callable input/output signatures and connection order;
+- [framework fixtures](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/workflow/subworkflow_mapping_per_step.gxwf.yml)
+  and their [assertions](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/workflow/subworkflow_mapping_per_step.gxwf-tests.yml)
+  cover inherited/local products, empty axes, and pass-throughs;
+- [nested pass-through fixture](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/workflow/subworkflow_mapping_nested_passthrough.gxwf.yml)
+  covers composition across two callable boundaries;
+- [API assertions](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy_test/api/test_workflows.py)
+  pin one child invocation, job cardinality, conditional skips, output shape, and
+  object ownership;
+- [mapping plan tests](https://github.com/galaxyproject/galaxy/blob/dev/test/unit/data/dataset_collections/test_mapping_axes.py)
+  pin ordered products, linked zip behavior, refined axes, conditions, and empties;
+- [map-over planner tests](https://github.com/galaxyproject/galaxy/blob/dev/test/unit/workflows/test_map_over.py)
+  pin the ``when`` value of each execution of a step inside a mapped call;
+- [scheduler recovery test](https://github.com/galaxyproject/galaxy/blob/dev/test/integration/test_workflow_scheduling_options.py)
+  pins persistence across scheduling rounds.
 
 
 ## Type Compatibility Algebra

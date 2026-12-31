@@ -1,7 +1,11 @@
+import pytest
+
+from galaxy.exceptions import MessageException
 from galaxy.model.dataset_collections import (
     matching,
     query,
     registry,
+    structure,
     type_description,
 )
 
@@ -34,6 +38,21 @@ def test_lists_of_different_cardinality_do_not_match():
     assert_cannot_match(list_2, list_1)
 
 
+@pytest.mark.parametrize("other_type", ["list", "list:paired", "list:list"])
+@pytest.mark.parametrize("empty_first", [True, False])
+def test_empty_list_does_not_match_other_structure(other_type, empty_first):
+    empty_list = list_instance(ids=[])
+    # A list with elements, or a nested collection that is empty as well.
+    other = list_instance() if other_type == "list" else collection_instance(other_type, [])
+    items = (empty_list, other) if empty_first else (other, empty_list)
+    with pytest.raises(MessageException, match="Cannot match collection types"):
+        matching.MatchingCollections.for_collections(build_collections_to_match(*items), TYPE_DESCRIPTION_FACTORY)
+
+
+def test_empty_lists_match():
+    assert_can_match(list_instance(ids=[]), list_instance(ids=[]))
+
+
 def test_valid_collection_subcollection_matching():
     flat_list = list_instance(ids=["data1", "data2", "data3"])
     nested_list = example_list_of_paired_datasets()
@@ -63,6 +82,27 @@ def test_paired_or_unpaired_with_one_element_rejected_against_paired():
     )
     assert_cannot_match(paired, one_element_optional)
     assert_cannot_match(one_element_optional, paired)
+
+
+def test_structure_of_empty_list_is_empty_tree():
+    """Mapping over an empty list still has a structure, so it can produce an empty output collection."""
+    to_match = build_collections_to_match(list_instance(ids=[]))
+    matched = matching.MatchingCollections.for_collections(to_match, TYPE_DESCRIPTION_FACTORY)
+    assert matched is not None
+    mapped_structure = matched.structure
+    assert isinstance(mapped_structure, structure.Tree)
+    assert mapped_structure.children == []
+    assert mapped_structure.collection_type_description.collection_type == "list"
+
+
+def test_structure_of_unenumerated_collection():
+    """A collection mapped over its own type gives an unenumerated structure of that type."""
+    to_match = build_collections_to_match((pair_instance(), "paired"))
+    matched = matching.MatchingCollections.for_collections(to_match, TYPE_DESCRIPTION_FACTORY)
+    assert matched is not None
+    mapped_structure = matched.structure
+    assert isinstance(mapped_structure, structure.UninitializedTree)
+    assert mapped_structure.collection_type_description.collection_type == "paired"
 
 
 def test_query_can_match_list_to_list():
@@ -288,6 +328,9 @@ class MockCollection:
         self.elements = elements
         self.populated = True
         self.column_definitions = None
+
+    def __getitem__(self, index):
+        return self.elements[index]
 
 
 class MockCollectionElement:

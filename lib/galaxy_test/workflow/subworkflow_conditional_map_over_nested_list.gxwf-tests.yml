@@ -1,0 +1,57 @@
+- doc: |
+    Test to verify each dataset of a nested list decides on its own whether a conditional
+    subworkflow mapped over the list runs for it.
+  job:
+    boolean_files:
+      class: Collection
+      collection_type: list:list
+      elements:
+      - identifier: outer1
+        class: Collection
+        elements:
+        - identifier: run
+          class: File
+          filetype: txt
+          contents: "true"
+        - identifier: skip
+          class: File
+          filetype: txt
+          contents: "false"
+      - identifier: outer2
+        class: Collection
+        elements:
+        - identifier: skip
+          class: File
+          filetype: txt
+          contents: "false"
+        - identifier: run
+          class: File
+          filetype: txt
+          contents: "true"
+  outputs:
+    mapped_output:
+      class: Collection
+      collection_type: list:list
+      elements:
+        outer1:
+          class: Collection
+          elements:
+            run:
+              asserts:
+              - that: has_line
+                line: "true"
+            skip:
+              asserts:
+              - that: not_has_text
+                text: "false"
+        outer2:
+          class: Collection
+          elements:
+            skip:
+              asserts:
+              - that: not_has_text
+                text: "false"
+            run:
+              asserts:
+              - that: has_line
+                line: "true"

@@ -56,39 +56,48 @@ class HistoryQuery:
         return HistoryQuery.from_collection_types(collection_types, collection_type_descriptions)
 
     def direct_match(self, hdca: HdcaLike) -> bool:
+        return self.accepts(hdca.collection.collection_type)
+
+    def accepts(self, collection_type: str) -> bool:
+        """Whether a collection of this type can be used without mapping over it."""
         collection_type_descriptions = self.collection_type_descriptions
         if collection_type_descriptions is not None:
-            for collection_type_description in collection_type_descriptions:
-                matches = collection_type_description.accepts(hdca.collection.collection_type)
-                if matches:
-                    return True
-            return False
+            return any(
+                collection_type_description.accepts(collection_type)
+                for collection_type_description in collection_type_descriptions
+            )
 
         return True
 
     def can_map_over(self, hdca: HdcaLike):
+        return self._mapped_input_type(hdca.collection.collection_type)
+
+    def _mapped_input_type(self, collection_type: str):
         collection_type_descriptions = self.collection_type_descriptions
         if collection_type_descriptions is None:
             return False
 
-        hdca_collection_type = hdca.collection.collection_type
         for collection_type_description in collection_type_descriptions:
             if collection_type_description.collection_type.startswith("sample_sheet"):
                 # a split never yields a sample_sheet
                 continue
             # See note about the way this is sorted above.
             factory = collection_type_description.collection_type_description_factory
-            hdca_type = factory.for_collection_type(hdca_collection_type)
-            if hdca_type.can_map_over(collection_type_description):
+            if factory.for_collection_type(collection_type).can_map_over(collection_type_description):
                 return collection_type_description
         return False
 
     def map_over_type(self, hdca: HdcaLike) -> str | None:
         """Literal type ``hdca`` is split into for the input type ``can_map_over`` picks, or ``None``."""
-        collection_type_description = self.can_map_over(hdca)
+        return self.split_type(hdca.collection.collection_type)
+
+    def split_type(self, collection_type: str) -> str | None:
+        """Literal type a collection of this type is split into to map over it, or ``None``."""
+        collection_type_description = self._mapped_input_type(collection_type)
         if not collection_type_description:
             return None
         factory = collection_type_description.collection_type_description_factory
-        hdca_type_description = factory.for_collection_type(hdca.collection.collection_type)
-        split_type: str = hdca_type_description.split_collection_type(collection_type_description.collection_type)
+        split_type: str = factory.for_collection_type(collection_type).split_collection_type(
+            collection_type_description.collection_type
+        )
         return split_type
