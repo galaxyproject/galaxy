@@ -57,6 +57,8 @@ def fake_filesystems(monkeypatch):
     monkeypatch.setattr(commoncrawl.CommonCrawlFilesSource, "required_module", FakeCommonCrawlFileSystem)
     monkeypatch.setattr(iiif, "IIIFFileSystem", FakeIIIFFileSystem)
     monkeypatch.setattr(iiif.IIIFFilesSource, "required_module", FakeIIIFFileSystem)
+    # the root of a source is the URL of its manifest, which is the address the source checks
+    monkeypatch.setattr(iiif, "parse_path", lambda path: (path, None))
 
 
 def _file_sizes(entries) -> dict[str, int | None]:
