@@ -647,6 +647,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         self._check_user_access(user_context)
         self._check_credentials_fresh()
         context = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(context)
         return self._exists(path, context)
 
     def _exists(self, path: str, context: FilesSourceRuntimeContext[TResolvedConfig]) -> bool:

@@ -53,6 +53,8 @@ def test_user_template_source_refuses_this_servers_network(conf):
     file_source = file_sources.get_file_source_path("gxuserfiles://mine/").file_source
     with pytest.raises(ConfigDoesNotAllowException, match="fetch_url_allowlist"):
         file_source.list("/")
+    with pytest.raises(ConfigDoesNotAllowException, match="fetch_url_allowlist"):
+        file_source.exists("/a")
 
 
 def test_allowlisted_user_source_and_admin_source_connect(ftp_server, tmp_path):

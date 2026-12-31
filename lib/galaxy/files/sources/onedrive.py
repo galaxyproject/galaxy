@@ -41,6 +41,10 @@ AccessTokenField = Field(
 DriveMode = Literal["appfolder", "full"]
 
 
+class PathNotFoundInOneDrive(RequestParameterInvalidException):
+    """OneDrive answered that the path does not exist. An address that could not be checked is not this error."""
+
+
 class OneDriveFileSourceTemplateConfiguration(BaseFileSourceTemplateConfiguration):
     access_token: Annotated[str | TemplateExpansion, AccessTokenField]
     drive_api_base: str | TemplateExpansion = "https://graph.microsoft.com/v1.0/me/drive"
@@ -119,7 +123,7 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
                 "Permission denied while accessing OneDrive. Check the Microsoft app registration, granted scopes, and the stored user authorization."
             )
         if response.status_code == 404:
-            raise RequestParameterInvalidException(f"Path not found in OneDrive: {url}")
+            raise PathNotFoundInOneDrive(f"Path not found in OneDrive: {url}")
         if not response.ok:
             try:
                 payload = response.json()
@@ -172,7 +176,7 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
     def _exists(self, path: str, context: FilesSourceRuntimeContext[OneDriveFilesSourceConfiguration]) -> bool:
         try:
             self._request("GET", self._item_url(context.config, path), context)
-        except RequestParameterInvalidException:  # what _request raises for a 404
+        except PathNotFoundInOneDrive:
             return False
         return True
 
