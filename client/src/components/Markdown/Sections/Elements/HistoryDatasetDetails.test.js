@@ -71,7 +71,7 @@ describe("HistoryDatasetDetails.vue", () => {
         expect(sanitizeHtml).not.toHaveBeenCalled();
 
         await wrapper.setProps({ name: "history_dataset_peek" });
-        expect(sanitizeHtml).toHaveBeenCalledWith(dataset.peek, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(dataset.peek, "peek");
         expect(wrapper.find("pre td").text()).toBe("peek");
     });
 

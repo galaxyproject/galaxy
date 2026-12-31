@@ -9,6 +9,7 @@ from beaker.util import parse_cache_config_options
 from xdist.scheduler import LoadScopeScheduling
 
 from galaxy.tool_util.deps.mulled.util import NAMESPACE_HAS_REPO_NAME_KEY
+from galaxy.util.unittest_utils.local_hosts import fake_dns  # noqa: F401
 from galaxy.util.unittest_utils.mock_http_server import mock_http_server  # noqa: F401
 from galaxy_test import shard
 from galaxy_test.conftest import pytest_plugins  # noqa: F401

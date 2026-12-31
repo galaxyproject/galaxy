@@ -1122,6 +1122,7 @@ steps:
             assert_ok=False,
         )
         job_id = run_response["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id)
         icj_id = failed_hdca["implicit_collection_jobs_id"]
         assert icj_id
         index = self.__jobs_index(data=dict(implicit_collection_jobs_id=icj_id))
@@ -1409,6 +1410,30 @@ steps:
         empty_search_response = self._post("jobs/search", data=search_payload, json=True)
         self._assert_status_code_is(empty_search_response, 200)
         assert len(empty_search_response.json()) == 0
+
+    @requires_new_history
+    @skip_without_tool("cat_data_and_sleep")
+    def test_cancel_and_resume_job_requires_ownership(self, history_id):
+        dataset_id = self.__history_with_ok_dataset(history_id)
+        payload = self.dataset_populator.run_tool_payload(
+            tool_id="cat_data_and_sleep",
+            inputs={"sleep_time": 60, "input1": {"src": "hda", "id": dataset_id}},
+            history_id=history_id,
+        )
+        job_id = self._post("tools", data=payload).json()["jobs"][0]["id"]
+        with self._different_user():
+            # The outputs are public, so another user can view the job ...
+            self._assert_status_code_is(self._get(f"jobs/{job_id}"), 200)
+            # ... but cannot cancel or resume it.
+            self._assert_status_code_is(self._delete(f"jobs/{job_id}"), 403)
+            self._assert_status_code_is(self._put(f"jobs/{job_id}/resume"), 403)
+        with self._different_user(anon=True):
+            self._assert_status_code_is(self._delete(f"jobs/{job_id}"), 403)
+            self._assert_status_code_is(self._put(f"jobs/{job_id}/resume"), 403)
+        assert self.dataset_populator.get_job_details(job_id).json()["state"] not in ("deleted", "deleting")
+        delete_job_response = self._delete(f"jobs/{job_id}")
+        self._assert_status_code_is(delete_job_response, 200)
+        assert delete_job_response.json() is True
 
     @requires_new_history
     @transient_failure(issue=21242, potentially_fixed=True)

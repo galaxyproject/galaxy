@@ -838,13 +838,21 @@ class EmailNotificationTemplateBuilder(Protocol):
             galaxy_url=galaxy_url,
         )
 
+    #: Whether the HTML body is autoescaped. Off by default, because the message
+    #: template is handed HTML that is already rendered. Builders whose template
+    #: only gets raw values turn it on.
+    autoescape_html: bool = False
+
     def get_body(self, template_format: TemplateFormats) -> str:
         template_path = f"mail/notifications/{self.notification.category}-email.{template_format.value}"
         context = self.build_context(template_format)
+        # Only autoescape when the builder opts in, and never for plain text.
+        autoescape = self.autoescape_html and template_format == TemplateFormats.HTML
         return templates.render(
             template_path,
             context.model_dump(),
             self.config.templates_dir,
+            autoescape=autoescape,
         )
 
 
@@ -874,6 +882,9 @@ class NewSharedItemEmailNotificationTemplateBuilder(EmailNotificationTemplateBui
     def get_subject(self) -> str:
         content = cast(NewSharedItemNotificationContent, self.get_content(TemplateFormats.TXT))
         return f"[Galaxy] New {content.item_type} shared with you: {content.item_name}"
+
+    # item_name/owner_name are raw user-supplied strings; escape them in HTML.
+    autoescape_html = True
 
 
 class StorageOperationEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):

@@ -3821,6 +3821,7 @@ class DataSourceTool(OutputParameterJSONTool):
             GALAXY_DATATYPES_CONF_FILE=param_dict.get("GALAXY_DATATYPES_CONF_FILE"),
             GALAXY_ROOT_DIR=param_dict.get("GALAXY_ROOT_DIR"),
             TOOL_PROVIDED_JOB_METADATA_FILE=self.provided_metadata_file,
+            FETCH_URL_ALLOWLIST=[str(ip) for ip in app.config.fetch_url_allowlist_ips],
         )
         json_filename = None
         for out_name, data in out_data.items():

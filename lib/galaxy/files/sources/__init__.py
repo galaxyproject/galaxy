@@ -50,6 +50,23 @@ if TYPE_CHECKING:
     )
 
 
+# USER_FILE_SOURCES_SCHEME in galaxy.managers.file_source_instances; importing it here would be circular
+USER_TEMPLATE_SCHEME = "gxuserfiles"
+# configuration fields through which a user template can name the server a file source connects to
+ADDRESS_FIELDS = (
+    "host",
+    "url",
+    "base_url",
+    "endpoint",
+    "endpoint_url",
+    "api_url",
+    "hostid",
+    "onezone_domain",
+    "drive_api_base",
+    "manifest_url",
+)
+
+
 class PluginKind(str, Enum):
     """Enum to distinguish between different kinds or categories of plugins."""
 
@@ -262,6 +279,32 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
     Assuming a File Source named `MyFileSource`:
     - `MyFileSourceTemplateConfiguration`: A template configuration class that defines the template variables.
     - `MyFileSourceConfiguration`: A resolved configuration class that defines the final configuration after template resolution.
+
+    Server addresses
+    ----------------
+
+    Treat the address of the server a file source talks to (a URL, endpoint or host in its configuration) as
+    written by a user: administrators offer file source templates whose variables users fill in. Such an
+    address has to be checked against the `fetch_url_allowlist` of the Galaxy configuration, available as
+    `self._file_sources_config.fetch_url_allowlist`, so that a file source reaches a server on a private
+    network only if the administrator listed its address.
+
+    - Send HTTP requests with the clients of `galaxy.files.checked_http`: `checked_request` and
+      `checked_session` (requests), `checked_urlopen` (urllib) and `checked_aiohttp_session` (aiohttp).
+      They check every URL, redirect hops included, and connect only to an address that was checked.
+      Use them for URLs that a server names in its responses as well.
+    - Do not call `requests`, `urllib.request.urlopen`, `aiohttp` or `httpx` with such an address.
+      `test/unit/files/test_sources_use_checked_http.py` fails when a plugin module does.
+    - When a third-party client sends the requests (a PyFilesystem2 or fsspec filesystem, an SDK), call
+      `galaxy.files.checked_http.check_server_address` with the configured address each time before
+      creating the client, in `_open_fs` for example. This checks the address as configured, once: the
+      client resolves the host again when it connects, and the redirects it follows are not checked. If
+      the client accepts a `requests` session or an HTTP transport per instance, pass it one of the
+      checking clients instead. Do not patch the client. State what is left unchecked in a comment.
+    - For a file source created from a user template, this class checks the configuration fields named in
+      `ADDRESS_FIELDS` before each operation, whatever protocol the plugin speaks. Give the server address
+      of a new plugin one of these names, or add its name to `ADDRESS_FIELDS`. Override
+      `_refuse_private_addresses` when the address is built from other fields, as the Azure plugin does.
     """
 
     plugin_kind: ClassVar[PluginKind] = PluginKind.rfs  # Remote File Source by default, override in subclasses
@@ -534,6 +577,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
                 raise RequestParameterInvalidException("Offset must be greater than or equal to 0.")
 
         resolved_config = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(resolved_config)
         write_intent = opts.write_intent if opts else False
         return self._list(resolved_config, path, recursive, write_intent, limit, offset, query, sort_by)
 
@@ -559,6 +603,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         self._ensure_writeable()
         self._check_user_access(user_context)
         context = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(context)
         return self._create_entry(entry_data, context)
 
     def _create_entry(self, entry_data: EntryData, context: FilesSourceRuntimeContext[TResolvedConfig]) -> Entry:
@@ -580,6 +625,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         self._check_user_access(user_context)
         self._check_credentials_fresh()
         resolved_config = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(resolved_config)
         return self._write_from(target_path, native_path, resolved_config) or target_path
 
     @abc.abstractmethod
@@ -602,6 +648,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         self._check_user_access(user_context)
         self._check_credentials_fresh()
         resolved_config = self._get_runtime_context(opts, user_context, metadata_out=metadata_out)
+        self._refuse_private_addresses(resolved_config)
         self._realize_to(source_path, native_path, resolved_config)
 
     @abc.abstractmethod
@@ -616,6 +663,23 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
     def _ensure_writeable(self):
         if not self.get_writable():
             raise Exception("Cannot write to a non-writable file source.")
+
+    @property
+    def _from_user_template(self) -> bool:
+        return self.get_scheme() == USER_TEMPLATE_SCHEME
+
+    def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[TResolvedConfig]) -> None:
+        # a source in the file sources configuration is trusted here; every source made from a user template
+        # is checked, because its address can come from the user. Plugins that use galaxy.files.checked_http
+        # check their requests in both cases.
+        if not self._from_user_template:
+            return
+        config = context.config
+        addresses = [getattr(config, name) for name in ADDRESS_FIELDS if isinstance(getattr(config, name, None), str)]
+        # galaxy.files.uris imports galaxy.files, which imports this module
+        from galaxy.files.uris import refuse_private_addresses
+
+        refuse_private_addresses(addresses, self._file_sources_config.fetch_url_allowlist or [], self.label)
 
     def _check_user_access(self, user_context):
         """Raises an exception if the given user doesn't have the rights to access this file source.

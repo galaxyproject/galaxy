@@ -1,29 +1,39 @@
 import json
 import logging
+import math
 import time
+from datetime import (
+    datetime,
+    timezone,
+)
+from email.utils import parsedate_to_datetime
 from typing import (
     Any,
     Optional,
 )
 from urllib.parse import quote
 
+from requests import Session as RequestsSession
+
 from galaxy import exceptions
-from galaxy.files import (
-    ConfiguredFileSources,
-    FileSourcesUserContext,
-)
+from galaxy.files import FileSourcesUserContext
 from galaxy.files.models import (
     FilesSourceOptions,
     PartialFilesSourceProperties,
     RealizedSourceMetadata,
 )
-from galaxy.files.uris import stream_url_to_file
+from galaxy.files.uris import (
+    ensure_file_sources,
+    stream_url_to_file,
+    ValidatingSession,
+)
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
     requests,
 )
 from galaxy.util.config_parsers import IpAllowedListEntryT
 from galaxy.util.path import StrPath
+from galaxy.util.user_agent import get_default_headers
 
 log = logging.getLogger(__name__)
 
@@ -110,28 +120,59 @@ class RetryOptions:
     override_retry_after: Optional[float] = None
 
 
-def retry_and_get(get_url: str, retry_options: RetryOptions, headers: Optional[dict] = None) -> requests.Response:
-    response = requests.get(get_url, timeout=DEFAULT_SOCKET_TIMEOUT, headers=headers)
+# The longest wait before a DRS request is repeated, whatever the server asks for.
+MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _retry_after_seconds(retry_after: str) -> float:
+    """Return the wait a Retry-After header asks for, between 0 and ``MAX_RETRY_AFTER_SECONDS``.
+
+    The header holds a number of seconds or an HTTP date. Anything else gives the longest wait.
+    """
+    try:
+        seconds = float(retry_after)
+        if math.isnan(seconds) or seconds < 0:
+            return MAX_RETRY_AFTER_SECONDS
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(retry_after)
+        except (TypeError, ValueError):
+            return MAX_RETRY_AFTER_SECONDS
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        try:
+            seconds = (retry_at - datetime.now(timezone.utc)).total_seconds()
+        except OverflowError:
+            return MAX_RETRY_AFTER_SECONDS
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER_SECONDS)
+
+
+def retry_and_get(
+    session: RequestsSession, get_url: str, retry_options: RetryOptions, headers: Optional[dict] = None
+) -> requests.Response:
+    response = session.get(get_url, timeout=DEFAULT_SOCKET_TIMEOUT, headers=headers)
     response.raise_for_status()
     if response.status_code == 202:
         if retry_options.retry_times == 0:
             raise Exception("Timeout waiting on DRS URI response")
         if "Retry-After" not in response.headers:
             raise ValueError("Remote DRS URI response invalid (Retry-After must be specified for 202 statuses)")
-        retry_after = retry_options.override_retry_after or float(response.headers["Retry-After"])
+        retry_after = retry_options.override_retry_after or _retry_after_seconds(response.headers["Retry-After"])
         time.sleep(retry_after)
         retry_options.retry_times -= 1
-        return retry_and_get(get_url, retry_options)
+        return retry_and_get(session, get_url, retry_options, headers=headers)
     else:
         return response
 
 
-def _get_access_info(obj_url: str, access_method: dict, headers: Optional[dict] = None) -> tuple[str, dict]:
+def _get_access_info(
+    session: RequestsSession, obj_url: str, access_method: dict, headers: Optional[dict] = None
+) -> tuple[str, dict]:
     # Prefer access_id resolution to get signed/authenticated URLs
     if access_method.get("access_id"):
         access_id = access_method["access_id"]
         access_get_url = f"{obj_url}/access/{access_id}"
-        access_response = requests.get(access_get_url, timeout=DEFAULT_SOCKET_TIMEOUT, headers=headers)
+        access_response = session.get(access_get_url, timeout=DEFAULT_SOCKET_TIMEOUT, headers=headers)
         access_response.raise_for_status()
         access_response_object = access_response.json()
         access_url = access_response_object
@@ -151,7 +192,7 @@ def _get_access_info(obj_url: str, access_method: dict, headers: Optional[dict] 
 
 
 def _download_s3_file(s3_url: str, target_path: StrPath, headers: Optional[dict] = None) -> None:
-    """Download file from S3 URL directly using s3fs or requests (for signed URLs)."""
+    """Download a public file from an S3 URL with s3fs, or with requests for signed URLs."""
     try:
         # If the URL has query parameters (signed URL), use requests directly
         if "?" in s3_url and ("X-Amz-Algorithm" in s3_url or "Signature" in s3_url):
@@ -164,40 +205,21 @@ def _download_s3_file(s3_url: str, target_path: StrPath, headers: Optional[dict]
                     f.write(chunk)
             return
 
-        # For raw S3 URLs, try s3fs with different access patterns
+        # The server that answered the DRS request names the bucket and key, so the object is read
+        # anonymously, never with the credentials of this process.
         log.debug(f"Using s3fs for S3 URL: {s3_url}")
         import s3fs
 
         s3_path = s3_url[5:]  # Remove 's3://' prefix
-
-        # Try different S3 access methods in order of preference
-        access_methods = [
-            ("anonymous", lambda: s3fs.S3FileSystem(anon=True)),
-            ("authenticated", lambda: s3fs.S3FileSystem()),
-            ("requester_pays", lambda: s3fs.S3FileSystem(requester_pays=True)),
-        ]
-
-        last_error = None
-        for method_name, fs_factory in access_methods:
-            try:
-                fs = fs_factory()
-                with fs.open(s3_path, "rb") as s3_file:
-                    with open(target_path, "wb") as local_file:
-                        while True:
-                            chunk = s3_file.read(CHUNK_SIZE)
-                            if not chunk:
-                                break
-                            local_file.write(chunk)
-                log.debug(f"S3 download successful using {method_name} access")
-                return
-            except Exception as e:
-                log.debug(f"S3 {method_name} access failed: {e}")
-                last_error = e
-                continue
-
-        # If all methods failed, raise the last error
-        if last_error:
-            raise last_error
+        fs = s3fs.S3FileSystem(anon=True)
+        with fs.open(s3_path, "rb") as s3_file:
+            with open(target_path, "wb") as local_file:
+                while True:
+                    chunk = s3_file.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    local_file.write(chunk)
+        log.debug("S3 download successful using anonymous access")
 
     except ImportError as e:
         raise ImportError("s3fs package is required for S3 URL support") from e
@@ -404,51 +426,58 @@ def fetch_drs_to_file(
             get_url = f"{scheme}://{netspec}/ga4gh/drs/v1/objects/{object_id}"
         else:
             raise ValueError(f"Invalid DRS URI format: {drs_uri}")
-    response = retry_and_get(get_url, retry_options or RetryOptions(), headers=headers)
-    response.raise_for_status()
-    response_object = response.json()
-    access_methods = response_object.get("access_methods", [])
-    if len(access_methods) == 0:
-        raise ValueError(f"No access methods found in DRS response for {drs_uri}")
+    headers = {**(headers or {}), **get_default_headers()}
+    with ValidatingSession(fetch_url_allowlist or []) as session:
+        response = retry_and_get(session, get_url, retry_options or RetryOptions(), headers=headers)
+        response.raise_for_status()
+        response_object = response.json()
+        access_methods = response_object.get("access_methods", [])
+        if len(access_methods) == 0:
+            raise ValueError(f"No access methods found in DRS response for {drs_uri}")
 
-    if metadata_out is not None:
-        drs_name = sanitize_drs_name(response_object.get("name"))
-        if drs_name:
-            metadata_out["name"] = drs_name
+        if metadata_out is not None:
+            drs_name = sanitize_drs_name(response_object.get("name"))
+            if drs_name:
+                metadata_out["name"] = drs_name
 
-    downloaded = False
-    for access_method in access_methods:
-        access_url, access_headers = _get_access_info(get_url, access_method, headers=headers)
-        opts = FilesSourceOptions()
-        if access_method["type"] == "https":
-            extra_props = {
-                "http_headers": access_headers or {},
-                "fetch_url_allowlist": fetch_url_allowlist or [],
-            }
-            opts.extra_props = PartialFilesSourceProperties(**extra_props)
-        elif access_method["type"] == "s3":
-            # S3 access method - requires S3 file source configuration
-            # Note: SPARC datasets use "Requester Pays" buckets which require
-            # RequestPayer='requester' parameter (not currently supported by Galaxy S3 file source)
-            log.debug(f"Processing S3 access method: {access_url}")
-            extra_props = {
-                "fetch_url_allowlist": fetch_url_allowlist or [],
-            }
-            opts.extra_props = PartialFilesSourceProperties(**extra_props)
+        downloaded = False
+        for access_method in access_methods:
+            access_url, access_headers = _get_access_info(session, get_url, access_method, headers=headers)
+            opts = FilesSourceOptions()
+            if access_method["type"] in ("https", "ftp"):
+                extra_props = {
+                    "http_headers": access_headers or {},
+                    "fetch_url_allowlist": fetch_url_allowlist or [],
+                }
+                opts.extra_props = PartialFilesSourceProperties(**extra_props)
+            elif access_method["type"] == "s3":
+                # S3 access method - requires S3 file source configuration
+                # Note: SPARC datasets use "Requester Pays" buckets which require
+                # RequestPayer='requester' parameter (not currently supported by Galaxy S3 file source)
+                log.debug(f"Processing S3 access method: {access_url}")
+                extra_props = {
+                    "fetch_url_allowlist": fetch_url_allowlist or [],
+                }
+                opts.extra_props = PartialFilesSourceProperties(**extra_props)
 
-        try:
-            # Handle S3 URLs directly using s3fs instead of going through file sources
+            # Public S3 objects are read directly with s3fs. An object that needs credentials is left
+            # to the file sources below, so only an S3 source that is configured for it can read it.
             if access_url.startswith("s3://"):
-                log.debug(f"Handling S3 URL directly: {access_url}")
-                _download_s3_file(access_url, target_path, access_headers)
-                downloaded = True
-                break
-            else:
-                file_sources = (
-                    user_context.file_sources
-                    if user_context
-                    else ConfiguredFileSources.from_dict(None, load_stock_plugins=True)
-                )
+                try:
+                    log.debug(f"Handling S3 URL directly: {access_url}")
+                    _download_s3_file(access_url, target_path, access_headers)
+                    downloaded = True
+                    break
+                except Exception as e:
+                    log.debug(f"Anonymous access to {access_url} failed, trying the configured file sources: {e}")
+
+            file_sources = ensure_file_sources(user_context.file_sources if user_context else None)
+            try:
+                file_sources.get_file_source_path(access_url)
+            except exceptions.RequestParameterInvalidException:
+                # No file source handles this access method, try the next one.
+                continue
+            try:
                 stream_url_to_file(
                     access_url,
                     target_path=str(target_path),
@@ -458,12 +487,12 @@ def fetch_drs_to_file(
                 )
                 downloaded = True
                 break
-        except exceptions.RequestParameterInvalidException as e:
-            log.debug(f"Failed to fetch via {access_method['type']} access method: {e}")
-            continue
-        except Exception as e:
-            log.debug(f"Unexpected error with {access_method['type']} access method: {e}")
-            continue
+            except exceptions.MessageException:
+                # Verification and configuration refusals stop the lookup.
+                raise
+            except Exception as e:
+                log.debug(f"Unexpected error with {access_method['type']} access method: {e}")
+                continue
 
     if not downloaded:
         unimplemented_access_types = [m["type"] for m in access_methods]

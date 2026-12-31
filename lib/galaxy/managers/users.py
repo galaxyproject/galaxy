@@ -2,6 +2,7 @@
 Manager and Serializer for Users.
 """
 
+import calendar
 import hashlib
 import logging
 import random
@@ -19,6 +20,7 @@ from sqlalchemy import (
     exc,
     select,
     true,
+    update,
 )
 from sqlalchemy.exc import NoResultFound
 
@@ -181,17 +183,37 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         return user
 
     def update_email(
-        self, trans, user: User, new_email: str, *, commit: bool = True, send_activation_email: bool = True
+        self,
+        trans,
+        user: User,
+        new_email: str,
+        *,
+        commit: bool = True,
+        send_activation_email: bool = True,
+        asserted_by_identity_provider: bool = False,
     ) -> None:
         """
         Update a user's email address, keeping the private role in sync and honoring activation settings.
         Raises RequestParameterInvalidException on validation errors.
+
+        Non-admins are held to the address policy below, unless the address comes from an external identity
+        provider (``asserted_by_identity_provider``) rather than from the user.
         """
+        user_chosen = not asserted_by_identity_provider and not trans.user_is_admin
+        if user.email != new_email and user_chosen and self.logins_resolve_accounts_by_email():
+            # Refused before validation, so that the error does not reveal whether the address is registered.
+            raise exceptions.ConfigDoesNotAllowException("Email changes are not allowed in this Galaxy instance")
         message = validate_email(trans, new_email, user)
         if message:
             raise exceptions.RequestParameterInvalidException(message)
         if user.email == new_email:
             return
+        if user_chosen and new_email.lower() in (
+            admin_email.lower() for admin_email in trans.app.config.admin_users_list
+        ):
+            # admin_users grants administrator rights by address alone. The message is the one for a
+            # taken address, so that it does not reveal which addresses belong to administrators.
+            raise exceptions.RequestParameterInvalidException(f"User with email '{new_email}' already exists.")
         private_role = trans.app.security_agent.get_private_user_role(user)
         private_role.name = new_email
         private_role.description = f"Private role for {new_email}"
@@ -200,6 +222,8 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         session.add_all([user, private_role])
         if trans.app.config.user_activation_on:
             user.active = False
+            # A token mailed to the previous address must not verify this one.
+            user.activation_token = None
             if send_activation_email:
                 if not self.send_activation_email(trans, user.email, user.username):
                     session.rollback()
@@ -231,8 +255,27 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             raise exceptions.ConfigDoesNotAllowException(
                 "The configuration of this Galaxy instance does not allow admins to delete users."
             )
+        # Revoke before setting the flag, so both are committed together.
+        self._revoke_credentials(user)
         super().delete(user, flush=flush)
         self._stop_all_jobs_from_user(user)
+
+    def _revoke_credentials(self, user):
+        """Invalidate the user's browser sessions and expire their password reset tokens."""
+        session = self.session()
+        GalaxySession = self.app.model.GalaxySession
+        session.execute(
+            update(GalaxySession)
+            .where(GalaxySession.user_id == user.id, GalaxySession.is_valid == true())
+            .values(is_valid=False)
+        )
+        PasswordResetToken = self.app.model.PasswordResetToken
+        current_time = now()
+        session.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.expiration_time > current_time)
+            .values(expiration_time=current_time)
+        )
 
     def _stop_all_jobs_from_user(self, user):
         active_jobs = self._get_all_active_jobs_from_user(user)
@@ -255,6 +298,10 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             )
         if user.purged:
             raise exceptions.ItemDeletionException("Purged user cannot be undeleted.")
+        if user.deleted:
+            # Sessions and reset tokens from before the deletion must not work again,
+            # including those of users deleted before deletion revoked them.
+            self._revoke_credentials(user)
         super().undelete(user, flush=flush)
 
     def purge(self, user, flush=True):
@@ -409,6 +456,23 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return trans and trans.user_is_admin
         return self.app.config.is_admin_user(user)
 
+    def logins_resolve_accounts_by_email(self) -> bool:
+        """
+        Whether a login can land in an existing account by its email address alone, so that a self-chosen
+        address would claim the account that someone else's first login lands in. Remote user logins look
+        accounts up by email, accounts come only from external logins when local accounts are disabled, and
+        a first OIDC login is associated with the account that has its email when there is a single OIDC
+        provider and no other authenticators (``fixed_delegated_auth``) or when the provider is handled by
+        python-social-auth (``oidc_logins_associate_by_email``).
+        """
+        config = self.app.config
+        return (
+            config.use_remote_user
+            or config.disable_local_accounts
+            or config.fixed_delegated_auth
+            or config.oidc_logins_associate_by_email
+        )
+
     def admins(self, filters=None, **kwargs):
         """
         Return a list of admin Users.
@@ -503,20 +567,18 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return None, "Please provide a token or a user and password."
         if token:
             token_result = trans.sa_session.get(self.app.model.PasswordResetToken, token)
-            if not token_result or not token_result.expiration_time > now():
+            user = token_result.user if token_result else None
+            if not token_result or not token_result.expiration_time > now() or user is None or user.deleted:
                 return None, "Invalid or expired password reset token, please request a new one."
-            user = token_result.user
             message = self.__set_password(trans, user, password, confirm)
             if message:
                 return None, message
-            token_result.expiration_time = now()
-            trans.sa_session.add(token_result)
             return user, "Password has been changed. Token has been invalidated."
         else:
             if not isinstance(id, int):
                 id = self.app.security.decode_id(id)
             user = self.by_id(id)
-            if user:
+            if user and not user.deleted:
                 message = self.app.auth_manager.check_change_password(user, current, trans.request)
                 if message:
                     return None, message
@@ -525,7 +587,12 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                     return None, message
                 return user, "Password has been changed."
             else:
-                return user, "User not found."
+                return None, "User not found."
+
+    def set_password(self, trans, user, password, confirm=None) -> None:
+        """Set a password for an authorized caller; raise RequestParameterInvalidException if invalid."""
+        if message := self.__set_password(trans, user, password, password if confirm is None else confirm):
+            raise exceptions.RequestParameterInvalidException(message)
 
     def __set_password(self, trans, user, password, confirm):
         if not password:
@@ -538,21 +605,23 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             else:
                 # Save new password
                 user.set_password_cleartext(password)
-                # Invalidate all other sessions
-                if trans.galaxy_session:
-                    stmt = select(self.app.model.GalaxySession).where(
-                        and_(
-                            self.app.model.GalaxySession.user_id == user.id,
-                            self.app.model.GalaxySession.is_valid == true(),
-                            self.app.model.GalaxySession.id != trans.galaxy_session.id,
-                        )
+                # Preserve the caller's session, if any.
+                stmt = select(self.app.model.GalaxySession).where(
+                    and_(
+                        self.app.model.GalaxySession.user_id == user.id,
+                        self.app.model.GalaxySession.is_valid == true(),
                     )
-                    for other_galaxy_session in trans.sa_session.scalars(stmt):
-                        other_galaxy_session.is_valid = False
-                        trans.sa_session.add(other_galaxy_session)
+                )
+                if trans.galaxy_session:
+                    stmt = stmt.where(self.app.model.GalaxySession.id != trans.galaxy_session.id)
+                for other_galaxy_session in trans.sa_session.scalars(stmt):
+                    other_galaxy_session.is_valid = False
+                    trans.sa_session.add(other_galaxy_session)
+                self.expire_reset_tokens(trans, user)
                 trans.sa_session.add(user)
                 trans.sa_session.commit()
                 trans.log_event("User change password")
+                log.info("Password changed for user %s.", user.id)
         else:
             return "Failed to determine user, access denied."
 
@@ -663,14 +732,36 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return urlparse(instance_access_url).netloc or None
         return None
 
+    def expire_reset_tokens(self, trans, user) -> None:
+        stmt = select(self.app.model.PasswordResetToken).where(
+            and_(
+                self.app.model.PasswordResetToken.user_id == user.id,
+                self.app.model.PasswordResetToken.expiration_time > now(),
+            )
+        )
+        for token in trans.sa_session.scalars(stmt):
+            token.expiration_time = now()
+            trans.sa_session.add(token)
+
     def get_reset_token(self, trans, email):
         reset_user = self.by_email(email)
         if not reset_user:
             reset_user = self.by_email(email, case_sensitive=False)
         if reset_user and not reset_user.deleted:
-            prt = self.app.model.PasswordResetToken(reset_user)
-            trans.sa_session.add(prt)
-            trans.sa_session.commit()
+            # A repeated request gets the live link again: requests cannot pile up live tokens,
+            # and a request by someone else leaves a link that was already sent working.
+            PasswordResetToken = self.app.model.PasswordResetToken
+            stmt = (
+                select(PasswordResetToken)
+                .where(PasswordResetToken.user_id == reset_user.id, PasswordResetToken.expiration_time > now())
+                .order_by(PasswordResetToken.expiration_time.desc())
+                .limit(1)
+            )
+            prt = trans.sa_session.scalars(stmt).first()
+            if prt is None:
+                prt = PasswordResetToken(reset_user)
+                trans.sa_session.add(prt)
+                trans.sa_session.commit()
             return reset_user, prt
         return None, None
 
@@ -693,6 +784,34 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         self.session().add(user)
         session = self.session()
         session.commit()
+
+    def is_login_allowed(self, user) -> bool:
+        """
+        Whether a user who proved their password may log in: not deleted or purged, and activated
+        or still within the activation grace period. The login form also refuses external users,
+        this check deliberately does not.
+        """
+        if user.deleted or user.purged:
+            return False
+        if self.app.config.user_activation_on and not user.active:
+            return self._is_within_activation_grace_period(user)
+        return True
+
+    def _is_within_activation_grace_period(self, user) -> bool:
+        grace_period_hours = int(self.app.config.activation_grace_period)
+        # create_time is a naive UTC timestamp
+        seconds_since_created = time.time() - calendar.timegm(user.create_time.timetuple())
+        return grace_period_hours != 0 and seconds_since_created <= grace_period_hours * 3600
+
+    def may_obtain_api_key(self, user) -> bool:
+        """
+        Whether a user may be handed an API key: not deleted or purged, and activated when
+        ``user_activation_on`` is set. The activation grace period of the login form does not
+        apply, because a key keeps working after that period ends.
+        """
+        if user.deleted or user.purged:
+            return False
+        return not self.app.config.user_activation_on or bool(user.active)
 
     def get_or_create_remote_user(self, remote_user_email):
         """
@@ -824,11 +943,19 @@ class UserDeserializer(base.ModelDeserializer):
     def add_deserializers(self):
         super().add_deserializers()
         user_deserializers: dict[str, base.Deserializer] = {
-            "active": self.default_deserializer,
+            "active": self.deserialize_active,
             "username": self.deserialize_username,
             "preferred_object_store_id": self.deserialize_preferred_object_store_id,
         }
         self.deserializers.update(user_deserializers)
+
+    def deserialize_active(self, item, key, active, trans=None, **context):
+        # Activation is the email-verification gate under user_activation_on: a user
+        # who could flip it themselves would skip verifying a new address, or the
+        # address they registered with once the grace period ends.
+        if trans is None or not trans.user_is_admin:
+            raise exceptions.AdminRequiredException("Only an administrator can change whether a user is active.")
+        return self.deserialize_bool(item, key, active, **context)
 
     def deserialize_preferred_object_store_id(self, item: Any, key: Any, val: Any, trans=None, **context):
         preferred_object_store_id = val

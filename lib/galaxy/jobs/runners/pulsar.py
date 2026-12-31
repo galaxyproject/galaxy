@@ -41,7 +41,10 @@ from pulsar.client.staging import DEFAULT_DYNAMIC_COLLECTION_PATTERN
 from sqlalchemy import select
 
 from galaxy import model
-from galaxy.exceptions import InsufficientPermissionsException
+from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
+    InsufficientPermissionsException,
+)
 from galaxy.job_execution.compute_environment import (
     ComputeEnvironment,
     dataset_path_to_extra_path,
@@ -118,6 +121,8 @@ def _tool_provided_metadata_client_outputs(
 # Is there a good way to infer some default for this? Can only use
 # url_for from web threads. https://gist.github.com/jmchilton/9098762
 DEFAULT_GALAXY_URL = "http://localhost:8080"
+# With these file actions Pulsar transfers files through the job files API, authorized by the job key.
+JOB_FILES_API_FILE_ACTIONS = ("remote_transfer", "remote_transfer_tus")
 
 PULSAR_PARAM_SPECS = dict(
     transport=dict(map=specs.to_str_or_none, valid=specs.is_in("urllib", "curl", None), default=None),
@@ -541,6 +546,16 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         remote_job_config = None
         compute_environment: Optional[PulsarComputeEnvironment] = None
         remote_container = None
+
+        if job_destination.params.get("default_file_action") in JOB_FILES_API_FILE_ACTIONS:
+            try:
+                self.app.config.check_job_keys_allowed()
+            except ConfigDoesNotAllowException as e:
+                log.error("failure preparing job %d: %s", job_wrapper.job_id, e)
+                job_state = self._job_state(job_wrapper.get_job(), job_wrapper)
+                job_state.fail_message = str(e)
+                self.work_queue.put((self.fail_job, job_state))
+                return command_line, client, remote_job_config, compute_environment, remote_container
 
         fail_or_resubmit = False
         try:

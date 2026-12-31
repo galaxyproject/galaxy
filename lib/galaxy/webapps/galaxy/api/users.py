@@ -154,6 +154,17 @@ CustomBuildCreationBody = Body(
 UserCreationBody = Body(default=..., title="Create User", description="The values to add create a user.")
 AnyUserModel = Union[DetailedUserModel, AnonUserModel]
 
+# Disable changing these when enable_account_interface is false.
+ACCOUNT_IDENTITY_FIELDS = frozenset({"active", "username"})
+
+
+def ensure_account_modification_allowed(trans: ProvidesUserContext, message: str) -> None:
+    """Reject non-admin account changes when ``enable_account_interface`` is disabled."""
+    # Enforced in the controller rather than UserManager because OIDC profile sync writes these
+    # same fields through the manager precisely when the option is off.
+    if not trans.app.config.enable_account_interface and not trans.user_is_admin:
+        raise exceptions.ConfigDoesNotAllowException(message)
+
 
 @router.cbv
 class FastAPIUsers:
@@ -678,6 +689,8 @@ class FastAPIUsers:
         current_user = trans.user
         user_to_update = self.service.get_non_anonymous_user_full(trans, user_id, deleted=deleted)
         data = payload.model_dump(exclude_unset=True)
+        if not ACCOUNT_IDENTITY_FIELDS.isdisjoint(data):
+            ensure_account_modification_allowed(trans, "Account modification is not allowed in this Galaxy instance")
         self.service.user_deserializer.deserialize(user_to_update, data, user=current_user, trans=trans)
         return self.service.user_to_detailed_model(user_to_update)
 
@@ -710,6 +723,7 @@ class FastAPIUsers:
                 self.service.user_manager.delete(user_to_update)
         else:
             if trans.user == user_to_update:
+                ensure_account_modification_allowed(trans, "Account deletion is not allowed in this Galaxy instance")
                 self.service.user_manager.delete(user_to_update)
             else:
                 raise exceptions.InsufficientPermissionsException("You may only delete your own account.")
@@ -950,12 +964,14 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
         """
         payload = payload or {}
         user = self._get_user(trans, id)
+        # The form still offers the user info form and the extra preferences while the account interface is disabled.
+        if any(key in ("email", "username") or key.startswith("address_") for key in payload):
+            ensure_account_modification_allowed(trans, "Account modification is not allowed in this Galaxy instance")
         # Update email
         if "email" in payload:
             email = payload.get("email")
-            self.user_manager.update_email(
-                trans, user, email, commit=False, send_activation_email=True  # commit at the end of the handler
-            )
+            # Committed at the end of the handler, or earlier by send_activation_email once the mail is sent.
+            self.user_manager.update_email(trans, user, email, commit=False, send_activation_email=True)
         # Update public name
         if "username" in payload:
             username = payload.get("username")
@@ -1019,14 +1035,15 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
                 address_dicts[index] = address_dicts.get(index) or {}
                 address_dicts[index][attribute] = payload[item]
                 address_count = max(address_count, index + 1)
+        existing_addresses = {address.id: address for address in user.addresses}
         user.addresses = []
         for index in range(0, address_count):
             d = address_dicts[index]
             if d.get("id"):
-                try:
-                    user_address = trans.sa_session.get(UserAddress, trans.security.decode_id(d["id"]))
-                except Exception as e:
-                    raise exceptions.ObjectNotFound(f"Failed to access user address ({d['id']}). {e}")
+                # Only the user's own addresses can be updated; any other id is treated as unknown.
+                user_address = existing_addresses.get(trans.security.decode_id(d["id"]))
+                if user_address is None:
+                    raise exceptions.ObjectNotFound(f"User address ({d['id']}) not found.")
             else:
                 user_address = UserAddress()
                 trans.log_event("User address added")
@@ -1064,7 +1081,16 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
         Allows to the logged-in user to change own password.
         """
         payload = payload or {}
-        user, message = self.user_manager.change_password(trans, id=id, **payload)
+        self._get_user(trans, id)
+        ensure_account_modification_allowed(trans, "Password changes are not allowed in this Galaxy instance")
+        # Only these keys: a token in the payload would select the user the token belongs to.
+        user, message = self.user_manager.change_password(
+            trans,
+            id=id,
+            current=payload.get("current"),
+            password=payload.get("password"),
+            confirm=payload.get("confirm"),
+        )
         if user is None:
             raise exceptions.AuthenticationRequired(message)
         return {"message": "Password has been changed."}

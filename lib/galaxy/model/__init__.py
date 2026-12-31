@@ -178,9 +178,11 @@ from galaxy.objectstore.templates import (
 )
 from galaxy.schema.fetch_data import encode_fetch_request_ids
 from galaxy.schema.invocation import (
+    FailureReason,
     InvocationCancellationUserRequest,
     InvocationState,
     InvocationStepState,
+    InvocationUnexpectedFailure,
 )
 from galaxy.schema.schema import (
     DatasetCollectionPopulatedState,
@@ -10167,11 +10169,36 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
             raise Exception("Workflow invocation without state, this should not happen")
 
     def get_last_workflow_invocation_step_update_time(self) -> Optional[datetime]:
+        """Return when a step of this invocation or of one of its subworkflow invocations last changed.
+
+        Subworkflow invocations at any depth are included, because they are scheduled as part of
+        this invocation.
+        """
         session = required_object_session(self)
+        association = WorkflowInvocationToSubworkflowInvocationAssociation
+        invocation_ids = select(literal(self.id).label("id")).cte("invocation_ids", recursive=True)
+        invocation_ids = invocation_ids.union_all(
+            select(association.subworkflow_invocation_id).where(
+                association.workflow_invocation_id == invocation_ids.c.id
+            )
+        )
         stmt = select(func.max(WorkflowInvocationStep.update_time)).where(
-            WorkflowInvocationStep.workflow_invocation_id == self.id
+            WorkflowInvocationStep.workflow_invocation_id.in_(select(invocation_ids.c.id))
         )
         return session.execute(stmt).scalar_one_or_none()
+
+    def get_parent_invocation(self) -> Optional["WorkflowInvocation"]:
+        """Return the invocation this invocation is a subworkflow invocation of, if it is one."""
+        session = required_object_session(self)
+        association = WorkflowInvocationToSubworkflowInvocationAssociation
+        parent = aliased(WorkflowInvocation)
+        stmt = (
+            select(parent)
+            .join(association, association.workflow_invocation_id == parent.id)
+            .where(association.subworkflow_invocation_id == self.id)
+            .limit(1)
+        )
+        return session.scalars(stmt).first()
 
     def create_subworkflow_invocation_for_step(self, step):
         assert step.type == "subworkflow"
@@ -10263,8 +10290,11 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         if session and self.id and state not in priority_states:
             # generate statement that will not revert CANCELLING, CANCELLED or COMPLETED. Scheduling a
             # parent's subworkflow step runs the child's invoker again, and a child whose completion
-            # was already recorded must stay completed for the parent to complete.
-            final_states = (*priority_states, WorkflowInvocation.states.COMPLETED)
+            # was already recorded must stay completed for the parent to complete. Only a failure
+            # replaces COMPLETED.
+            final_states = [*priority_states]
+            if state != WorkflowInvocation.states.FAILED:
+                final_states.append(WorkflowInvocation.states.COMPLETED)
             session.execute(
                 update(WorkflowInvocation)
                 .where(
@@ -10326,6 +10356,23 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
 
     def fail(self):
         self.state = WorkflowInvocation.states.FAILED
+        self.fail_subworkflow_invocations()
+
+    def fail_subworkflow_invocations(self):
+        """Fail the subworkflow invocations that are still active, at any depth.
+
+        Only this invocation schedules its subworkflow invocations, so they do not go on once it failed.
+        """
+        for association in self.subworkflow_invocations:
+            subworkflow_invocation = association.subworkflow_invocation
+            if subworkflow_invocation.active:
+                subworkflow_invocation.fail()
+                subworkflow_invocation.add_message(
+                    InvocationUnexpectedFailure(
+                        reason=FailureReason.unexpected_failure,
+                        details="The workflow invocation this subworkflow invocation is part of failed.",
+                    )
+                )
 
     def step_states_by_step_id(self):
         step_states = {}

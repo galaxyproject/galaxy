@@ -1508,7 +1508,11 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         if editor.inputs.activity_panel.is_absent:
             editor.inputs.activity_button.wait_for_and_click()
             # occasionally the tooltip on the input will block the collection input click
-            self.clear_tooltips()
+            # Move the pointer to the inputs panel and not to the middle of the canvas:
+            # new steps are inserted around the middle of the canvas at a random offset,
+            # and a step button under the pointer opens a tooltip that never closes.
+            editor.inputs.activity_panel.wait_for_visible()
+            self.clear_tooltips(editor.inputs.activity_panel.selector)
 
         editor.inputs.input(id=item_name).wait_for_and_click()
         self.sleep_for(self.wait_types.UX_RENDER)
