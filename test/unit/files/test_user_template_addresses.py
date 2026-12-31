@@ -20,6 +20,7 @@ REQUIRED_MODULES = {
     "azure": "fs.azblob",
     "azureflat": "adlfs",
     "iiif": "iiif_fsspec",
+    "ipfs": "ipfsspec",
 }
 
 
@@ -35,9 +36,16 @@ REQUIRED_MODULES = {
         {"type": "rspace", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
         {"type": "huggingface", "endpoint": f"http://{INTERNAL}"},
         {"type": "iiif", "manifest_url": f"http://{INTERNAL}/manifest.json"},
+        {"type": "cbioportal", "api_url": "https://cbioportal.example.org/api", "datahub_url": f"http://{INTERNAL}"},
+        {
+            "type": "ipfs",
+            "root": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+            "gateway_url": f"http://{INTERNAL}:8080",
+        },
     ],
     ids=lambda conf: conf["type"],
 )
+@pytest.mark.usefixtures("fake_public_dns")
 def test_user_template_source_refuses_this_servers_network(conf):
     if module := REQUIRED_MODULES.get(conf["type"]):
         pytest.importorskip(module)

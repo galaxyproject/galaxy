@@ -63,6 +63,8 @@ ADDRESS_FIELDS = (
     "onezone_domain",
     "drive_api_base",
     "manifest_url",
+    "datahub_url",
+    "gateway_url",
 )
 
 
