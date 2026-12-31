@@ -474,7 +474,7 @@ class TestWithSeleniumMixin(GalaxyTestSeleniumContext, UsesApiTestCaseMixin, Use
         assert not save_button.has_class("disabled")
         save_button.wait_for_and_click()
         # The editor applies pending node form changes before it saves, and disables the button after the save.
-        self._wait_on(lambda driver: save_button.has_class("disabled"), "the workflow to be saved")
+        save_button.wait_for_disabled()
         self.sleep_for(self.wait_types.UX_RENDER)
 
     @retry_assertion_during_transitions

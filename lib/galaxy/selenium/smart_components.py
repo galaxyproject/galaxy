@@ -89,6 +89,9 @@ class SmartTarget:
     def wait_for_clickable(self, **kwds):
         return self._has_driver.wait_for_clickable(self._target, **kwds)
 
+    def wait_for_disabled(self, **kwds):
+        return self._has_driver.wait_for_disabled(self._target, **kwds)
+
     def wait_for_text(self, **kwds):
         return self._has_driver.wait_for_visible(self._target, **kwds).text
 

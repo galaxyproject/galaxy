@@ -176,6 +176,13 @@ class HasDriver:
         )
         return element
 
+    def wait_for_disabled(self, selector_template: Target, **kwds) -> WebElement:
+        def element_is_disabled(driver):
+            element = driver.find_element(*selector_template.element_locator)
+            return element if not element.is_enabled() else False
+
+        return self._wait_on(element_is_disabled, f"{selector_template.description} to become disabled", **kwds)
+
     def wait_for_selector_absent_or_hidden(self, selector: str, **kwds) -> WebElement:
         element = self._wait_on(
             ec.invisibility_of_element_located((By.CSS_SELECTOR, selector)),
