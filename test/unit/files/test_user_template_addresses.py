@@ -32,6 +32,7 @@ REQUIRED_MODULES = {
         {"type": "elabftw", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
         {"type": "rspace", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
         {"type": "huggingface", "endpoint": f"http://{INTERNAL}"},
+        {"type": "omero", "host": INTERNAL, "port": 4064, "username": "user", "password": "password"},
     ],
     ids=lambda conf: conf["type"],
 )
