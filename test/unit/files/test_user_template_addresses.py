@@ -14,7 +14,7 @@ from ._util import configured_file_sources
 INTERNAL = "169.254.169.254"
 # optional packages some plugins need before they can be built
 REQUIRED_MODULES = {
-    "webdav": "webdavfs",
+    "webdav": "webdav4",
     "rspace": "rspace_client",
     "huggingface": "huggingface_hub",
     "azure": "fs.azblob",
@@ -28,7 +28,7 @@ REQUIRED_MODULES = {
     [
         {"type": "ftp", "host": INTERNAL},
         {"type": "s3fs", "endpoint_url": f"http://{INTERNAL}", "anon": True, "bucket": "b"},
-        {"type": "webdav", "url": f"http://{INTERNAL}", "root": "/"},
+        {"type": "webdav", "base_url": f"http://{INTERNAL}", "root": "/"},
         {"type": "dataverse", "url": f"http://{INTERNAL}"},
         {"type": "inveniordm", "url": f"http://{INTERNAL}"},
         {"type": "elabftw", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
