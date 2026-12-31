@@ -268,19 +268,22 @@ class TabularData(Text):
     ) -> list[str | None]:
         """Name of each column in the column index of peeks and previews, ``None`` where no name is known.
 
-        Names come from ``column_names``, else the dataset's ``column_names`` metadata, else the
-        datatype's own ``column_names``. Column parameter metadata (e.g. ``chromCol``) names the
-        columns that are still unnamed.
+        Use the supplied names or the dataset's column names. For columns beyond that list,
+        use the datatype's default names. Column parameter metadata (e.g. ``chromCol``) names
+        the columns that are still unnamed.
         """
         if column_parameter_alias is None:
             column_parameter_alias = self.column_parameter_alias
-        column_names = column_names or dataset.metadata.column_names or getattr(self, "column_names", None) or []
+        column_names = column_names or dataset.metadata.column_names or []
+        defaults = getattr(self, "column_names", None) or []
         columns = dataset.metadata.columns
         if columns is None:
             columns = dataset.metadata.spec.columns.no_value
         headers: list[str | None] = [None] * columns
         for i in range(min(columns, len(column_names))):
             headers[i] = column_names[i]
+        for i in range(len(column_names), min(columns, len(defaults))):
+            headers[i] = defaults[i]
         for name, spec in dataset.metadata.spec.items():
             if isinstance(spec.param, metadata.ColumnParameter):
                 try:

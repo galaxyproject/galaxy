@@ -322,6 +322,12 @@ def _dataset_with_metadata(tmp_path, datatype, text):
     [
         (Bed(), "chr1\t100\t200\tfeature\t0\t+\n", {}, ["Chrom", "Start", "End", "Name", "Score", "Strand"]),
         (
+            Bed(),
+            "chr1\t100\t200\tfeature\t0\t+\n",
+            {"column_names": ["Chrom", "Start", "End", "Feature"]},
+            ["Chrom", "Start", "End", "Feature", "Score", "Strand"],
+        ),
+        (
             Pileup(),
             "chr1\t100\tA\t3\t.,.\tIII\n",
             {"chromCol": 1, "startCol": 2, "endCol": 2, "baseCol": 3},
