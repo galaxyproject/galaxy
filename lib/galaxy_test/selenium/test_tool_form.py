@@ -634,10 +634,19 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions):
         self.tool_open("cat1")
         self.components.tool_form.parameter_data_input_multiple(parameter="input1").wait_for_and_click()
         drop_target = self.components.tool_form.parameter_data_drop_target(parameter="input1")
-        for collection_hid in collection_hids:
+        selected_tags = self.components.tool_form.parameter_data_selected_tag(parameter="input1")
+
+        @retry_assertion_during_transitions
+        def drop_forward_element(collection_view, expected_tags: int):
+            # The panel replaces its items once the collection has loaded, and a drop of a replaced item
+            # carries nothing: take the item anew on each try, and drop again only if the tag is missing.
+            if len(selected_tags.all()) < expected_tags:
+                self.drag_and_drop(collection_view.list_items.wait_for_visible(), drop_target.wait_for_visible())
+            assert len(selected_tags.all()) == expected_tags
+
+        for dropped, collection_hid in enumerate(collection_hids, start=1):
             collection_view = self.history_panel_expand_collection(collection_hid)
-            forward_element = collection_view.list_items.wait_for_visible()
-            self.drag_and_drop(forward_element, drop_target.wait_for_visible())
+            drop_forward_element(collection_view, dropped)
             collection_view.back_to_history.wait_for_and_click()
 
         @retry_assertion_during_transitions
