@@ -30,6 +30,7 @@ let eventStore: ReturnType<typeof useEventStore>;
 
 function mountComponent(
     propsOverrides: Partial<{ markdownText: string; mode: string; title: string; hideToolbox: boolean }> = {},
+    mountOptions: { attachTo?: HTMLElement } = {},
 ) {
     return shallowMount(TextEditor as object, {
         localVue,
@@ -40,6 +41,7 @@ function mountComponent(
             ...propsOverrides,
         },
         pinia,
+        ...mountOptions,
     });
 }
 
@@ -103,6 +105,78 @@ describe("TextEditor toolbox visibility", () => {
         const wrapper = mountComponent({ hideToolbox: true });
         expect(wrapper.findComponent({ name: "MarkdownToolBox" }).exists()).toBe(false);
         expect(wrapper.findComponent({ name: "FlexPanel" }).exists()).toBe(false);
+    });
+});
+
+describe("TextEditor debounced update", () => {
+    let wrapper: Wrapper<Vue>;
+
+    beforeEach(() => {
+        pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        wrapper.destroy();
+        vi.useRealTimers();
+    });
+
+    it("emits typed content once typing pauses", async () => {
+        wrapper = mountComponent({ markdownText: "# Starter" });
+        await getTextarea(wrapper).setValue("# Typed");
+        expect(wrapper.emitted("update")).toBeFalsy();
+
+        vi.advanceTimersByTime(300);
+        expect(wrapper.emitted("update")).toEqual([["# Typed"]]);
+    });
+
+    it("emits pending content at once when the textarea loses focus", async () => {
+        wrapper = mountComponent({ markdownText: "# Starter" });
+        const textarea = getTextarea(wrapper);
+        await textarea.setValue("# Typed just before leaving");
+        expect(wrapper.emitted("update")).toBeFalsy();
+
+        await textarea.trigger("blur");
+        expect(wrapper.emitted("update")).toEqual([["# Typed just before leaving"]]);
+
+        // The flushed update is not sent a second time.
+        vi.advanceTimersByTime(300);
+        expect(wrapper.emitted("update")).toHaveLength(1);
+    });
+
+    it("emits pending content when it is unmounted", async () => {
+        wrapper = mountComponent({ markdownText: "# Starter" });
+        await getTextarea(wrapper).setValue("# Typed just before unmount");
+        expect(wrapper.emitted("update")).toBeFalsy();
+
+        wrapper.destroy();
+        expect(wrapper.emitted("update")).toEqual([["# Typed just before unmount"]]);
+    });
+
+    it("leaves the focus where it is when the parent hands the emitted content back", async () => {
+        const other = document.createElement("button");
+        document.body.appendChild(other);
+        wrapper = mountComponent({ markdownText: "# Starter" }, { attachTo: document.body });
+        const textarea = getTextarea(wrapper);
+        (textarea.element as HTMLTextAreaElement).focus();
+        await textarea.setValue("# Typed");
+
+        // Moving the focus flushes the update; the parent then passes the same text back down.
+        other.focus();
+        expect(wrapper.emitted("update")).toEqual([["# Typed"]]);
+        await wrapper.setProps({ markdownText: "# Typed" });
+        await wrapper.vm.$nextTick();
+
+        expect(document.activeElement).toBe(other);
+        other.remove();
+    });
+
+    it("takes over content that the parent changes", async () => {
+        wrapper = mountComponent({ markdownText: "# Starter" });
+        await wrapper.setProps({ markdownText: "# Restored revision" });
+        await wrapper.vm.$nextTick();
+
+        expect((getTextarea(wrapper).element as HTMLTextAreaElement).value).toBe("# Restored revision");
     });
 });
 
