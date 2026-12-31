@@ -26,6 +26,7 @@ ADMIN_EMAIL = "admin@example.org"
 USER_EMAIL = "user@example.org"
 REGULAR_TOOL_ID = "regular_tool"
 ADMIN_ONLY_TOOL_ID = "admin_only_data_manager"
+ADMIN_ONLY_TOOL_NAME = "Admin Only Data Manager"
 NOT_INSTALLED = "does not appear to be installed"
 
 # Data manager tools may only be accessed by admins.
@@ -87,11 +88,10 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
     def _get_tool_categories(self, email: str) -> list[str]:
         return asyncio.run(self._agent(email).get_tool_categories())
 
-    def _recommend(self, email: str, tool_id: str) -> tuple[str, list[str]]:
+    def _recommend(self, email: str, tool_id: str, name: str | None = "Recommended") -> tuple[str, list[str]]:
         agent = self._agent(email)
-        recommendation = SimplifiedToolRecommendationResult(
-            primary_tools=[{"id": tool_id, "name": "Recommended"}], confidence="high", reasoning=""
-        )
+        tool: dict[str, Any] = {"id": tool_id, "name": name} if name else {"id": tool_id}
+        recommendation = SimplifiedToolRecommendationResult(primary_tools=[tool], confidence="high", reasoning="")
         content = agent._format_recommendation_response(recommendation)
         suggested_tool_ids = [s.parameters["tool_id"] for s in agent._create_suggestions(recommendation)]
         return content, suggested_tool_ids
@@ -122,6 +122,14 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
         content, suggested_tool_ids = self._recommend(USER_EMAIL, ADMIN_ONLY_TOOL_ID)
         assert NOT_INSTALLED in content
         assert suggested_tool_ids == []
+
+    def test_admin_only_tool_is_not_named_to_regular_user(self):
+        # The model often returns only the id of a tool, the name then comes from the toolbox.
+        content, _ = self._recommend(USER_EMAIL, ADMIN_ONLY_TOOL_ID, name=None)
+        assert ADMIN_ONLY_TOOL_NAME not in content
+        assert ADMIN_ONLY_TOOL_ID in content
+        content, _ = self._recommend(ADMIN_EMAIL, ADMIN_ONLY_TOOL_ID, name=None)
+        assert ADMIN_ONLY_TOOL_NAME in content
 
     def test_admin_only_tool_is_suggested_to_admin(self):
         content, suggested_tool_ids = self._recommend(ADMIN_EMAIL, ADMIN_ONLY_TOOL_ID)

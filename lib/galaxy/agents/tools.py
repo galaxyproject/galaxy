@@ -572,7 +572,8 @@ class ToolRecommendationAgent(BaseGalaxyAgent):
         if not (tool.get("name") or tool.get("tool_name")) and tool_id and self.deps.toolbox:
             try:
                 resolved = self.deps.toolbox.get_tool(tool_id)
-                if resolved is not None:
+                # A tool the user may not access is named by its id, like one that is not installed.
+                if resolved is not None and resolved.allow_user_access(self.deps.user, attempting_access=False):
                     return resolved.name
             except (AttributeError, KeyError, TypeError) as e:
                 log.debug(f"Error resolving name for tool {tool_id}: {e}")
