@@ -157,6 +157,7 @@ class LocalServer:
         self.port = self._server.server_address[1]
         if ca_path:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(ca_path, key_path)
             context.sni_callback = lambda sock, server_name, context: self.server_names.append(server_name)
             self._server.socket = context.wrap_socket(self._server.socket, server_side=True)

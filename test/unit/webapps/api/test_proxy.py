@@ -121,7 +121,7 @@ class RecordingServer:
                         self._send_large_body()
                 else:
                     self.send_response(302)
-                    self.send_header("Location", self.path if self.path == "/loop" else server.redirect_target)
+                    self.send_header("Location", "/loop" if self.path == "/loop" else server.redirect_target)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                 self._wait_for_client_to_close()
