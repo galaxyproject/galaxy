@@ -9,6 +9,10 @@ from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
     requests,
 )
+from galaxy.util.unittest_utils.local_hosts import (  # noqa: F401
+    fake_dns,
+    local_http_server,
+)
 from galaxy.util.unittest_utils.test_http_server import test_http_server  # noqa: F401
 from galaxy.web import statsd_client as statsd
 from galaxy_test.base.api_testcase import ApiTestCase

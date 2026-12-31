@@ -30,3 +30,17 @@ class GalaxySessionManager:
             .limit(1)
         )
         return self.sa_session.scalars(stmt).first()
+
+    def get_api_session(self, session_key: str):
+        """Return the valid session for ``session_key``, or None if it belongs to a deleted user.
+
+        A deleted user's session is invalidated, as the WSGI layer does, so it stays
+        invalid if the user is undeleted outside ``UserManager.undelete``.
+        """
+        galaxy_session = self.get_session_from_session_key(session_key)
+        if galaxy_session and galaxy_session.user and galaxy_session.user.deleted:
+            log.warning("User %s is marked deleted, invalidating session", galaxy_session.user.id)
+            galaxy_session.is_valid = False
+            self.sa_session.commit()
+            return None
+        return galaxy_session

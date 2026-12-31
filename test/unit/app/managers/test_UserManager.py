@@ -5,6 +5,7 @@ Executable directly using: python -m test.unit.managers.test_UserManager
 """
 
 import logging
+from datetime import timedelta
 from typing import (
     cast,
     TYPE_CHECKING,
@@ -216,6 +217,86 @@ class TestUserManager(BaseTestCase):
         )
         assert message == "Invalid or expired password reset token, please request a new one."
 
+    def test_change_password_refuses_token_of_deleted_user(self):
+        user2 = self.user_manager.create(**user2_data)
+        reset_user, prt = self.user_manager.get_reset_token(self.trans, user2.email)
+        # Set the flag directly, as for a user deleted before deletion expired reset tokens.
+        user2.deleted = True
+        self.trans.sa_session.commit()
+        user, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert user is None
+        assert message == "Invalid or expired password reset token, please request a new one."
+        assert check_password(default_password, user2.password)
+
+    def _valid_session(self, user):
+        galaxy_session = model.GalaxySession(user=user, is_valid=True)
+        self.trans.sa_session.add(galaxy_session)
+        self.trans.sa_session.commit()
+        return galaxy_session
+
+    def test_delete_revokes_sessions_and_reset_tokens(self):
+        self.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user3 = self.user_manager.create(**user3_data)
+        user2_session = self._valid_session(user2)
+        user3_session = self._valid_session(user3)
+        _, user2_token = self.user_manager.get_reset_token(self.trans, user2.email)
+        _, user3_token = self.user_manager.get_reset_token(self.trans, user3.email)
+
+        self.user_manager.delete(user2)
+
+        self.trans.sa_session.expire_all()
+        assert user2_session.is_valid is False
+        assert user2_token.expiration_time <= now()
+        assert user3_session.is_valid is True
+        assert user3_token.expiration_time > now()
+
+    def test_undelete_revokes_sessions_and_reset_tokens(self):
+        self.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user2_session = self._valid_session(user2)
+        _, user2_token = self.user_manager.get_reset_token(self.trans, user2.email)
+        # Set the flag directly, as for a user deleted before deletion revoked their sessions.
+        user2.deleted = True
+        self.trans.sa_session.commit()
+
+        self.user_manager.undelete(user2)
+
+        self.trans.sa_session.expire_all()
+        assert user2.deleted is False
+        assert user2_session.is_valid is False
+        assert user2_token.expiration_time <= now()
+
+    def test_undelete_of_active_user_keeps_sessions(self):
+        self.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user2_session = self._valid_session(user2)
+
+        self.user_manager.undelete(user2)
+
+        self.trans.sa_session.expire_all()
+        assert user2_session.is_valid is True
+
+    def test_login(self):
+        self.log("should be able to validate user credentials")
+        user2 = self.user_manager.create(**user2_data)
+        self.app.security.encode_id(user2.id)
+        assert isinstance(user2, model.User)
+        assert user2.id is not None
+        assert user2.email == user2_data["email"]
+        assert check_password(default_password, user2.password)
+
+    def test_empty_password(self):
+        self.log("should be able to create a user with no password")
+        user = self.user_manager.create(email="user@nopassword.com", username="nopassword")
+        assert user.id is not None
+        assert user.password is not None
+        # should not be able to login with a null or empty password
+        assert not check_password("", user.password)
+        assert not check_password(None, user.password)
+
     def test_set_password_invalidates_sessions_of_a_caller_without_one(self):
         user = self.user_manager.create(**user2_data)
         session = model.GalaxySession(user=user, is_valid=True)
@@ -247,6 +328,26 @@ class TestUserManager(BaseTestCase):
             self.user_manager.set_password(self.trans, user, changed_password, default_password)
         assert check_password(default_password, user.password)
 
+    def test_set_password_without_confirmation(self):
+        user = self.user_manager.create(**user2_data)
+        self.user_manager.set_password(self.trans, user, changed_password)
+        assert check_password(changed_password, user.password)
+
+    def test_redeemed_token_cannot_be_reused(self):
+        user = self.user_manager.create(**user2_data)
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+        redeemed, _ = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert redeemed is user
+        self.trans.sa_session.expire_all()
+
+        _, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=default_password, confirm=default_password
+        )
+        assert message == "Invalid or expired password reset token, please request a new one."
+        assert check_password(changed_password, user.password)
+
     def test_set_password_expires_outstanding_reset_tokens(self):
         user = self.user_manager.create(**user2_data)
         _, prt = self.user_manager.get_reset_token(self.trans, user.email)
@@ -259,19 +360,26 @@ class TestUserManager(BaseTestCase):
         assert message == "Invalid or expired password reset token, please request a new one."
         assert check_password(changed_password, user.password)
 
-    def test_requesting_a_token_expires_the_earlier_ones(self):
+    def test_requesting_a_token_again_returns_the_live_one(self):
         user = self.user_manager.create(**user2_data)
         _, first = self.user_manager.get_reset_token(self.trans, user.email)
         _, second = self.user_manager.get_reset_token(self.trans, user.email)
+        assert second.token == first.token
 
-        _, message = self.user_manager.change_password(
+        redeemed, _ = self.user_manager.change_password(
             self.trans, token=first.token, password=changed_password, confirm=changed_password
         )
-        assert message == "Invalid or expired password reset token, please request a new one."
-        redeemed, _ = self.user_manager.change_password(
-            self.trans, token=second.token, password=changed_password, confirm=changed_password
-        )
         assert redeemed is user
+
+    def test_requesting_a_token_after_expiry_issues_a_new_one(self):
+        user = self.user_manager.create(**user2_data)
+        _, first = self.user_manager.get_reset_token(self.trans, user.email)
+        first.expiration_time = now() - timedelta(minutes=1)
+        self.trans.sa_session.commit()
+
+        _, second = self.user_manager.get_reset_token(self.trans, user.email)
+        assert second.token != first.token
+        assert second.expiration_time > now()
 
     def test_redeeming_a_token_expires_the_others(self):
         user = self.user_manager.create(**user2_data)
@@ -304,24 +412,6 @@ class TestUserManager(BaseTestCase):
         )
         assert redeemed is user
         assert check_password(changed_password, user.password)
-
-    def test_login(self):
-        self.log("should be able to validate user credentials")
-        user2 = self.user_manager.create(**user2_data)
-        self.app.security.encode_id(user2.id)
-        assert isinstance(user2, model.User)
-        assert user2.id is not None
-        assert user2.email == user2_data["email"]
-        assert check_password(default_password, user2.password)
-
-    def test_empty_password(self):
-        self.log("should be able to create a user with no password")
-        user = self.user_manager.create(email="user@nopassword.com", username="nopassword")
-        assert user.id is not None
-        assert user.password is not None
-        # should not be able to login with a null or empty password
-        assert not check_password("", user.password)
-        assert not check_password(None, user.password)
 
     def test_activation_email(self):
         self.log("should produce the activation email")
@@ -842,6 +932,18 @@ class TestUserManager(BaseTestCase):
             .where(model.ChatExchange.user_id == user.id)
         )
         return list(self.trans.sa_session.scalars(stmt))
+
+    def test_logins_resolve_accounts_by_email(self):
+        assert not self.user_manager.logins_resolve_accounts_by_email()
+        for option in (
+            "use_remote_user",
+            "disable_local_accounts",
+            "fixed_delegated_auth",
+            "oidc_logins_associate_by_email",
+        ):
+            setattr(self.app.config, option, True)
+            assert self.user_manager.logins_resolve_accounts_by_email()
+            setattr(self.app.config, option, False)
 
 
 # =============================================================================

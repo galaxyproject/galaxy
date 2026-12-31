@@ -51,7 +51,7 @@ const getClass = computed(() => `dataset-${ATTRIBUTES[props.name || ""]}`);
     <LoadingSpan v-else-if="loading" message="Loading Dataset" />
     <pre
         v-else-if="props.name === 'history_dataset_peek'"
-        v-sanitize-html="attributeValue"
+        v-sanitize-html:peek="attributeValue"
         :class="getClass"
         class="m-0" />
     <pre v-else :class="getClass" class="m-0">{{ attributeValue }}</pre>

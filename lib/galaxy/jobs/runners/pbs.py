@@ -504,7 +504,11 @@ class PBSJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
     def stop_job(self, job_wrapper):
         """Attempts to delete a job from the PBS queue"""
         job = job_wrapper.get_job()
-        job_id = job.get_job_runner_external_id().encode("utf-8")
+        external_id = job.get_job_runner_external_id()
+        if external_id is None:
+            log.debug(f"({job.get_id_tag()}) Job was not submitted to PBS, nothing to stop")
+            return
+        job_id = external_id.encode("utf-8")
         job_tag = f"({job.get_id_tag()}/{job_id})"
         log.debug(f"{job_tag} Stopping PBS job")
 

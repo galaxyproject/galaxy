@@ -33,7 +33,10 @@ import yaml
 
 from galaxy.config._galaxy_config_schema_attributes import GalaxyAppConfigurationAttributes
 from galaxy.config.schema import AppSchema
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
+    ConfigurationError,
+)
 from galaxy.util import (
     listify,
     normalize_https_authority,
@@ -45,7 +48,10 @@ from galaxy.util.config_parsers import parse_allowlist_ips
 from galaxy.util.custom_logging import LOGLV_TRACE
 from galaxy.util.dynamic import HasDynamicProperties
 from galaxy.util.facts import get_facts
-from galaxy.util.hash_util import HashFunctionNameEnum
+from galaxy.util.hash_util import (
+    HashFunctionNameEnum,
+    hmac_new,
+)
 from galaxy.util.properties import (
     read_properties_from_file,
     running_from_source,
@@ -969,6 +975,7 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
         self.len_file_path = os.path.join(self.tool_data_path, self.len_file_path)
         self.oidc: dict[str, dict] = {}
         self.fixed_delegated_auth: bool = False
+        self.oidc_logins_associate_by_email: bool = False
         self.integrated_tool_panel_config = self._in_managed_config_dir(self.integrated_tool_panel_config)
         integrated_tool_panel_tracking_directory = kwargs.get("integrated_tool_panel_tracking_directory")
         if integrated_tool_panel_tracking_directory:
@@ -1029,7 +1036,8 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
             self.hours_between_check = 12
         self.update_integrated_tool_panel = kwargs.get("update_integrated_tool_panel", True)
         self.galaxy_data_manager_data_path = self.galaxy_data_manager_data_path or self.tool_data_path
-        self.tool_secret = kwargs.get("tool_secret", "")
+        # Signs the secrets given to asynchronous data sources. Unless set, it is derived from id_secret.
+        self.tool_secret = kwargs.get("tool_secret") or hmac_new(self.id_secret, "tool_secret")
         if self.calculate_dataset_hash not in ("always", "upload", "never"):
             raise ConfigurationError(
                 f"Unrecognized value for calculate_dataset_hash option: {self.calculate_dataset_hash}"
@@ -1529,6 +1537,18 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
                     line.strip() for line in f.readlines() if line.strip() and not line.startswith("#")
                 )
 
+    @property
+    def id_secret_is_default(self) -> bool:
+        """Whether id_secret is the publicly known default, so that anything derived from it can be forged."""
+        return self.id_secret == self.schema.defaults["id_secret"]
+
+    def check_job_keys_allowed(self) -> None:
+        """Raise while anyone can derive job keys - they depend on nothing but id_secret."""
+        if self.id_secret_is_default:
+            raise ConfigDoesNotAllowException(
+                "Job keys are not accepted while the id_secret option of this Galaxy instance has its default value."
+            )
+
     def ensure_tempdir(self):
         self._ensure_directory(self.new_file_path)
 
@@ -1580,6 +1600,12 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
         for datatypes_config in listify(self.datatypes_config):
             if not os.path.isfile(datatypes_config):
                 raise ConfigurationError(f"Datatypes config file not found: {datatypes_config}")
+        if self.id_secret_is_default:
+            log.warning(
+                "The id_secret option is not set, so Galaxy is using its publicly known default and the ids and keys "
+                "it encodes can be forged. Set id_secret to a random string that is kept secret. Until then Galaxy "
+                "refuses the job keys that Pulsar and interactive tools use to call back."
+            )
         # Check for deprecated options.
         for key in self.config_dict.keys():
             if key in self.deprecated_options:

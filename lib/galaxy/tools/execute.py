@@ -20,6 +20,7 @@ from typing import (
 
 from boltons.iterutils import remap
 from packaging.version import Version
+from sqlalchemy import select
 
 from galaxy import model
 from galaxy.datatypes.data import DatatypeConverterNotFoundException
@@ -417,6 +418,7 @@ def _execute(
         history, mapping_params.param_template, tool_request, set_job_params
     )
     job_count = len(execution_tracker.param_combinations)
+    recorded_jobs_to_enqueue = execution_tracker.recorded_jobs_to_enqueue()
 
     jobs_executed = 0
     has_remaining_jobs = False
@@ -455,11 +457,13 @@ def _execute(
     # No handler picks up a job that is committed without a handler, so the handler is
     # assigned in the transaction that creates the jobs.
     enqueue_before_commit = not fetch_with_celery and job_manager.enqueue_within_transaction
+    # Jobs that an earlier scheduling attempt recorded without a handler are queued with the new ones.
+    jobs_to_enqueue = [*recorded_jobs_to_enqueue, *execution_tracker.successful_jobs]
     if enqueue_before_commit:
         try:
             # The handler assignment log names the job by id.
             trans.sa_session.flush()
-            for job in execution_tracker.successful_jobs:
+            for job in jobs_to_enqueue:
                 job_manager.enqueue(job, tool=tool, flush=False)
         except Exception:
             # The caller may commit this session while handling the error.
@@ -468,7 +472,7 @@ def _execute(
     # Make sure collections, implicit jobs etc are flushed even if there are no precreated output datasets
     trans.sa_session.commit()
 
-    for job2 in execution_tracker.successful_jobs:
+    for job2 in jobs_to_enqueue:
         if fetch_with_celery:
             job_id = job2.id
             from galaxy.celery.tasks import (
@@ -1073,6 +1077,10 @@ class ExecutionTracker:
     def new_collection_execution_slices(self):
         pass
 
+    def recorded_jobs_to_enqueue(self) -> list[model.Job]:
+        """Return the jobs an earlier execution recorded but did not hand to a job handler."""
+        return []
+
 
 # Seperate these because workflows need to track their jobs belong to the invocation
 # in the database immediately and they can be recovered.
@@ -1143,6 +1151,16 @@ class WorkflowStepExecutionTracker(ExecutionTracker):
         super().__init__(trans, tool, mapping_params, collection_info, completed_jobs=completed_jobs)
         self.invocation_step = invocation_step
         self.recorded_job_indexes = recorded_job_indexes or set()
+        recorded_job = invocation_step.job
+        if not collection_info and self.recorded_job_indexes and recorded_job is not None:
+            # An earlier scheduling attempt created the job of this step and failed before the step
+            # was scheduled. The step is not mapped over, so that job is its only job, and its
+            # outputs are the outputs of the step.
+            self.output_datasets = [(assoc.name, assoc.dataset) for assoc in recorded_job.output_datasets]
+            self.output_collections = [
+                (assoc.name, assoc.dataset_collection_instance)
+                for assoc in recorded_job.output_dataset_collection_instances
+            ]
 
     def record_success(self, execution_slice, job, outputs):
         super().record_success(execution_slice, job, outputs)
@@ -1150,6 +1168,31 @@ class WorkflowStepExecutionTracker(ExecutionTracker):
             for output_name, output in outputs:
                 self.invocation_step.add_output(output_name, output)
             self.invocation_step.job = job
+
+    def new_execution_slices(self):
+        if self.collection_info is None and self.recorded_job_indexes:
+            # The one job of a step that is not mapped over exists already.
+            return
+        yield from super().new_execution_slices()
+
+    def recorded_jobs_to_enqueue(self) -> list[model.Job]:
+        # Jobs are committed before they are handed to a job handler. A scheduling attempt that
+        # fails in between leaves jobs that no handler picks up, and the next attempt does not
+        # create them again. A job handler is assigned in the database unless jobs are tracked in
+        # memory, where a job is queued right away and has no handler in the database.
+        if not self.recorded_job_indexes or not self.trans.app.config.track_jobs_in_database:
+            return []
+        stmt = select(model.Job).where(model.Job.state == model.Job.states.NEW, model.Job.handler.is_(None))
+        if self.collection_info:
+            job_association = model.ImplicitCollectionJobsJobAssociation
+            stmt = (
+                stmt.join(job_association, job_association.job_id == model.Job.id)
+                .where(job_association.implicit_collection_jobs_id == self.invocation_step.implicit_collection_jobs_id)
+                .order_by(job_association.order_index)
+            )
+        else:
+            stmt = stmt.where(model.Job.id == self.invocation_step.job_id)
+        return list(self.trans.sa_session.scalars(stmt))
 
     def new_collection_execution_slices(self):
         # A scheduling iteration capped by max_num_jobs leaves the remaining

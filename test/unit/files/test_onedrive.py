@@ -35,11 +35,13 @@ def _exists_when_graph_answers(status: int) -> bool:
         return file_source.exists("/dir1/a b")
 
 
+@pytest.mark.usefixtures("fake_public_dns")
 @pytest.mark.parametrize("status,expected", [(200, True), (404, False)])
 def test_exists(status, expected):
     assert _exists_when_graph_answers(status) is expected
 
 
+@pytest.mark.usefixtures("fake_public_dns")
 @pytest.mark.parametrize("status,error", [(401, AuthenticationRequired), (500, MessageException)])
 def test_a_failed_lookup_is_not_a_missing_file(status, error):
     with pytest.raises(error):

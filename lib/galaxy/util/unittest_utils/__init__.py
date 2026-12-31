@@ -110,16 +110,33 @@ def skip_on_network_error(method: Callable[P, T]) -> Callable[P, T]:
     return wrapped_method
 
 
+def _trs_server_unavailable_pattern(api_url: str) -> str:
+    # Galaxy's TRS proxy reports these when the server (or a CDN in front of it) is down or
+    # blocking requests, which happens to CI runners while the homepage check still passes.
+    return (
+        rf"TRS server {re.escape(api_url)} "
+        r"(responded with HTTP (403|429|5\d\d)|did not respond in time|could not be reached)"
+    )
+
+
+# Dockstore's API describes its own failures in a JSON error document, whose message Galaxy's TRS
+# proxy passes on without the HTTP status. These two are only sent with HTTP 500: Dropwizard's
+# message for an unhandled exception and Dockstore's message for a failed database operation.
+DOCKSTORE_INTERNAL_ERROR_PATTERN = (
+    r"There was an error processing your request\. It has been logged \(ID [0-9a-f]{16}\)"
+    r"|Your request failed for the following reason: the database could not be updated"
+)
+
 skip_if_github_down = skip_if_site_down("https://github.com/")
-skip_if_dockstore_down = skip_if_site_down("https://dockstore.org/")
-# Galaxy's TRS proxy reports these when WorkflowHub (or Cloudflare in front of it) is down or
-# blocking requests, which happens to CI runners while the homepage check still passes.
+skip_if_dockstore_down = skip_if_site_down(
+    "https://dockstore.org/",
+    unavailable_pattern=(
+        f"{_trs_server_unavailable_pattern('https://dockstore.org/api')}|{DOCKSTORE_INTERNAL_ERROR_PATTERN}"
+    ),
+)
 skip_if_workflowhub_down = skip_if_site_down(
     "https://workflowhub.eu/",
-    unavailable_pattern=(
-        r"TRS server https://workflowhub\.eu "
-        r"(responded with HTTP (403|429|5\d\d)|did not respond in time|could not be reached)"
-    ),
+    unavailable_pattern=_trs_server_unavailable_pattern("https://workflowhub.eu"),
 )
 # Quay's homepage can be available while API requests are rate-limited or fail during pagination.
 skip_if_quay_down = skip_if_site_down(

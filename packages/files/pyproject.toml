@@ -43,6 +43,7 @@ keywords = ["Galaxy"]
 
 [project.optional-dependencies]
 test = [
+    "cryptography",
     "pytest",
     "pyftpdlib",
     "gcsfs",

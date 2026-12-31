@@ -3403,6 +3403,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             state_inputs,
             tool_model["inputs"],
             options_pagination=options_pagination,
+            incoming=params.__dict__,
         )
         unset_dataset_matcher_factory(request_context)
 
@@ -3479,6 +3480,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         group_inputs,
         other_values=None,
         options_pagination: OptionsPaginationT | None = None,
+        incoming: dict[str, Any] | None = None,
     ):
         """
         Populates the tool model consumed by the client form builder.
@@ -3490,6 +3492,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             group_inputs=group_inputs,
             other_values=other_values,
             options_pagination=options_pagination,
+            incoming=incoming,
         )
 
     def _map_source_to_history(self, trans: WorkRequestContext, tool_inputs: "ToolInputsT", params: dict) -> None:
@@ -3638,6 +3641,7 @@ class OutputParameterJSONTool(Tool):
             GALAXY_DATATYPES_CONF_FILE=param_dict.get("GALAXY_DATATYPES_CONF_FILE"),
             GALAXY_ROOT_DIR=param_dict.get("GALAXY_ROOT_DIR"),
             TOOL_PROVIDED_JOB_METADATA_FILE=self.provided_metadata_file,
+            FETCH_URL_ALLOWLIST=[str(ip) for ip in self.app.config.fetch_url_allowlist_ips],
         )
         json_filename = None
         for out_name, data in out_data.items():

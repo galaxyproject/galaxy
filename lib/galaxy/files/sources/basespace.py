@@ -4,6 +4,7 @@ except ImportError:
     BASESPACEFS = None
 
 
+from galaxy.files.checked_http import check_server_address
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
     BaseFileSourceTemplateConfiguration,
@@ -44,6 +45,10 @@ class BaseSpaceFilesSource(
             raise self.required_package_exception
 
         config = context.config
+        if config.basespace_server:
+            # Covers the address as configured: the client resolves the host again when it connects, and
+            # the redirects it follows are not checked.
+            check_server_address(config.basespace_server, self._file_sources_config.fetch_url_allowlist)
         return BASESPACEFS(
             dir_path=config.dir_path,
             client_id=config.client_id,
