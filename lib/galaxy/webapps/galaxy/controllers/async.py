@@ -113,12 +113,9 @@ class ASync(BaseUIController):
             STATUS = params_dict.get("STATUS")
 
             if STATUS == "OK":
-                key = hmac_new(trans.app.config.tool_secret, f"{data.id}:{data.history_id}")
-                if key != data_secret:
-                    return f"You do not have permission to alter data {data_id}."
                 if not params_dict.get("GALAXY_URL"):
                     # provide a fallback for GALAXY_URL
-                    params_dict["GALAXY_URL"] = f"{trans.request.url_path}/async/{tool_id}/{data.id}/{key}"
+                    params_dict["GALAXY_URL"] = f"{trans.request.url_path}/async/{tool_id}/{data.id}/{data_secret}"
                 # push the job into the queue
                 data.state = data.blurb = data.states.RUNNING
                 log.debug(f"executing tool {tool.id}")
