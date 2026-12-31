@@ -45,6 +45,7 @@ keywords = ["Galaxy"]
 test = [
     "cryptography",
     "pytest",
+    "pytest-httpserver",
     "pyftpdlib",
     "gcsfs",
     "responses",
