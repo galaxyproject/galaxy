@@ -169,6 +169,7 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
         return self.serialize_workflow_invocation_step(wfi_step)
 
     def show_invocation_metrics(self, trans: ProvidesHistoryContext, invocation_id: int):
+        self._workflows_manager.get_invocation(trans, invocation_id, check_ownership=False, check_accessible=True)
         extended_job_metrics = get_job_metrics_for_invocation(trans.sa_session, invocation_id)
         job_metrics = []
         job_ids = []
@@ -196,6 +197,7 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
         return self.serialize_workflow_invocation_step(wfi_step)
 
     def show_invocation_step_jobs_summary(self, trans, invocation_id) -> list[dict[str, Any]]:
+        self._workflows_manager.get_invocation(trans, invocation_id, check_ownership=False, check_accessible=True)
         ids = []
         types = []
         for job_source_type, job_source_id, _ in invocation_job_source_iter(trans.sa_session, invocation_id):
@@ -204,6 +206,7 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
         return fetch_job_states(trans.sa_session, ids, types)
 
     def show_invocation_jobs_summary(self, trans, invocation_id) -> dict[str, Any]:
+        self._workflows_manager.get_invocation(trans, invocation_id, check_ownership=False, check_accessible=True)
         ids = [invocation_id]
         types = ["WorkflowInvocation"]
         return fetch_job_states(trans.sa_session, ids, types)[0]
