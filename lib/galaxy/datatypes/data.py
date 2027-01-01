@@ -201,6 +201,32 @@ def _get_file_size(data):
     return file_size
 
 
+def _copied_from_source(dataset):
+    """Return the dataset whose job produced ``dataset``'s bytes.
+
+    Copies that reuse the same Dataset row (Extract Dataset, collection operations,
+    copying a dataset or history) point at their source through
+    ``copied_from_history_dataset_association`` / ``copied_from_library_dataset_dataset_association``.
+    Walk those links while the underlying Dataset is unchanged so trust decisions use
+    the tool that actually produced the content. Datasets without these attributes
+    (e.g. job outputs wrapped for display) are returned unchanged.
+    """
+    seen = set()
+    current = dataset
+    while id(current) not in seen:
+        seen.add(id(current))
+        source = getattr(current, "copied_from_history_dataset_association", None)
+        if source is None:
+            source = getattr(current, "copied_from_library_dataset_dataset_association", None)
+        if source is None:
+            break
+        current_dataset_id = getattr(current, "dataset_id", None)
+        if current_dataset_id is None or current_dataset_id != getattr(source, "dataset_id", None):
+            break
+        current = source
+    return current
+
+
 @p_dataproviders.decorators.has_dataproviders
 class Data(metaclass=DataMeta):
     """
@@ -696,13 +722,16 @@ class Data(metaclass=DataMeta):
         if trans.app.config.sanitize_all_html and headers.get("content-type", None) == "text/html":
             # Check to see if this dataset's parent job is allowlisted
             # We cannot currently trust imported datasets for rendering.
+            # Content-preserving copies (e.g. Extract Dataset) get their own creating job,
+            # so follow copied_from links back to the dataset that produced the bytes.
+            source_dataset = _copied_from_source(from_dataset)
             content_type = "text/html"
-            if from_dataset.creating_job.imported:
+            if source_dataset.creating_job.imported:
                 content_type = "text/plain"
                 headers["x-sanitized-job-imported"] = "true"
-            if not from_dataset.creating_job.tool_id.startswith(tuple(trans.app.config.sanitize_allowlist)):
+            if not source_dataset.creating_job.tool_id.startswith(tuple(trans.app.config.sanitize_allowlist)):
                 content_type = "text/plain"
-                headers["x-sanitized-tool-id"] = from_dataset.creating_job.tool_id
+                headers["x-sanitized-tool-id"] = source_dataset.creating_job.tool_id
             headers["content-type"] = content_type
 
         return open(filename, mode="rb")
