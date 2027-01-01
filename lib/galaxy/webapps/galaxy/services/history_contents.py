@@ -63,6 +63,7 @@ from galaxy.managers.jobs import (
     summarize_jobs_to_dict,
 )
 from galaxy.managers.library_datasets import LibraryDatasetsManager
+from galaxy.managers.workflows import WorkflowsManager
 from galaxy.model import (
     History,
     HistoryDatasetAssociation,
@@ -293,6 +294,7 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
         history_contents_filters: HistoryContentsFilters,
         short_term_storage_allocator: ShortTermStorageAllocator,
         genomes_manager: GenomesManager,
+        workflows_manager: WorkflowsManager,
     ):
         super().__init__(security)
         self.history_manager = history_manager
@@ -310,6 +312,7 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
         self.item_operator = HistoryItemOperator(self.hda_manager, self.hdca_manager, self.dataset_collection_manager)
         self.short_term_storage_allocator = short_term_storage_allocator
         self.genomes_manager = genomes_manager
+        self.workflows_manager = workflows_manager
         self.object_store = object_store
         self.storage_operation_manager = DatasetStorageOperationManager(
             object_store,
@@ -445,10 +448,11 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
         """
         Return job state summary info for jobs, implicit groups jobs for collections or workflow invocations
 
-        Warning: We allow anyone to fetch job state information about any object they
-        can guess an encoded ID for - it isn't considered protected data. This keeps
-        polling IDs as part of state calculation for large histories and collections as
-        efficient as possible.
+        Warning: We allow anyone to fetch job state information about any job or
+        implicit collection jobs object they can guess an encoded ID for - it isn't
+        considered protected data. This keeps polling IDs as part of state calculation
+        for large histories and collections as efficient as possible. The caller must
+        be able to access each workflow invocation.
         """
         ids = params.ids
         types = params.types
@@ -456,6 +460,11 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
             raise exceptions.RequestParameterInvalidException(
                 f"The number of ids ({len(ids)}) and types ({len(types)}) must match."
             )
+        for job_source_id, job_source_type in zip(ids, types):
+            if job_source_type == JobSourceType.WorkflowInvocation:
+                self.workflows_manager.get_invocation(
+                    trans, job_source_id, check_ownership=False, check_accessible=True
+                )
         return fetch_job_states(trans.sa_session, ids, types)
 
     def show_jobs_summary(

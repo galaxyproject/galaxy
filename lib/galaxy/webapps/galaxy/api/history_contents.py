@@ -672,10 +672,11 @@ class FastAPIHistoryContents:
     ) -> list[AnyJobStateSummary]:
         """Return job state summary info for jobs, implicit groups jobs for collections or workflow invocations.
 
-        **Warning**: We allow anyone to fetch job state information about any object they
-        can guess an encoded ID for - it isn't considered protected data. This keeps
-        polling IDs as part of state calculation for large histories and collections as
-        efficient as possible.
+        **Warning**: We allow anyone to fetch job state information about any job or
+        implicit collection jobs object they can guess an encoded ID for - it isn't
+        considered protected data. This keeps polling IDs as part of state calculation
+        for large histories and collections as efficient as possible. The caller must
+        be able to access each workflow invocation.
         """
         return self.service.index_jobs_summary(trans, params)
 
