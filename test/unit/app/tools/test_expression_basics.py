@@ -449,6 +449,26 @@ def test_unterminated_expression_reports_a_description():
         validate_expression_template('echo "$(date"', "shell_command")
 
 
+def test_unterminated_expression_error_carries_its_position():
+    with pytest.raises(ExpressionTemplateError) as exc:
+        validate_expression_template(UNTERMINATED_SHELL_COMMAND, "shell_command")
+    assert (exc.value.line, exc.value.column) == (2, 6)
+    assert "at line 2, column 6" in str(exc.value)
+    # Anything in extra_error_info is copied into API error bodies.
+    assert exc.value.extra_error_info == {}
+
+
+def test_unterminated_expression_position_counts_leading_whitespace():
+    with pytest.raises(ExpressionTemplateError) as exc:
+        validate_expression_template('\n\necho "$(date"', "shell_command")
+    assert (exc.value.line, exc.value.column) == (3, 7)
+
+
+def test_expression_template_error_has_no_position_by_default():
+    error = ExpressionTemplateError("boom")
+    assert (error.line, error.column, error.extra_error_info) == (None, None, {})
+
+
 @pytest.mark.parametrize(
     "expression, message",
     [

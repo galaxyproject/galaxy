@@ -90,32 +90,28 @@ const emit = defineEmits(["onChange"]);
                 <!-- code modelled after FormRepeat -->
                 <span class="float-right">
                     <GButtonGroup>
-                        <span v-g-tooltip.hover.bottom title="move down">
-                            <GButton
-                                :id="getButtonId(index, 'up')"
-                                v-g-tooltip.hover.bottom
-                                title="move up"
-                                transparent
-                                size="small"
-                                icon-only
-                                class="ml-0"
-                                @click="() => swap(index, index - 1, 'up')">
-                                <FontAwesomeIcon :icon="faCaretUp" />
-                            </GButton>
-                        </span>
-                        <span v-g-tooltip.hover.bottom title="move down">
-                            <GButton
-                                :id="getButtonId(index, 'down')"
-                                v-g-tooltip.hover.bottom
-                                title="move down"
-                                transparent
-                                size="small"
-                                icon-only
-                                class="ml-0"
-                                @click="() => swap(index, index + 1, 'down')">
-                                <FontAwesomeIcon :icon="faCaretDown" />
-                            </GButton>
-                        </span>
+                        <GButton
+                            :id="getButtonId(index, 'up')"
+                            v-g-tooltip.hover.bottom
+                            title="move up"
+                            transparent
+                            size="small"
+                            icon-only
+                            class="ml-0"
+                            @click="() => swap(index, index - 1, 'up')">
+                            <FontAwesomeIcon :icon="faCaretUp" />
+                        </GButton>
+                        <GButton
+                            :id="getButtonId(index, 'down')"
+                            v-g-tooltip.hover.bottom
+                            title="move down"
+                            transparent
+                            size="small"
+                            icon-only
+                            class="ml-0"
+                            @click="() => swap(index, index + 1, 'down')">
+                            <FontAwesomeIcon :icon="faCaretDown" />
+                        </GButton>
                     </GButtonGroup>
                     <span v-g-tooltip.hover.bottom :title="deleteTooltip">
                         <GButton

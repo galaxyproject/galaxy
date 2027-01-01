@@ -1,15 +1,13 @@
-from galaxy.util.unittest_utils import skip_if_github_down
 from .framework import (
     selenium_test,
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 REMOTE_ZIP_URL = "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/rocrate-test.zip"
 
 
-class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivity):
+class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions):
     @property
     def remote_zip_url(self) -> str:
         return self.test_http_server.get_url(
@@ -53,7 +51,6 @@ class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploa
         self.expect_history_item_to_be_imported(hid=1, name="README.txt")
 
     @selenium_test
-    @skip_if_github_down
     def test_import_from_remote_zip(self):
         self.login()
         self.ensure_empty_history()
@@ -75,7 +72,6 @@ class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploa
         self.expect_workflow_to_be_imported_with_name(name="Simple Workflow")
 
     @selenium_test
-    @skip_if_github_down
     def test_explore_remote_zip_paste_url(self):
         self.login()
         self.ensure_empty_history()

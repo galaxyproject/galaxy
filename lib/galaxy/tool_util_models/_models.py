@@ -110,8 +110,8 @@ def normalize_dict(values, keys: list[str]):
     for key in keys:
         items = values.get(key)
         if isinstance(items, dict):  # dict-of-dicts format
-            # Transform dict-of-dicts to list-of-dicts
-            values[key] = [{"name": k, **v} for k, v in items.items()]
+            # Transform dict-of-dicts to list-of-dicts. A non-mapping entry keeps its place so validation reports it.
+            values[key] = [{"name": k, **v} if isinstance(v, dict) else v for k, v in items.items()]
 
 
 # Tool ID: lowercase, leading letter, letters/digits/'_'/'-'.

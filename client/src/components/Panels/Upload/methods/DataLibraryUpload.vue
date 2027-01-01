@@ -21,6 +21,7 @@ import { useUploadReadyState } from "@/composables/upload/uploadReadyState";
 import { useUploadTableSorting } from "@/composables/upload/uploadTableSorting";
 import { useUploadStaging } from "@/composables/upload/useUploadStaging";
 import { useUrlTracker } from "@/composables/urlTracker";
+import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
 import { buildPreparedUpload } from "@/utils/upload";
 import { mapToLibraryDatasetUpload } from "@/utils/upload/itemMappers";
@@ -555,14 +556,16 @@ const browserFields: TableField[] = [
     },
     {
         key: "permission",
-        label: "",
+        label: localize("Access"),
+        hideLabel: true,
         sortable: false,
         width: "20px",
         align: "center",
     },
     {
         key: "type",
-        label: "",
+        label: localize("Type"),
+        hideLabel: true,
         sortable: false,
         width: "20px",
         align: "center",
@@ -615,7 +618,8 @@ const tableFields: TableField[] = [
     },
     {
         key: "actions",
-        label: "",
+        label: localize("Actions"),
+        hideLabel: true,
         sortable: false,
         width: "50px",
         align: "center",

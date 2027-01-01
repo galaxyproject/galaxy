@@ -113,6 +113,7 @@ class JobFilesManager:
             shutil.move(source_path, path)
 
     def _authorize(self, encoded_job_id: str, path: str | None, job_key: str | None) -> tuple[Job, str]:
+        self._config.check_job_keys_allowed()
         if path is None:
             raise exceptions.ObjectAttributeMissingException("Job files action requires a valid 'path'.")
         if job_key is None:

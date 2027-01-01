@@ -72,6 +72,7 @@ keywords = ["Galaxy"]
 
 [project.optional-dependencies]
 test = [
+    "cryptography",
     "httpx",
     "pytest",
     "pytest-asyncio",

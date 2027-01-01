@@ -3,6 +3,12 @@ import gzip
 import pytest
 import requests
 
+from galaxy.util.unittest_utils.local_hosts import (
+    FakeDns,
+    LOCAL_ADDRESS,
+    LocalServer,
+    PUBLIC_ADDRESS,
+)
 from galaxy.webapps.galaxy.api.proxy import MAX_STREAM_BYTES
 from galaxy_test.base.populators import DatasetPopulator
 from ._framework import ApiTestCase
@@ -170,6 +176,45 @@ class TestProxyApi(ApiTestCase):
         response = self._get(f"proxy?url={redirect_url}")
         self._assert_status_code_is_ok(response)
         assert b"test content" in response.content
+
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    def test_proxy_connects_only_to_checked_address(
+        self, method: str, fake_dns: FakeDns, local_http_server: LocalServer, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The configuration of the API tests allows loopback addresses, where the local server listens.
+        app = self.driver_or_skip_test_if_remote().app
+        assert app
+        monkeypatch.setattr(app.config, "fetch_url_allowlist_ips", [])
+        # The first lookup is the one of the check that precedes the request.
+        fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+        request = self._get if method == "GET" else self._head
+        response = request(f"proxy?url={local_http_server.url('changing.example')}")
+        self._assert_status_code_is(response, 403)
+        assert not local_http_server.requests
+
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    def test_proxy_drops_connection_header_of_upstream_response(self, method: str, local_http_server: LocalServer):
+        request = self._get if method == "GET" else self._head
+        response = request(f"proxy?url={local_http_server.url()}")
+        self._assert_status_code_is_ok(response)
+        if method == "HEAD":
+            assert response.headers["content-length"] == str(len(LocalServer.BODY))
+        else:
+            # A streamed response leaves out the content-length of the upstream response.
+            assert response.content == LocalServer.BODY
+        assert "connection" not in response.headers
+
+    def test_proxy_leaves_lookup_to_outbound_proxy(
+        self, fake_dns: FakeDns, local_http_server: LocalServer, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The local server stands in for the outbound proxy; requests to Galaxy itself bypass it.
+        monkeypatch.setenv("http_proxy", local_http_server.url(path=""))
+        monkeypatch.setenv("no_proxy", "localhost,127.0.0.1")
+        fake_dns.set("public.example", [PUBLIC_ADDRESS])
+        response = self._get("proxy?url=http://public.example/data")
+        self._assert_status_code_is_ok(response)
+        assert response.content == LocalServer.BODY
+        assert [request.path for request in local_http_server.requests] == ["http://public.example/data"]
 
     def test_proxy_blocks_too_many_redirects(self, test_http_server):
         """Test that excessive redirects are blocked to prevent redirect loops."""

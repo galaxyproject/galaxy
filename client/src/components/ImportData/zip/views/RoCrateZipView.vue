@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faUniversity, faUser } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { onMounted, ref } from "vue";
 
 import type { CardBadge } from "@/components/Common/GCard.types";
@@ -10,6 +9,7 @@ import { isGalaxyHistoryExport, isGalaxyZipExport } from "@/composables/zipExplo
 
 import { extractROCrateSummary, type ROCrateSummary } from "./rocrate.utils";
 
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import DOILink from "@/components/Common/DOILink.vue";
 import GCard from "@/components/Common/GCard.vue";
 import ExternalLink from "@/components/ExternalLink.vue";
@@ -86,11 +86,7 @@ onMounted(async () => {
             <div v-if="crateSummary.creators.length > 0">
                 <strong>Creators</strong>
                 <div class="d-flex flex-wrap flex-gapx-1 flex-gapy-1 px-1">
-                    <BBadge
-                        v-for="creator in crateSummary.creators"
-                        :key="creator.id"
-                        variant="outline-secondary"
-                        class="outline-badge">
+                    <GBadge v-for="creator in crateSummary.creators" :key="creator.id" variant="outline-primary">
                         <span v-if="creator.type === 'Person'">
                             <FontAwesomeIcon :icon="faUser" />
                         </span>
@@ -98,20 +94,16 @@ onMounted(async () => {
                             <FontAwesomeIcon :icon="faUniversity" />
                         </span>
                         {{ creator.name }}
-                    </BBadge>
+                    </GBadge>
                 </div>
             </div>
 
             <div v-if="crateSummary.conformsTo.length > 0">
                 <strong>Conforms To</strong>
                 <div class="d-flex flex-wrap flex-gapx-1 flex-gapy-1 px-1">
-                    <BBadge
-                        v-for="conform in crateSummary.conformsTo"
-                        :key="conform.id"
-                        variant="outline-secondary"
-                        class="outline-badge">
+                    <GBadge v-for="conform in crateSummary.conformsTo" :key="conform.id" variant="outline-primary">
                         <ExternalLink :href="conform.id"> {{ conform.name }} {{ conform.version }} </ExternalLink>
-                    </BBadge>
+                    </GBadge>
                 </div>
             </div>
         </template>

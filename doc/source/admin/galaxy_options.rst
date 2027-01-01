@@ -1442,6 +1442,80 @@
 
 
 ~~~~~~~~~~~~~~~~~~~~
+``tool_patch_paths``
+~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Tool patch collections, in order. Patches apply to the
+    macro-expanded XML of the matching tool versions when tools load.
+    Each entry is a collection directory or `builtin` (the collection
+    shipped with Galaxy); relative directories resolve against
+    Galaxy's config_dir. Patches are keyed by Tool Shed owner,
+    repository, tool id and version (or tool id and version for tools
+    not installed from a Tool Shed). The first collection with a file
+    for a tool supplies its patch; later collections are ignored for
+    that tool. Any file for the tool counts, a per-changeset override
+    as much as a version file, whether or not it applies to the
+    installed tool. An advisory-only file in an earlier collection
+    keeps a later collection's patch off that tool, and a tool whose
+    supplying collection has no file that applies to it loads
+    unpatched. When Galaxy can't read the file that would supply a
+    tool's patch, and it may hold a security change or keeps a later
+    collection's security patch off the tool, the tool doesn't load.
+    When Galaxy can't read a listed collection, it doesn't start. Tool
+    versions are unchanged. Patch state is reported to admins in the
+    tool API; for a tool with a patch state it names the collection
+    that supplied the patch and any it shadowed. Collections are read
+    once per process, so changes need a restart of every Galaxy
+    process sharing the tool source store; running `populate_store.py`
+    alone is undone by the next toolbox reload of a process that has
+    not restarted. Read-only tool source stores are trusted as
+    published and never re-patched. The Galaxy project publishes a
+    collection of patches for Tool Shed tools
+    (https://galaxyproject.github.io/tool-patches/#/), with
+    instructions for adding it to this option. Its patch file format
+    reference
+    (https://galaxyproject.github.io/tool-patches/#/docs/format)
+    explains how a file's ops decide the reported patch state.
+:Default: ``[]``
+:Type: seq
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``tool_patch_reproducibility``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    The highest reproducibility impact of a tool patch that is
+    applied, by which previously successful jobs would now run
+    differently. Levels, lowest first: `identical` (none),
+    `rejects_inputs` (some previously accepted inputs are now
+    rejected), `unusual_inputs` (only jobs with unusual values, such
+    as quotes, shell metacharacters or odd characters) and
+    `ordinary_inputs` (ordinary jobs too; Galaxy's default dataset
+    names such as "data 1" count as ordinary). Patches above this
+    level are reported as advisories and not applied. Each patch file
+    declares its level in its `reproducibility` field (see
+    https://galaxyproject.github.io/tool-patches/#/docs/format).
+:Default: ``ordinary_inputs``
+:Type: str
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``tool_patch_dependency_changes``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Apply tool patches that change a tool's dependencies: the packages
+    and containers a tool runs with (the `requirement` and `container`
+    elements of its `requirements`). The `resource` and `credentials`
+    elements of `requirements` are not dependencies. When false, such
+    patches are reported as advisories and not applied.
+:Default: ``true``
+:Type: bool
+
+
+~~~~~~~~~~~~~~~~~~~~
 ``biotools_use_api``
 ~~~~~~~~~~~~~~~~~~~~
 
@@ -1823,8 +1897,11 @@
     mailing list if they request it, password resets, reporting
     dataset errors, and sending activation emails. To do this, it
     needs to send mail through an SMTP server, which you may define
-    here (host:port). Galaxy will automatically try STARTTLS but will
-    continue upon failure.
+    here (host:port). Galaxy will automatically try STARTTLS. If the
+    server does not offer it, mail is sent unencrypted, unless
+    smtp_username and smtp_password are set: these are never sent over
+    an unencrypted connection to another machine, so sending mail
+    fails.
 :Default: ``None``
 :Type: str
 
@@ -1835,8 +1912,8 @@
 
 :Description:
     If your SMTP server requires a username and password, you can
-    provide them here (password in cleartext here, but if your server
-    supports STARTTLS it will be sent over the network encrypted).
+    provide them here (password in cleartext here, but it is only sent
+    over the network encrypted, using STARTTLS or smtp_ssl).
 :Default: ``None``
 :Type: str
 
@@ -1847,8 +1924,8 @@
 
 :Description:
     If your SMTP server requires a username and password, you can
-    provide them here (password in cleartext here, but if your server
-    supports STARTTLS it will be sent over the network encrypted).
+    provide them here (password in cleartext here, but it is only sent
+    over the network encrypted, using STARTTLS or smtp_ssl).
 :Default: ``None``
 :Type: str
 
@@ -1861,6 +1938,24 @@
     If your SMTP server requires SSL from the beginning of the
     connection
 :Default: ``false``
+:Type: bool
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``smtp_verify_certificate``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Verify the certificate of the SMTP server when smtp_ssl is set, or
+    when smtp_username and smtp_password are sent after STARTTLS. Set
+    this to false only if the certificate of your SMTP server cannot
+    be verified, for instance because it is self-signed. A certificate
+    signed by your own certificate authority is verified if the
+    SSL_CERT_FILE environment variable points to that authority's
+    certificate. The certificate is never verified for a server on
+    localhost, or for STARTTLS without smtp_username and
+    smtp_password.
+:Default: ``true``
 :Type: bool
 
 
@@ -3730,8 +3825,14 @@
 ~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    Add an option to the library upload form which allows
-    administrators to upload a directory of files.
+    Directory on the Galaxy server from which files can be imported.
+    Administrators can import its contents into data libraries through
+    the library upload form. Every user can also browse it as the
+    "Library Import Directory" file source (the ``gximport`` scheme)
+    and import its files into their own histories; on a server that
+    does not require login, anonymous sessions can do the same. Only
+    point this at a directory whose entire contents are safe to make
+    available to all users.
 :Default: ``None``
 :Type: str
 
@@ -4331,14 +4432,29 @@
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    List of allowed local network addresses for "Upload from URL"
-    dialog. By default, Galaxy will deny access to the local network
-    address space, to prevent users making requests to services which
-    the administrator did not intend to expose. Previously, you could
-    request any network service that Galaxy might have had access to,
-    even if the user could not normally access it. It should be a
-    comma-separated list of IP addresses or IP address/mask, e.g.
-    10.10.10.10,10.0.1.0/24,fd00::/8
+    List of allowed local network addresses for server-side URL
+    fetches: the "Upload from URL" dialog, http(s) and ftp URLs
+    fetched through file sources, DRS servers and their access URLs,
+    remote ZIP archives, TRS servers given by URL, and the servers of
+    Invenio, Zenodo, Dataverse, eLabFTW, RSpace, Onedata, Hugging Face
+    (custom endpoint), BaseSpace and AnVIL file sources, whether a
+    user or an administrator configured them. It also covers file
+    sources of the other types that users create from templates, such
+    as an FTP, S3 or WebDAV server on the local network. That includes
+    templates in which the administrator set the address; file sources
+    of these other types in the file sources configuration are not
+    checked. An address on this list is open to all of these uses, on
+    every port. By default, Galaxy will deny access to the local
+    network address space, to prevent users making requests to
+    services which the administrator did not intend to expose.
+    Previously, you could request any network service that Galaxy
+    might have had access to, even if the user could not normally
+    access it. It should be a comma-separated list of IP addresses or
+    IP address/mask, e.g. 10.10.10.10,10.0.1.0/24,fd00::/8
+    Data source tools are covered as well: the URL a data source sends
+    back is fetched by the job, so it is checked on the node that runs
+    the job, with the name lookup of that node. A data source on a
+    private address needs that address in this list.
 :Default: ``None``
 :Type: str
 
@@ -4367,6 +4483,40 @@
     limits for the __DATA_FETCH__ tool or, when fetches run in Celery,
     with celery_user_concurrency_limit.
 :Default: ``1``
+:Type: int
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``http_download_max_attempts``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Maximum number of times Galaxy requests an http(s) URL when the
+    server answers 429 (Too Many Requests) or 503 (Service
+    Unavailable), which servers use to ask clients to come back later.
+    Galaxy waits as long as the server's Retry-After header asks, and
+    at least 1 second, doubling with each retry up to
+    http_download_max_retry_after; without the header it waits that
+    minimum. Set to 1 to never retry. Downloads retry only in jobs,
+    Celery tasks and job handler processes that do not also serve web
+    requests; a web request never waits. Waits are per URL, but once a
+    server refuses every attempt at a URL, or asks for a longer wait,
+    a URL fetch job tries that server's other URLs only once. With the
+    defaults, a server that keeps refusing holds a fetch job for about
+    4 minutes.
+:Default: ``3``
+:Type: int
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``http_download_max_retry_after``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Longest Retry-After, in seconds, that Galaxy waits before
+    requesting a URL again (see http_download_max_attempts). A server
+    asking for a longer wait fails the download right away.
+:Default: ``120``
 :Type: int
 
 

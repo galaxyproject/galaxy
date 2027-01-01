@@ -25,6 +25,10 @@ from galaxy.files.sources import BaseFilesSource
 from galaxy.tools import data_fetch
 from galaxy.tools.data_fetch import main
 from galaxy.util import galaxy_directory
+from galaxy.util.unittest_utils.local_hosts import (
+    FakeDns,
+    PUBLIC_ADDRESS,
+)
 from galaxy.util.unittest_utils.test_http_server import (
     QuietDirectoryRequestHandler,
     serve_directory,
@@ -164,6 +168,7 @@ def test_uri_get_records_applied_transform(test_http_server, body, expected_tran
         assert hda_result["sources"][0]["transform"] == expected_transform
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_named_from_drs_metadata(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="sample.bed")
@@ -172,6 +177,7 @@ def test_drs_uri_named_from_drs_metadata(test_http_server):
     assert hda_result["name"] == "sample.bed"
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_named_from_drs_metadata_via_access_id(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="sample.bed", access_id="https")
@@ -180,6 +186,7 @@ def test_drs_uri_named_from_drs_metadata_via_access_id(test_http_server):
     assert hda_result["name"] == "sample.bed"
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_explicit_name_wins(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="sample.bed")
@@ -188,6 +195,7 @@ def test_drs_uri_explicit_name_wins(test_http_server):
     assert hda_result["name"] == "user supplied name"
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_without_name_falls_back_to_uri_basename(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server))
@@ -212,6 +220,7 @@ def test_drs_uri_without_name_falls_back_to_uri_basename(test_http_server):
         ({"value": "sample.bed"}, DRS_OBJECT_ID),
     ],
 )
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_name_is_sanitized(test_http_server, drs_name, expected_name):
     _mock_drs_object(_bed_content_url(test_http_server), name=drs_name)
@@ -220,12 +229,19 @@ def test_drs_uri_name_is_sanitized(test_http_server, drs_name, expected_name):
     assert hda_result["name"] == expected_name
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_overlong_name_is_truncated(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="a" * 300)
     hda_result = _fetch_drs_element()
     assert hda_result["state"] == "ok"
     assert hda_result["name"] == "a" * 255
+
+
+@pytest.fixture
+def drs_server_address(fake_dns: FakeDns) -> None:
+    """Resolve the host of the DRS server: its address is checked before the mocked request is sent."""
+    fake_dns.set("drs.example.org", [PUBLIC_ADDRESS])
 
 
 def _bed_content_url(test_http_server) -> str:
@@ -485,6 +501,55 @@ def test_hdas_single_url_error(test_http_server):
         error = elements[1]["error_message"]
         assert error.startswith("Failed to fetch url: 404 Client Error")
         assert url_12_bed in error
+
+
+def test_urls_of_a_host_that_refused_all_attempts_are_tried_once(test_http_server, monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    first_url, second_url = (
+        test_http_server.get_url(
+            remote_url=f"https://zenodo.org/records/{record}/files/data.bed",
+            status=429,
+            response_headers={"Retry-After": "0"},
+        )
+        for record in (1, 2)
+    )
+    with _execute_context(allow_localhost=True, retry_http_downloads=True) as execute_context:
+        elements = [{"src": "url", "url": url} for url in (first_url, second_url)]
+        execute_context.execute_request({"targets": [{"destination": {"type": "hdas"}, "elements": elements}]})
+        output = _unnamed_output(execute_context)
+
+    assert [element["error_message"] for element in output["elements"]] == [
+        f"Failed to fetch url: 429 Too Many Requests: the server still refused after 3 attempts ({first_url})",
+        f"Failed to fetch url: 429 Client Error: Too Many Requests for url: {second_url} ({second_url})",
+    ]
+    # Only the first URL waited before retrying.
+    assert sleeps == [1, 2]
+
+
+@responses.activate
+def test_drs_uri_on_a_host_that_refused_all_attempts_still_downloads(test_http_server, monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    # The refused URL and the DRS server share a host the test allowlist accepts.
+    refused_url = "https://127.0.0.1/refused.bed"
+    responses.add(responses.GET, refused_url, status=429, headers={"Retry-After": "0"})
+    content_url = _bed_content_url(test_http_server)
+    responses.add_passthru(content_url)
+    responses.add(
+        responses.GET,
+        f"https://127.0.0.1/ga4gh/drs/v1/objects/{DRS_OBJECT_ID}",
+        json={"id": DRS_OBJECT_ID, "access_methods": [{"type": "https", "access_url": {"url": content_url}}]},
+    )
+    with _execute_context(allow_localhost=True, retry_http_downloads=True) as execute_context:
+        elements = [{"src": "url", "url": url} for url in (refused_url, f"drs://127.0.0.1/{DRS_OBJECT_ID}")]
+        execute_context.execute_request({"targets": [{"destination": {"type": "hdas"}, "elements": elements}]})
+        output = _unnamed_output(execute_context)
+
+    refused, drs = output["elements"]
+    assert refused["error_message"] == (
+        f"Failed to fetch url: 429 Too Many Requests: the server still refused after 3 attempts ({refused_url})"
+    )
+    assert drs["state"] == "ok"
 
 
 def test_hdas_url_error_shows_url_without_userinfo(test_http_server):
@@ -826,7 +891,7 @@ def test_composite_base_name_cannot_escape_extra_files_directory():
 
 
 @contextmanager
-def _execute_context(allow_localhost=False):
+def _execute_context(allow_localhost=False, retry_http_downloads=False):
     job_directory = mkdtemp()
     execute_context = ExecuteContext(job_directory)
     try:
@@ -849,6 +914,7 @@ def _execute_context(allow_localhost=False):
                             "ftp_upload_purge": True,
                             "tmp_dir": None,
                             "listings_expiry_time": None,
+                            "retry_http_downloads": retry_http_downloads,
                         },
                     },
                     f,

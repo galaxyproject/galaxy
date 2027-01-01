@@ -88,7 +88,12 @@ from galaxy.schema.tool_outputs import (
     ToolOutputsPreview,
 )
 from galaxy.tool_shed.util.repository_util import get_installed_repository
-from galaxy.tool_shed.util.shed_util_common import set_image_paths
+from galaxy.tool_shed.util.shed_util_common import (
+    has_local_image_paths,
+    make_image_paths_relative,
+    set_image_paths,
+    strip_path_to_images,
+)
 from galaxy.tool_util.abstract_tool import AbstractTool
 from galaxy.tool_util.deps import (
     build_dependency_manager,
@@ -136,6 +141,10 @@ from galaxy.tool_util.parser.xml import (
     XmlToolSource,
 )
 from galaxy.tool_util.parser.yaml import YamlToolSource
+from galaxy.tool_util.patches import (
+    patches_as_dicts,
+    ToolPatchInfo,
+)
 from galaxy.tool_util.provided_metadata import (
     NullToolProvidedMetadata,
     parse_tool_provided_metadata,
@@ -245,6 +254,7 @@ from galaxy.tools.parameters.dataset_matcher import (
 from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
+    DroppedCaseValuesT,
     Repeat,
     Section,
     UploadDataset,
@@ -261,6 +271,7 @@ from galaxy.tools.parameters.workflow_utils import (
     workflow_building_modes,
 )
 from galaxy.tools.parameters.wrapped_json import json_wrap
+from galaxy.tools.patches import apply_tool_patches
 from galaxy.util import (
     asbool,
     in_directory,
@@ -875,15 +886,17 @@ class ToolBox(AbstractToolBox):
         # Deprecated method, TODO - eliminate calls to this in test/.
         return self._tools_by_id
 
-    def create_tool(self, config_file: StrPath, **kwds) -> "Tool":
+    def create_tool(self, config_file: StrPath, apply_patches: bool = True, **kwds) -> "Tool":
         # Pass guid to enable direct store lookup for shed tools
         guid = kwds.get("guid")
-        tool_source = self.get_expanded_tool_source(config_file, tool_id=guid)
+        tool_source = self.get_expanded_tool_source(config_file, tool_id=guid, apply_patches=apply_patches)
         return self._create_tool_from_source(tool_source, config_file=config_file, **kwds)
 
-    def get_expanded_tool_source(self, config_file: StrPath, tool_id: str | None = None) -> ToolSource:
+    def get_expanded_tool_source(
+        self, config_file: StrPath, tool_id: str | None = None, apply_patches: bool = True
+    ) -> ToolSource:
         # Try to load from tool source store first (pre-parsed, macro-expanded)
-        tool_source = self._get_tool_source_from_store(config_file, tool_id=tool_id)
+        tool_source = self._get_tool_source_from_store(config_file, tool_id=tool_id) if apply_patches else None
         if tool_source is not None:
             self._tools_loaded_from_store += 1
             return tool_source
@@ -896,7 +909,9 @@ class ToolBox(AbstractToolBox):
                 tool_location_fetcher=self.tool_location_fetcher,
             )
             self._tools_parsed_from_file += 1
-            return tool_source
+            if not apply_patches:
+                return tool_source
+            return apply_tool_patches(self.app.tool_patches, tool_source, tool_id, config_file)
         except Exception as e:
             # capture and log parsing errors
             global_tool_errors.add_error(config_file, "Tool XML parsing", e)
@@ -918,6 +933,10 @@ class ToolBox(AbstractToolBox):
         # defect that used to live on this path only manifested under the cached
         # toolbox, so default deployments stay on the eager parse path.
         if not self.app.config.use_cached_toolbox:
+            return None
+
+        # Stored rows carry no patch state, so with tool patches configured the file is parsed and patched.
+        if self.app.tool_patches is not None:
             return None
 
         store = self.app.tool_source_store
@@ -1107,23 +1126,28 @@ class DefaultToolState:
         for input in tool.inputs.values():
             self.inputs[input.name] = input.get_initial_value(trans, context)
 
-    def encode(self, tool, app, nested=False):
+    def encode(self, tool, app, nested=False, dropped_case_values: DroppedCaseValuesT | None = None):
         """
         Convert the data to a string
         """
-        value = cast(dict[str, Any], params_to_strings(tool.inputs, self.inputs, app, nested=nested))
+        value = cast(
+            dict[str, Any],
+            params_to_strings(tool.inputs, self.inputs, app, nested=nested, dropped_case_values=dropped_case_values),
+        )
         value["__page__"] = self.page
         value["__rerun_remap_job_id__"] = self.rerun_remap_job_id
         return value
 
-    def decode(self, values, tool, app):
+    def decode(self, values, tool, app, dropped_case_values: DroppedCaseValuesT | None = None):
         """
         Restore the state from a string
         """
         values = safe_loads(values) or {}
         self.page = values.pop("__page__") if "__page__" in values else 0
         self.rerun_remap_job_id = values.pop("__rerun_remap_job_id__") if "__rerun_remap_job_id__" in values else None
-        self.inputs = params_from_strings(tool.inputs, values, app, ignore_errors=True)
+        self.inputs = params_from_strings(
+            tool.inputs, values, app, ignore_errors=True, dropped_case_values=dropped_case_values
+        )
 
     def copy(self):
         """
@@ -1611,6 +1635,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         Read tool configuration from the element `root` and fill in `self`.
         """
         self.profile = parse_profile_version(tool_source)
+        self.patch: ToolPatchInfo | None = tool_source.patch_state
         # Get the UNIQUE id for the tool
         self.old_id = tool_source.parse_id()
         if guid is None:
@@ -2244,15 +2269,15 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         if help_content and help_content.format == "restructuredtext":
             help_text = help_content.content or ""
             try:
-                if help_text.find(".. image:: ") >= 0 and (self.tool_shed_repository or self.repository_id):
-                    help_text = set_image_paths(
-                        self.app,
-                        help_text,
-                        encoded_repository_id=self.repository_id,
-                        tool_shed_repository=self.tool_shed_repository,
-                        tool_id=self.old_id,
-                        tool_version=self.version,
-                    )
+                if self.repository_id:
+                    if help_text.find(".. image:: ") >= 0:
+                        help_text = set_image_paths(self.app, help_text, encoded_repository_id=self.repository_id)
+                elif has_local_image_paths(help_text) and self.tool_shed_repository:
+                    # Text check first: after startup tool_shed_repository may query the install database.
+                    help_text = make_image_paths_relative(help_text)
+                elif "$PATH_TO_IMAGES/" in help_text:
+                    # Lets shed-style help render the same when the tool is loaded from a checkout.
+                    help_text = strip_path_to_images(help_text)
             except Exception:
                 log.exception(
                     "Exception in parse_help, so images may not be properly displayed for tool with id '%s'", self.id
@@ -3283,6 +3308,8 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             )
         if trans.user_is_admin:
             kwargs["config_file"] = None if not self.config_file else os.path.abspath(self.config_file)
+            if (patches := patches_as_dicts(self.patch)) is not None:
+                kwargs["patches"] = patches
         return ToolPanelEntry(**kwargs).model_dump(exclude_unset=True)
 
     def to_dict(self, trans: "ProvidesHistoryContext", link_details=False, io_details=False, tool_help=False):
@@ -3376,6 +3403,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             state_inputs,
             tool_model["inputs"],
             options_pagination=options_pagination,
+            incoming=params.__dict__,
         )
         unset_dataset_matcher_factory(request_context)
 
@@ -3452,6 +3480,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         group_inputs,
         other_values=None,
         options_pagination: OptionsPaginationT | None = None,
+        incoming: dict[str, Any] | None = None,
     ):
         """
         Populates the tool model consumed by the client form builder.
@@ -3463,6 +3492,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             group_inputs=group_inputs,
             other_values=other_values,
             options_pagination=options_pagination,
+            incoming=incoming,
         )
 
     def _map_source_to_history(self, trans: WorkRequestContext, tool_inputs: "ToolInputsT", params: dict) -> None:
@@ -3611,6 +3641,7 @@ class OutputParameterJSONTool(Tool):
             GALAXY_DATATYPES_CONF_FILE=param_dict.get("GALAXY_DATATYPES_CONF_FILE"),
             GALAXY_ROOT_DIR=param_dict.get("GALAXY_ROOT_DIR"),
             TOOL_PROVIDED_JOB_METADATA_FILE=self.provided_metadata_file,
+            FETCH_URL_ALLOWLIST=[str(ip) for ip in self.app.config.fetch_url_allowlist_ips],
         )
         json_filename = None
         for out_name, data in out_data.items():
@@ -4848,8 +4879,10 @@ class SortTool(DatabaseOperationTool):
                 try:
                     sorted_elements = [old_elements_dict[line.strip()] for line in sort_lines]
                 except KeyError:
-                    hdca_history_name = f"{hdca.hid}: {hdca.name}"
-                    message = f"List of element identifiers does not match element identifiers in collection '{hdca_history_name}'"
+                    message = "List of element identifiers does not match element identifiers in collection"
+                    if isinstance(hdca, model.HistoryDatasetCollectionAssociation):
+                        # Collection adapters have no hid and name
+                        message = f"{message} '{hdca.hid}: {hdca.name}'"
                     raise exceptions.MessageException(message)
             else:
                 message = f"Number of lines must match number of list elements ({len(elements)}), but file has {data_lines} lines"

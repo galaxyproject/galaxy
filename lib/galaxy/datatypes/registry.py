@@ -6,7 +6,11 @@ import importlib.util
 import logging
 import os
 import pkgutil
-from collections.abc import Iterable
+from collections.abc import (
+    Callable,
+    Iterable,
+)
+from functools import cached_property
 from string import Template
 from typing import (
     Any,
@@ -69,23 +73,7 @@ if not any(isinstance(h, logging.NullHandler) for h in _module_log.handlers):
 class Registry:
     def __init__(self, config=None):
         self.log = _module_log
-
-        edam_ontology_path = config.get("edam_toolbox_ontology_path", None) if config is not None else None
-
-        try:
-            edam = load_edam_tree(
-                None if not edam_ontology_path or not os.path.exists(edam_ontology_path) else edam_ontology_path,
-                "format_",
-                "data_",
-                "operation_",
-                "topic_",
-            )
-        except AssertionError as exc:
-            self.log.warning(exc)
-            edam = {}
-
         self.config = config
-        self.edam = edam
         self.datatypes_by_extension: dict[str, Data] = {}
         self.datatypes_by_suffix_inferences = {}
         self.mimetypes_by_extension = {}
@@ -124,6 +112,24 @@ class Registry:
         self.build_sites = {}
         self.display_sites = {}
         self.legacy_build_sites = {}
+
+    @cached_property
+    def edam(self) -> dict[str, dict[str, Any]]:
+        # Only the toolbox and the datatypes API use the EDAM tree. Loading it on
+        # first use keeps it out of the metadata process that runs after every job.
+        edam_ontology_path = self.config.get("edam_toolbox_ontology_path", None) if self.config is not None else None
+        try:
+            edam: dict[str, dict[str, Any]] = load_edam_tree(
+                None if not edam_ontology_path or not os.path.exists(edam_ontology_path) else edam_ontology_path,
+                "format_",
+                "data_",
+                "operation_",
+                "topic_",
+            )
+        except AssertionError as exc:
+            self.log.warning(exc)
+            return {}
+        return edam
 
     def load_datatypes(
         self,
@@ -752,6 +758,14 @@ class Registry:
     def _register_converter_tool(self, converter: "AbstractTool", source_datatype: str, target_datatype: str) -> None:
         self.converter_tools.add(converter)
         self.datatype_converters.setdefault(source_datatype, {})[target_datatype] = converter
+
+    def remove_converters(self, matches: Callable[["AbstractTool"], bool]) -> None:
+        """Forget the loaded converters that ``matches`` selects, so that no dataset is converted with them."""
+        self.converter_tools = {tool for tool in self.converter_tools if not matches(tool)}
+        for source_datatype, targets in list(self.datatype_converters.items()):
+            self.datatype_converters[source_datatype] = {t: tool for t, tool in targets.items() if not matches(tool)}
+        # Lookups made before still hold them.
+        self._converters_by_datatype.clear()
 
     def load_display_applications(self, app):
         """

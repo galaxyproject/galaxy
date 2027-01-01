@@ -48,6 +48,11 @@ describe("ProposalDiffView", () => {
         expect(addedLines.length).toBeGreaterThan(0);
     });
 
+    it("shows a last line that has no trailing newline", () => {
+        const added = mountComponent().findAll(".diff-added");
+        expect(added.at(-1)!.text()).toBe("+ Extra line");
+    });
+
     it("shows removed lines with diff-removed class", () => {
         const wrapper = mountComponent();
         const removedLines = wrapper.findAll(".diff-removed");

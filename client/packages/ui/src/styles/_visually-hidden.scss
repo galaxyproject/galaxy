@@ -1,0 +1,14 @@
+// Hides text on screen and keeps it for screen readers. Mixins only: `@use` emits no CSS.
+// The components can't lean on Bootstrap's .sr-only, because not every consumer loads it (the Tool Shed).
+
+@mixin visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}

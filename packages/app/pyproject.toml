@@ -50,9 +50,9 @@ dependencies = [
     "packaging",
     "paramiko!=2.9.0,!=2.9.1",
     "pebble!=5.2.1,!=5.2.2",
-    "pulsar-galaxy-lib>=0.16.4",
+    "pulsar-galaxy-lib>=0.16.7",
     "pydantic>=2.7.4",
-    "pydantic-ai>=1.99.0",
+    "pydantic-ai>=2.80.0",
     "pysam>=0.21",
     "python-slugify",
     "PyJWT",
@@ -92,12 +92,15 @@ test = [
     "mock-ssh-server",
     "pkce",
     "pykube-ng==23.6.0",  # Match the conditional Kubernetes runner dependency.
+    "pyftpdlib",
     "pykwalify",
     "pytest",
     "pytest-asyncio",
+    "pytest-httpserver",
     "pytest-mock",
     "responses",
     "testfixtures",
+    "Werkzeug",
 ]
 
 [project.scripts]

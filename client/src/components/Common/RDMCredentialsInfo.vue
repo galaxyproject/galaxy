@@ -30,7 +30,7 @@ const repositoryName = props.selectedRepository?.label ?? "the selected reposito
         </span>
         <span v-else>
             <span v-if="!isPrivateFileSource">
-                in your <RouterLink to="/user/information" target="_blank">preferences page</RouterLink>
+                in your <RouterLink to="/user/extra_preferences" target="_blank">Extra Configurations</RouterLink>
             </span>
             or in your <RouterLink to="/file_sources/index" target="_blank"> repositories </RouterLink> section
         </span>

@@ -15,6 +15,7 @@ from social_core.exceptions import (
     AuthTokenError,
 )
 from social_core.utils import module_member
+from sqlalchemy import select
 
 from galaxy import (
     exceptions,
@@ -38,6 +39,7 @@ from .psa_authnz import (
     AuthUserDeleted,
     BACKENDS,
     BACKENDS_NAME,
+    get_session_login,
     PSAAuthnz,
 )
 
@@ -152,6 +154,7 @@ class AuthnzManager:
                     self.app.config.oidc[idp] = {
                         "icon": self._get_idp_icon(idp),
                         "custom_button_text": self._get_idp_button_text(idp),
+                        "label": self.oidc_backends_config[idp].get("label"),
                     }
                 else:
                     raise exceptions.ConfigurationError("Unknown provider specified")
@@ -261,7 +264,7 @@ class AuthnzManager:
         # None, if no allowed idp list is set, and a list of EntityIDs if configured (in oidc_backend)
         return self.allowed_idps
 
-    def _unify_provider_name(self, provider: str) -> str | None:
+    def unify_provider_name(self, provider: str) -> str | None:
         if provider.lower() in self.oidc_backends_config:
             return provider.lower()
         for k, v in BACKENDS_NAME.items():
@@ -270,7 +273,7 @@ class AuthnzManager:
         return None
 
     def _get_authnz_backend(self, provider: str, idphint: str | None = None) -> tuple[bool, str, PSAAuthnz | None]:
-        unified_provider_name = self._unify_provider_name(provider)
+        unified_provider_name = self.unify_provider_name(provider)
         if unified_provider_name is not None and unified_provider_name in self.oidc_backends_config:
             provider = unified_provider_name
             identity_provider_class = self._get_identity_provider_factory(self.oidc_backends_implementation[provider])
@@ -360,7 +363,7 @@ class AuthnzManager:
         for auth in user.social_auth or []:
             if auth.provider is None:
                 continue
-            provider = self._unify_provider_name(auth.provider)
+            provider = self.unify_provider_name(auth.provider)
             if provider is None:
                 continue
             config = self.oidc_backends_config.get(provider, None)
@@ -552,7 +555,7 @@ class AuthnzManager:
         """
         try:
             # check if logout is enabled for this idp and return false if not
-            unified_provider_name = self._unify_provider_name(provider)
+            unified_provider_name = self.unify_provider_name(provider)
             if self.oidc_backends_config[unified_provider_name]["enable_idp_logout"] is False:
                 return False, f"IDP logout is not enabled for {provider}", None
 
@@ -567,15 +570,32 @@ class AuthnzManager:
             log.exception(msg)
             return False, msg, None
 
-    def disconnect(self, provider, trans: GalaxyWebTransaction, email=None, disconnect_redirect_url=None, idphint=None):
-        try:
-            success, message, backend = self._get_authnz_backend(provider, idphint=idphint)
-            if backend is None:
-                return False, f"Provider `{provider}` not found", None
-            if success is False:
-                return False, message, None
-            return backend.disconnect(provider, trans, disconnect_redirect_url, email=email)
-        except Exception:
-            msg = f"An error occurred when disconnecting authentication with `{provider}` identity provider for user `{trans.user.username}`"
-            log.exception(msg)
-            return False, msg, None
+    def disconnect(self, provider: str, trans: GalaxyWebTransaction, login_id: int) -> None:
+        """
+        Delete one of the current user's linked logins.
+
+        This only touches Galaxy's own records, so it also works for a provider that is
+        no longer configured.
+
+        :param provider: name of the login's provider, either as configured (``google``)
+            or as stored with the login (``google-openidconnect``).
+        :param login_id: database id of the login (``UserAuthnzToken``) to delete.
+        :raises ObjectNotFound: if the user has no such login with this provider.
+        """
+        provider_names = {provider, BACKENDS_NAME.get(provider.lower(), provider)}
+        login = trans.sa_session.scalar(
+            select(UserAuthnzToken).where(
+                UserAuthnzToken.id == login_id,
+                UserAuthnzToken.user_id == trans.user.id,
+                UserAuthnzToken.provider.in_(provider_names),
+            )
+        )
+        if login is None:
+            raise exceptions.ObjectNotFound("This login is not linked to your account.")
+        # The page logs the user out after disconnecting the last login.
+        if len(trans.user.social_auth) == 1 and get_session_login(trans, login.provider):
+            backend = self._get_authnz_backend(login.provider)[2]
+            if backend and self.oidc_backends_config[backend.config["provider"]]["enable_idp_logout"]:
+                backend.keep_id_token_for_logout(trans, login)
+        trans.sa_session.delete(login)
+        trans.sa_session.commit()

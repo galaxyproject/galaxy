@@ -30,6 +30,7 @@ from galaxy.agents.error_analysis import ErrorAnalysisAgent
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.router import QueryRouterAgent
 from galaxy.agents.tools import ToolRecommendationAgent
+from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from .datasets import build_history
 
 UsageBuffer = list[dict[str, int]] | None
@@ -133,6 +134,8 @@ def make_deps(
         config=config,
         get_agent=_registry.get_agent,
         get_capability_blurb=_registry.get_capability_blurb,
+        # The config default, so an eval measures what a default server would return.
+        container_allowlist=ContainerAllowlist(["quay.io/biocontainers/*"]),
     )
 
 
@@ -193,6 +196,7 @@ def make_live_deps(
         config=cast("GalaxyAppConfiguration", config),
         get_agent=_registry.get_agent,
         get_capability_blurb=_registry.get_capability_blurb,
+        container_allowlist=trans.app.dynamic_tool_manager.container_allowlist,
     )
 
 

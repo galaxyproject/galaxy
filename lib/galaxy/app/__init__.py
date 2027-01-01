@@ -188,6 +188,7 @@ from galaxy.tools.data import ToolDataTableManager
 from galaxy.tools.data_manager.manager import DataManagers
 from galaxy.tools.error_reports import ErrorReports
 from galaxy.tools.evaluation import ToolTemplatingException
+from galaxy.tools.patches import tool_patch_database_from_config
 from galaxy.tools.search import (
     CachedToolboxSearch,
     ToolBoxSearch,
@@ -448,6 +449,9 @@ class MinimalGalaxyApplication(BasicSharedApp, HaltableContainer, SentryClientMi
         # right TOOL_TAG_MAPPING.
         configure_tool_tag_mapping(self.config.tool_tag_mappings_file)
 
+        # Loaded once: tool patch collection changes need a restart.
+        self.tool_patches = tool_patch_database_from_config(self.config)
+
         # Initialize tool source store if configured
         self._init_tool_source_store()
 
@@ -459,6 +463,9 @@ class MinimalGalaxyApplication(BasicSharedApp, HaltableContainer, SentryClientMi
             self._toolbox = self._create_cached_toolbox()
         else:
             self._toolbox = tools.ToolBox(self.config.tool_configs, self.config.tool_path, self)
+
+        if self.tool_patches is not None:
+            log.info("%s (parsed at startup; stored sources keep their recorded state)", self.tool_patches.summary())
 
         # Initialize container finder and toolbox search (requires toolbox)
         self._init_container_finder()
@@ -888,7 +895,9 @@ class GalaxyManagerApplication(MinimalManagerApp, MinimalGalaxyApplication):
         # ConfiguredFileSources
         vault_configured = is_vault_configured(self.vault)
         templates = ConfiguredFileSourceTemplates.from_app_config(self.config, vault_configured=vault_configured)
-        file_sources_config: FileSourcePluginsConfig = FileSourcePluginsConfig.from_app_config(self.config)
+        file_sources_config: FileSourcePluginsConfig = FileSourcePluginsConfig.from_app_config(
+            self.config, is_webapp=self.is_webapp
+        )
         self._register_singleton(FileSourcePluginsConfig, file_sources_config)
         file_source_plugin_loader = FileSourcePluginLoader()
         self._register_singleton(FileSourcePluginLoader, file_source_plugin_loader)
@@ -1165,6 +1174,16 @@ class UniverseApplication(StructuredApp, GalaxyManagerApplication, InstallationT
             # multiple auth providers allowing explicit authenticated association.
             self.config.fixed_delegated_auth = (
                 len(list(self.config.oidc)) == 1 and len(list(self.auth_manager.authenticators)) == 0
+            )
+            # The default pipeline associates a login by email only for a user who is logged in
+            # (associate_by_email_if_logged_in). A configured pipeline can still use the step of social_core,
+            # which associates a first login with the account that has its email.
+            configured_pipeline = [
+                *(self.config.oidc_auth_pipeline or []),
+                *(self.config.oidc_auth_pipeline_extra or []),
+            ]
+            self.config.oidc_logins_associate_by_email = (
+                "social_core.pipeline.social_auth.associate_by_email" in configured_pipeline
             )
 
         if not self.config.enable_celery_tasks and self.config.history_audit_table_prune_interval > 0:

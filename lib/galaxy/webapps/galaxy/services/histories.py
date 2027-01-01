@@ -44,6 +44,7 @@ from galaxy.managers.histories import (
     HistorySerializer,
 )
 from galaxy.managers.history_graph import HistoryGraphManager
+from galaxy.managers.model_stores import ModelStoreManager
 from galaxy.managers.users import UserManager
 from galaxy.managers.workflow_extraction_summary import build_extraction_summary
 from galaxy.model import (
@@ -144,9 +145,11 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         filters: HistoryFilters,
         short_term_storage_allocator: ShortTermStorageAllocator,
         notification_service: NotificationService,
+        model_store_manager: ModelStoreManager,
     ):
         super().__init__(security)
         self.manager = manager
+        self.model_store_manager = model_store_manager
         self.user_manager = user_manager
         self.serializer = serializer
         self.deserializer = deserializer
@@ -288,10 +291,11 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             archive_file = payload.archive_file
             if archive_source:
                 archive_type = payload.archive_type or HistoryImportArchiveSourceType.url
-                if archive_type == HistoryImportArchiveSourceType.url:
+                if archive_type == HistoryImportArchiveSourceType.url and "://" in archive_source:
                     validate_uri_access(archive_source, trans.user_is_admin, trans.app.config.fetch_url_allowlist_ips)
                 else:
-                    # A source named by path is read from the server, same rules as a fetch with src=path.
+                    # A source named by path, or one that is not a URL, is read from the server: same rules
+                    # as a fetch with src=path.
                     validate_path_upload(trans)
             elif archive_file is not None and hasattr(archive_file, "file"):
                 archive_source = archive_file.file.name
@@ -323,20 +327,22 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             )
             hist_name = hist_name or (f"Copy of '{original_history.name}'")
             new_history = original_history.copy(
-                name=hist_name, target_user=trans.user, all_datasets=payload.all_datasets
+                name=hist_name, target_user=trans.user, all_datasets=payload.all_datasets, flush=False
             )
 
         # otherwise, create a new empty history
         else:
-            new_history = self.manager.create(user=trans.user, name=hist_name)
+            new_history = self.manager.create(user=trans.user, name=hist_name, flush=False)
 
+        # The history and its annotation are committed together.
+        trans.sa_session.flush()
+        if payload.annotation is not None:
+            # Replaces an annotation copied from the source history, which the flush above wrote.
+            # An empty one is no annotation: it removes the copied one and stores nothing.
+            self.manager.annotate(new_history, payload.annotation or None, user=trans.user, flush=False)
         trans.app.security_agent.history_set_default_permissions(new_history)
         trans.sa_session.add(new_history)
         trans.sa_session.commit()
-        if payload.annotation is not None:
-            # After the commit, so that it replaces an annotation copied from the source history.
-            # An empty one is no annotation: it removes the copied one and stores nothing.
-            self.manager.annotate(new_history, payload.annotation or None, user=trans.user)
 
         # an anonymous user can only have one history
         if self.user_manager.is_anonymous(trans.user):
@@ -363,6 +369,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         payload: CreateHistoryFromStore,
     ) -> AsyncTaskResultSummary:
         self._ensure_can_create_history(trans)
+        # Before a store sent with the request becomes a temporary file:// URI.
+        self.ensure_store_source_allowed(trans, payload)
         source_uri = payload_to_source_uri(payload)
         request = ImportModelStoreTaskRequest(
             user=trans.async_request_user,
@@ -481,6 +489,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             export_association_id=export_association.id,
             **payload.model_dump(),
         )
+        # Recorded before the task starts, so the export is listed for the user who asked for it.
+        self.model_store_manager.set_history_export_request_metadata(request)
         result = prepare_history_download.delay(request=request, task_user_id=getattr(trans.user, "id", None))
         task_summary = async_task_summary(result)
         export_association.task_uuid = task_summary.id
@@ -498,6 +508,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             export_association_id=export_association.id,
             **payload.model_dump(),
         )
+        # Recorded before the task starts, so the export is listed for the user who asked for it.
+        self.model_store_manager.set_history_export_request_metadata(request)
         result = write_history_to.delay(request=request, task_user_id=getattr(trans.user, "id", None))
         task_summary = async_task_summary(result)
         export_association.task_uuid = task_summary.id
@@ -691,7 +703,7 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         if payload is None:
             payload = ExportHistoryArchivePayload()
         history = self.manager.get_accessible(history_id, trans.user, current_history=trans.history)
-        jeha = history.latest_export
+        jeha = self.history_export_manager.latest_export(trans, history)
         exporting_to_uri = payload.directory_uri
         # always just issue a new export when exporting to a URI.
         up_to_date = not payload.force and not exporting_to_uri and (jeha and jeha.up_to_date)

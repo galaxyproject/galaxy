@@ -82,11 +82,13 @@ const urlAll = computed(() => `/${pluralPath.value}/list_published`);
                 <h2 class="h-sm">Related {{ plural }}</h2>
 
                 <div>
-                    <router-link :to="urlAll">All published {{ plural }}</router-link>
+                    <router-link class="d-inline-block py-1" :to="urlAll">All published {{ plural }}</router-link>
                 </div>
 
                 <div v-if="!props.item?.author_deleted">
-                    <router-link :to="publishedByUser"> Published {{ plural }} by {{ owner }}</router-link>
+                    <router-link class="d-inline-block py-1" :to="publishedByUser">
+                        Published {{ plural }} by {{ owner }}
+                    </router-link>
                 </div>
             </div>
             <LoadingSpan v-else message="Loading item details" />

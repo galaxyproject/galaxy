@@ -72,7 +72,10 @@ watch(
 
 <template>
     <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
-    <div :class="{ 'd-flex': isCheckbox }" @keyup.enter="emit('on-enter')" @keyup.esc="emit('on-esc')">
+    <div
+        :class="{ 'd-flex align-items-center': isCheckbox }"
+        @keyup.enter="emit('on-enter')"
+        @keyup.esc="emit('on-esc')">
         <small :id="labelId" :class="{ 'mr-1': isCheckbox }">{{ props.filter.placeholder }}:</small>
 
         <div v-if="isCheckbox" :data-description="`filter ${props.name}`">

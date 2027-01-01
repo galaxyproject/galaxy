@@ -171,6 +171,7 @@ class MockApp(di.Container, GalaxyDataTestApp):
         self.interactivetool_manager = Bunch(create_interactivetool=lambda *args, **kwargs: None)
         self.is_job_handler = False
         self.biotools_metadata_source = None
+        self.tool_patches = None
         self.trs_proxy = Bunch()
         set_thread_app(self)
 
@@ -232,6 +233,7 @@ class MockAppConfig(GalaxyDataTestConfig, CommonConfigurationMixin):
         self.use_remote_user = kwargs.get("use_remote_user", False)
         self.disable_local_accounts = kwargs.get("disable_local_accounts", False)
         self.fixed_delegated_auth = kwargs.get("fixed_delegated_auth", False)
+        self.oidc_logins_associate_by_email = kwargs.get("oidc_logins_associate_by_email", False)
         self.enable_celery_tasks = False
         self.tool_data_path = os.path.join(self.root, "tool-data")
         self.galaxy_data_manager_data_path = self.tool_data_path

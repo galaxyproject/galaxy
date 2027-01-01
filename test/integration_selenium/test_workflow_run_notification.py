@@ -7,7 +7,6 @@ from galaxy_test.selenium.framework import (
     RunsWorkflows,
     UsesHistoryItemAssertions,
 )
-from galaxy_test.selenium.upload_activity_helpers import UsesUploadActivity
 from .framework import (
     selenium_test,
     SeleniumIntegrationTestCase,
@@ -17,9 +16,7 @@ if TYPE_CHECKING:
     from galaxy_test.selenium.framework import SeleniumSessionDatasetPopulator
 
 
-class BaseWorkflowRunTargetTestCase(
-    SeleniumIntegrationTestCase, RunsWorkflows, UsesHistoryItemAssertions, UsesUploadActivity
-):
+class BaseWorkflowRunTargetTestCase(SeleniumIntegrationTestCase, RunsWorkflows, UsesHistoryItemAssertions):
     dataset_populator: "SeleniumSessionDatasetPopulator"
     ensure_registered = True
 

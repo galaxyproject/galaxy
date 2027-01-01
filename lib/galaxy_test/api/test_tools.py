@@ -14,6 +14,8 @@ from uuid import uuid4
 import pytest
 from jsonschema import validate
 from jsonschema.exceptions import ValidationError
+from openpyxl import Workbook
+from pytest_httpserver import HTTPServer
 from requests import get
 
 from galaxy.tool_util.verify.interactor import ValidToolTestDict
@@ -56,6 +58,31 @@ MINIMAL_TOOL_NO_ID = {
     "inputs": [],
     "outputs": {"output1": {"format": "txt", "type": "data", "from_work_dir": "output.txt"}},
 }
+DATA_SOURCE_DATA = "data from the data source\n"
+DATA_SOURCE_REFUSED = "not permitted by server configuration"
+
+
+def _local_http_server():
+    # The test driver allows fetching from 127.0.0.0/24.
+    server = HTTPServer(host="127.0.0.1", port=0)
+    server.start()
+    try:
+        yield server
+    finally:
+        server.clear()
+        server.stop()
+
+
+data_source_server = pytest.fixture(_local_http_server)
+other_data_source_server = pytest.fixture(_local_http_server)
+
+
+def _url_outside_allowlist(server: HTTPServer, path: str) -> str:
+    # 0.0.0.0 reaches a server that listens on 127.0.0.1 and is not one of the addresses the test driver allows.
+    return f"http://0.0.0.0:{server.port}{path}"
+
+
+HELP_IMAGE_CSP = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; sandbox"
 
 
 class TestToolsApi(ApiTestCase, TestsTools):
@@ -206,6 +233,20 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert tool["help_format"] == "markdown"
         assert "**This is bold text**" in tool["help"]
 
+    @skip_without_tool("help_images_rst")
+    def test_build_tool_help_rst_relative_image_srcs_unchanged(self, history_id):
+        tool = self.dataset_populator.build_tool_state("help_images_rst", history_id)
+        assert tool["help_format"] == "restructuredtext"
+        assert 'src="help_image.png"' in tool["help"]
+        assert 'src="static/images/help_image.png"' in tool["help"]
+        assert 'src="help_image.svg"' in tool["help"]
+
+    @skip_without_tool("help_images_rst")
+    def test_build_tool_help_rst_strips_path_to_images(self, history_id):
+        tool = self.dataset_populator.build_tool_state("help_images_rst", history_id)
+        assert "PATH_TO_IMAGES" not in tool["help"]
+        assert tool["help"].count('src="help_image.png"') == 2
+
     @skip_without_tool("test_sam_to_bam_conversions")
     def test_requirements(self):
         requirements_response = self._get("tools/test_sam_to_bam_conversions/requirements", admin=True)
@@ -288,18 +329,106 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert output["inherit_format"] is True
 
     def test_tool_icon_endpoint_with_simple_id(self):
-        response = self._get("tools/simple_tool_id/icon")
+        response = self._get_tool_icon("simple_tool_id")
         self._assert_status_code_is(response, 404)
+
+    @skip_without_tool("help_images_markdown")
+    def test_tool_icon_revalidated_by_etag(self):
+        response = self._get_tool_icon("help_images_markdown")
+        self._assert_status_code_is(response, 200)
+        assert response.headers["Content-Type"] == "image/png"
+        revalidated = self._get_tool_icon("help_images_markdown", headers={"If-None-Match": response.headers["ETag"]})
+        self._assert_status_code_is(revalidated, 304)
+
+    @skip_without_tool("icon_outside_tool_dir")
+    def test_tool_icon_outside_tool_dir_not_found(self):
+        response = self._get_tool_icon("icon_outside_tool_dir")
+        self._assert_status_code_is(response, 404)
+
+    @skip_without_tool("help_images_require_login")
+    def test_tool_icon_require_login(self):
+        response = self._get_tool_icon("help_images_require_login")
+        self._assert_status_code_is(response, 200)
+        assert response.headers["Content-Type"] == "image/png"
+        self._assert_status_code_is(self._get_tool_icon("help_images_require_login", anon=True), 401)
 
     def test_tool_icon_endpoint_with_toolshed_id(self):
         # Test complex toolshed tool ID with slashes
         toolshed_tool_id = "toolshed.g2.bx.psu.edu/repos/devteam/fastqc/fastqc/0.74+galaxy0"
-        response = self._get(f"tools/{toolshed_tool_id}/icon")
+        response = self._get_tool_icon(toolshed_tool_id)
         # We expect either 200 (if tool is installed and has icon) or 404 (if
         # not found), but this tests the routing either way.
         assert response.status_code in [200, 404]
         if response.status_code == 200:
             assert response.headers["Content-Type"] == "image/png"
+
+    @skip_without_tool("help_images_markdown")
+    def test_tool_help_image(self):
+        help_images_dir = os.path.join(galaxy_root_path, "test", "functional", "tools", "help_images")
+        static_image = os.path.join(help_images_dir, "static", "images", "help_image.png")
+        beside_image = os.path.join(help_images_dir, "beside_tool.png")
+        for path, expected_file in [
+            ("static/images/help_image.png", static_image),
+            ("help_image.png", static_image),
+            ("beside_tool.png", beside_image),
+        ]:
+            response = self._get_tool_help_image("help_images_markdown", path, tool_version="1.0.0")
+            self._assert_status_code_is(response, 200)
+            assert response.headers["Content-Type"] == "image/png"
+            with open(expected_file, "rb") as fh:
+                assert response.content == fh.read()
+            assert response.headers.get("Content-Security-Policy") == HELP_IMAGE_CSP
+            assert response.headers.get("X-Content-Type-Options") == "nosniff"
+        response = self._get_tool_help_image("help_images_markdown", "help_image.svg", tool_version="1.0.0")
+        self._assert_status_code_is(response, 200)
+        assert response.headers["Content-Type"].startswith("image/svg+xml")
+        assert response.headers.get("Content-Security-Policy") == HELP_IMAGE_CSP
+        for path in ["missing.png", "null\0byte.png", "help_images_markdown.xml", "../../../../test-data/im3_a.png"]:
+            response = self._get_tool_help_image("help_images_markdown", path)
+            self._assert_status_code_is(response, 404)
+        response = self._get_tool_help_image("not_a_tool", "help_image.png")
+        self._assert_status_code_is(response, 404)
+
+    @skip_without_tool("help_images_require_login")
+    def test_tool_help_image_require_login(self):
+        response = self._get_tool_help_image("help_images_require_login", "help_image.png")
+        self._assert_status_code_is(response, 200)
+        assert response.headers["Content-Type"] == "image/png"
+        response = self._get_tool_help_image("help_images_require_login", "help_image.png", anon=True)
+        self._assert_status_code_is(response, 401)
+
+    @skip_without_tool("help_images_markdown")
+    def test_tool_help_image_caching(self):
+        response = self._get_tool_help_image("help_images_markdown", "help_image.png", tool_version="1.0.0")
+        self._assert_status_code_is(response, 200)
+        cache_control = [d.strip() for d in response.headers["Cache-Control"].split(",")]
+        assert "private" in cache_control
+        assert "public" not in cache_control
+        assert "immutable" not in cache_control
+        assert any(d.startswith("max-age=") for d in cache_control)
+        for headers in [
+            {"If-None-Match": response.headers["ETag"]},
+            {"If-Modified-Since": response.headers["Last-Modified"]},
+        ]:
+            revalidated = self._get_tool_help_image(
+                "help_images_markdown", "help_image.png", tool_version="1.0.0", headers=headers
+            )
+            self._assert_status_code_is(revalidated, 304)
+            assert not revalidated.content
+            assert revalidated.headers.get("ETag") == response.headers["ETag"]
+            assert revalidated.headers.get("Cache-Control") == response.headers["Cache-Control"]
+            assert revalidated.headers.get("Content-Security-Policy") == HELP_IMAGE_CSP
+        # If-None-Match takes precedence over If-Modified-Since.
+        stale = {"If-None-Match": '"stale"', "If-Modified-Since": response.headers["Last-Modified"]}
+        refetched = self._get_tool_help_image(
+            "help_images_markdown", "help_image.png", tool_version="1.0.0", headers=stale
+        )
+        self._assert_status_code_is(refetched, 200)
+        assert refetched.content == response.content
+        wildcard = self._get_tool_help_image(
+            "help_images_markdown", "help_image.png", tool_version="1.0.0", headers={"If-None-Match": "*"}
+        )
+        self._assert_status_code_is(wildcard, 304)
 
     @skip_without_tool("test_data_source")
     def test_data_source_build_request(self):
@@ -438,7 +567,11 @@ class TestToolsApi(ApiTestCase, TestsTools):
             response.raise_for_status()
             input_param = next(i for i in response.json()["inputs"] if i["name"] == "input1")
             assert input_param["optional"] is False
-            assert input_param["default_location"].endswith("/test-data/1.bed")
+            # The default of cat_default is the first line of test-data/1.bed as a base64:// URI.
+            scheme, _, encoded = input_param["default_location"].partition("://")
+            assert scheme == "base64"
+            with open(self.get_filename("1.bed"), "rb") as fh:
+                assert base64.b64decode(encoded) == fh.readline()
 
     @skip_without_tool("cat1")
     def test_build_data_options_limit_clamped(self):
@@ -551,6 +684,90 @@ class TestToolsApi(ApiTestCase, TestsTools):
             # not include it. Search by "1" must surface it.
             assert 1 in returned_hids, returned_hids
 
+    def _hidden_hdas(self, history_id: str, count: int) -> list[dict[str, Any]]:
+        hdas = self.dataset_populator.fetch_hdas(history_id, [{"src": "pasted", "paste_content": "x\n"}] * count)
+        for hda in hdas:
+            self.dataset_populator.hide_dataset(hda["id"])
+        return hdas
+
+    def _build_inputs(self, tool_id: str, history_id: str, inputs: dict[str, Any]) -> list[dict[str, Any]]:
+        return self.dataset_populator.build_tool_state(tool_id, history_id, inputs=inputs)["inputs"]
+
+    @staticmethod
+    def _batch(items: list[dict[str, Any]], src: str = "hda") -> dict[str, Any]:
+        return {"batch": True, "values": [{"src": src, "id": item["id"]} for item in items]}
+
+    @staticmethod
+    def _hda_option_ids(input_dict: dict[str, Any]) -> list[str]:
+        return sorted(entry["id"] for entry in input_dict["options"]["hda"])
+
+    @skip_without_tool("cat1")
+    def test_build_labels_every_batch_value(self):
+        with self.dataset_populator.test_history() as history_id:
+            hdas = self._hidden_hdas(history_id, 3)
+            inputs = self._build_inputs("cat1", history_id, {"input1": self._batch(hdas)})
+            input1 = next(i for i in inputs if i["name"] == "input1")
+            assert self._hda_option_ids(input1) == sorted(hda["id"] for hda in hdas)
+            assert all(entry["name"].startswith("(hidden) ") for entry in input1["options"]["hda"])
+
+    @skip_without_tool("cat1")
+    def test_build_labels_every_batch_collection(self):
+        with self.dataset_populator.test_history() as history_id:
+            hdcas = [self._create_hdca(history_id, "list", hidden=True) for _ in range(2)]
+            inputs = self._build_inputs("cat1", history_id, {"input1": self._batch(hdcas, src="hdca")})
+            input1 = next(i for i in inputs if i["name"] == "input1")
+            assert sorted(entry["id"] for entry in input1["options"]["hdca"]) == sorted(hdca["id"] for hdca in hdcas)
+
+    @skip_without_tool("cat1")
+    def test_build_skips_batch_collection_with_deleted_elements(self):
+        with self.dataset_populator.test_history() as history_id:
+            first, with_deleted = (self._create_hdca(history_id, "list", hidden=True) for _ in range(2))
+            details = self.dataset_populator.get_history_collection_details(history_id, content_id=with_deleted["id"])
+            self.dataset_populator.delete_dataset(history_id, details["elements"][0]["object"]["id"])
+            inputs = self._build_inputs("cat1", history_id, {"input1": self._batch([first, with_deleted], src="hdca")})
+            input1 = next(i for i in inputs if i["name"] == "input1")
+            assert [entry["id"] for entry in input1["options"]["hdca"]] == [first["id"]]
+
+    @skip_without_tool("cat1")
+    def test_build_skips_batch_values_of_other_users(self):
+        with self.dataset_populator.test_history() as history_id:
+            own = self._hidden_hdas(history_id, 1)
+            with self._different_user_and_history() as other_history_id:
+                other = self._hidden_hdas(other_history_id, 1)
+            inputs = self._build_inputs("cat1", history_id, {"input1": self._batch(own + other)})
+            input1 = next(i for i in inputs if i["name"] == "input1")
+            assert self._hda_option_ids(input1) == [own[0]["id"]]
+
+    @skip_without_tool("top_level_data")
+    def test_build_labels_batch_values_in_active_conditional_case_only(self):
+        with self.dataset_populator.test_history() as history_id:
+            hdas = self._hidden_hdas(history_id, 2)
+            inputs = self._build_inputs(
+                "top_level_data", history_id, {"library|type": "yes", "library|f1": self._batch(hdas)}
+            )
+            library = next(i for i in inputs if i["name"] == "library")
+            active, inactive = (next(i for i in case["inputs"] if i["name"] == "f1") for case in library["cases"])
+            assert self._hda_option_ids(active) == sorted(hda["id"] for hda in hdas)
+            assert self._hda_option_ids(inactive) == []
+
+    @skip_without_tool("identifier_single_in_repeat")
+    def test_build_labels_batch_values_in_repeat(self):
+        with self.dataset_populator.test_history() as history_id:
+            hdas = self._hidden_hdas(history_id, 2)
+            inputs = self._build_inputs(
+                "identifier_single_in_repeat",
+                history_id,
+                {
+                    "the_repeat_0|the_data|cond_param": "true",
+                    "the_repeat_0|the_data|input1": self._batch(hdas),
+                },
+            )
+            the_repeat = next(i for i in inputs if i["name"] == "the_repeat")
+            the_data = next(i for i in the_repeat["cache"][0] if i["name"] == "the_data")
+            active, inactive = (next(i for i in case["inputs"] if i["name"] == "input1") for case in the_data["cases"])
+            assert self._hda_option_ids(active) == sorted(hda["id"] for hda in hdas)
+            assert self._hda_option_ids(inactive) == []
+
     def _create_hdca(
         self,
         history_id: str,
@@ -631,6 +848,23 @@ class TestToolsApi(ApiTestCase, TestsTools):
                     assert "map_over_type" not in entry, entry
                 else:
                     assert entry.get("map_over_type") == "paired", entry
+
+    @skip_without_tool("multi_data_param")
+    def test_build_multiple_data_options_offer_a_sample_sheet_like_a_list(self):
+        with self.dataset_populator.test_history() as history_id:
+            list_hdca = self._create_hdca(history_id, "list")
+            sheet_id = self._build_sample_sheet(
+                history_id, [{"name": "replicate", "type": "int", "optional": False}], {"s0": [1], "s1": [2]}
+            )
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+            f1 = self._build_tool_param("multi_data_param", history_id)
+
+            # Offered directly, as a list is, rather than as a collection to map over.
+            entries = {entry["id"]: entry for entry in f1["options"]["hdca"]}
+            for hdca_id in (list_hdca["id"], sheet_id):
+                assert hdca_id in entries, f1["options"]["hdca"]
+                assert "map_over_type" not in entries[hdca_id], entries[hdca_id]
 
     @skip_without_tool("collection_paired_test")
     def test_build_collection_options_pagination_preserves_interleaved_order(self):
@@ -934,8 +1168,66 @@ class TestToolsApi(ApiTestCase, TestsTools):
             assert output_details["state"] == "error", output_details
             assert "has not sent back a URL parameter" in output_details["misc_info"], output_details
 
+    def _run_data_source(self, history_id: str, url: str) -> dict[str, Any]:
+        payload = self.dataset_populator.run_tool_payload(
+            tool_id="test_data_source",
+            inputs={"URL": url, "URL_method": "get", "data_type": "txt"},
+            history_id=history_id,
+        )
+        create_response = self._post("tools", data=payload)
+        self._assert_status_code_is(create_response, 200)
+        (output,) = create_response.json()["outputs"]
+        self.dataset_populator.wait_for_history(history_id, assert_ok=False)
+        details = self.dataset_populator.get_history_dataset_details(history_id, dataset=output, wait=False)
+        details["content"] = self.dataset_populator.get_history_dataset_content(history_id, dataset=output, wait=False)
+        return details
+
+    @skip_without_tool("test_data_source")
+    def test_data_source_address_outside_allowlist_is_not_requested(self, data_source_server):
+        data_source_server.expect_request("/data").respond_with_data(DATA_SOURCE_DATA)
+        with self.dataset_populator.test_history() as history_id:
+            output = self._run_data_source(history_id, _url_outside_allowlist(data_source_server, "/data"))
+            assert output["state"] == "error", output
+            assert DATA_SOURCE_REFUSED in output["misc_info"], output
+            assert output["content"] == ""
+            assert data_source_server.log == []
+
+    @skip_without_tool("test_data_source")
+    def test_data_source_redirect_outside_allowlist_is_not_followed(self, data_source_server, other_data_source_server):
+        data_source_server.expect_request("/moved").respond_with_data(
+            "", status=302, headers={"Location": _url_outside_allowlist(other_data_source_server, "/data")}
+        )
+        other_data_source_server.expect_request("/data").respond_with_data(DATA_SOURCE_DATA)
+        with self.dataset_populator.test_history() as history_id:
+            output = self._run_data_source(history_id, data_source_server.url_for("/moved"))
+            assert output["state"] == "error", output
+            assert DATA_SOURCE_REFUSED in output["misc_info"], output
+            assert output["content"] == ""
+            assert len(data_source_server.log) == 1
+            assert other_data_source_server.log == []
+
+    @skip_without_tool("test_data_source")
+    def test_data_source_redirect_inside_allowlist_is_followed(self, data_source_server, other_data_source_server):
+        data_source_server.expect_request("/moved").respond_with_data(
+            "", status=302, headers={"Location": other_data_source_server.url_for("/data")}
+        )
+        other_data_source_server.expect_request("/data").respond_with_data(DATA_SOURCE_DATA)
+        with self.dataset_populator.test_history() as history_id:
+            output = self._run_data_source(history_id, data_source_server.url_for("/moved"))
+            assert output["state"] == "ok", output
+            assert output["content"] == DATA_SOURCE_DATA
+
     def _show_tool(self, tool_id, **params):
         return self._get(f"tools/{tool_id}", data=params)
+
+    def _get_tool_icon(self, tool_id, headers=None, anon=False):
+        return self._get(f"tools/{tool_id}/icon", headers=headers, anon=anon)
+
+    def _get_tool_help_image(self, tool_id, path, tool_version=None, headers=None, anon=False):
+        params = {"path": path}
+        if tool_version:
+            params["tool_version"] = tool_version
+        return self._get(f"tools/{tool_id}/help_image", data=params, headers=headers, anon=anon)
 
     def _show_valid_tool(self, tool_id, tool_version=None):
         data = dict(io_details=True)
@@ -987,6 +1279,20 @@ class TestToolsApi(ApiTestCase, TestsTools):
     def test_fetch_workbook_generate(self):
         workbook_path = self.dataset_populator.download_fetch_workbook()
         assert_file_looks_like_xlsx(workbook_path)
+
+    def test_fetch_workbook_parse_xlsx_numeric_identifiers(self):
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.append(["URI", "List Identifier"])
+        worksheet.append(["https://example.org/a.fastq.gz", 1])
+        worksheet.append(["https://example.org/b.fastq.gz", 2])
+        content = BytesIO()
+        workbook.save(content)
+        parsed = self.dataset_populator.parse_fetch_workbook(content.getvalue())
+        assert parsed["rows"] == [
+            {"url": "https://example.org/a.fastq.gz", "list_identifiers": "1"},
+            {"url": "https://example.org/b.fastq.gz", "list_identifiers": "2"},
+        ]
 
     @skip_without_tool("composite_output")
     def test_test_data_filepath_security(self):
@@ -4065,6 +4371,20 @@ class TestToolsApi(ApiTestCase, TestsTools):
             assert output1_content.strip() == "123\n456\nTestData123\nTestData123\nTestData123"
             assert output2_content.strip() == "123\n456"
 
+    @skip_without_tool("multi_data_param")
+    def test_reduce_sample_sheet_on_multi_data(self):
+        with self.dataset_populator.test_history() as history_id:
+            sheet_id = self._build_sample_sheet(
+                history_id, [{"name": "replicate", "type": "int", "optional": False}], {"s0": [1], "s1": [2]}
+            )
+            inputs = {"f1": {"src": "hdca", "id": sheet_id}, "f2": {"src": "hdca", "id": sheet_id}}
+            create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
+            assert len(create["jobs"]) == 1, create["jobs"]
+            output1_content = self.dataset_populator.get_history_dataset_content(
+                history_id, dataset=create["outputs"][0]
+            )
+            assert output1_content.count("1\t2\t3") == 2, output1_content
+
     def _check_simple_reduce_job(self, history_id, inputs):
         create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
         outputs = create["outputs"]
@@ -4191,6 +4511,56 @@ class TestToolsApi(ApiTestCase, TestsTools):
             history_id, dataset=run_response["outputs"][0], assert_ok=False
         )
         assert "whose directory contents cannot be listed" in output["misc_info"]
+
+    @skip_without_tool("cat1")
+    @pytest.mark.parametrize("ext", ["txt", "bam"])
+    def test_failed_deferred_dataset_fails_job(self, history_id, test_http_server, ext):
+        url = test_http_server.get_url(remote_url="https://usegalaxy.org/bla123", status=503)
+        deferred_hda = self.dataset_populator.create_deferred_hda(history_id, url, ext=ext)
+        run_response = self._run_cat1(history_id, {"input1": dataset_to_param(deferred_hda)}).json()
+        self._assert_job_failed_to_materialize_input(history_id, run_response, "503 Server Error")
+
+    @skip_without_tool("collection_paired_test")
+    def test_failed_deferred_collection_element_fails_job(self, history_id):
+        content = base64.b64encode(b"some content").decode()
+        elements = [
+            {"name": "forward", "src": "url", "url": f"base64://{content}", "deferred": True, "ext": "txt"},
+            {
+                "name": "reverse",
+                "src": "url",
+                "url": f"base64://{content}",
+                "hashes": [{"hash_function": "SHA-1", "hash_value": "invalidhash"}],
+                "info": "info of the deferred dataset",
+                "deferred": True,
+                "ext": "txt",
+            },
+        ]
+        targets = [
+            {
+                "destination": {"type": "hdca"},
+                "elements": elements,
+                "collection_type": "paired",
+                "name": "pair with an element that cannot be materialized",
+            }
+        ]
+        fetch_response = self.dataset_populator.fetch(
+            {"history_id": history_id, "targets": json.dumps(targets)}, wait=True
+        )
+        hdca = self.dataset_collection_populator.wait_for_fetched_collection(fetch_response)
+        inputs = {"f1": {"src": "hdca", "id": hdca["id"]}}
+        run_response = self._run("collection_paired_test", history_id, inputs).json()
+        self._assert_job_failed_to_materialize_input(history_id, run_response, "invalidhash")
+
+    def _assert_job_failed_to_materialize_input(self, history_id: str, run_response: dict[str, Any], reason: str):
+        job_id = run_response["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=False)
+        assert self.dataset_populator.get_job_details(job_id).json()["state"] == "error"
+        output = self.dataset_populator.get_history_dataset_details(
+            history_id, dataset=run_response["outputs"][0], assert_ok=False
+        )
+        assert output["state"] == "error"
+        assert "Failed to materialize deferred dataset with exception" in output["misc_info"]
+        assert reason in output["misc_info"]
 
     @skip_without_tool("pileup")
     def test_metadata_validator_on_deferred_input(self, history_id):

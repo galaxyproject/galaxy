@@ -6,6 +6,11 @@
  * The argument picks the profile (see sanitizeHtml.ts):
  *   v-sanitize-html="html"          -> `default` profile
  *   v-sanitize-html:links="html"    -> `links` profile
+ *   v-sanitize-html:peek="html"     -> `peek` profile
+ *   v-sanitize-html:text="html"     -> `text` profile
+ *
+ * The element is marked with `data-rendered-html`, so styles can tell written
+ * content from the interface around it.
  */
 
 import type { DirectiveBinding, ObjectDirective } from "vue";
@@ -34,6 +39,7 @@ function render(el: HTMLElement, binding: DirectiveBinding<SanitizeHtmlBinding>)
 
 export const vSanitizeHtml: ObjectDirective<HTMLElement, SanitizeHtmlBinding> = {
     beforeMount(el, binding) {
+        el.setAttribute("data-rendered-html", "");
         render(el, binding);
     },
     beforeUpdate(el, binding) {

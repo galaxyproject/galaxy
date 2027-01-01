@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faListAlt } from "@fortawesome/free-regular-svg-icons";
 import { faArchive, faBurn, faColumns, faSignInAlt, faTrash } from "@fortawesome/free-solid-svg-icons";
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -325,9 +324,9 @@ function getHistoryTitleBadges(history: HistorySummary) {
         :load-disabled="Boolean(props.filter)"
         @load-more="loadMore">
         <template v-slot:search>
-            <BBadge v-if="props.filter && !validFilter" class="alert-warning w-100 mb-2">
+            <GAlert v-if="props.filter && !validFilter" show class="mb-2" role="status" variant="warning">
                 Search term is too short
-            </BBadge>
+            </GAlert>
             <GAlert v-else-if="!busy && hasNoResults" class="mb-2" variant="danger" show>No histories found.</GAlert>
         </template>
 

@@ -36,7 +36,6 @@ import {
     faTrash,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { faX, faXmark } from "font-awesome-6";
 import { storeToRefs } from "pinia";
 import { computed, ref } from "vue";
@@ -55,6 +54,7 @@ import { useUserToolCredentials } from "@/composables/userToolCredentials";
 import { SECRET_PLACEHOLDER, useUserToolsServiceCredentialsStore } from "@/stores/userToolsServiceCredentialsStore";
 import { errorMessageAsString } from "@/utils/simple-error";
 
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GCollapse from "@/components/BaseComponents/GCollapse.vue";
 import GCard from "@/components/Common/GCard.vue";
@@ -557,24 +557,22 @@ const groupIndicators = computed(() => (group: ServiceCredentialGroupResponse): 
                     {{ serviceName }}
 
                     <template v-if="!currentServiceCredentialsGroup?.id">
-                        <BBadge
+                        <GBadge
                             v-if="props.serviceDefinition.optional"
                             v-g-tooltip.hover
                             pill
                             title="This service is optional. You may choose not to provide credentials for it."
-                            variant="secondary"
-                            class="outline-badge">
+                            variant="outline-secondary">
                             Optional
-                        </BBadge>
-                        <BBadge
+                        </GBadge>
+                        <GBadge
                             v-else
                             v-g-tooltip.hover
                             pill
                             title="This service is required. The tool may not function properly without providing credentials for it."
-                            :variant="currentServiceCredentialsGroup ? 'success' : 'warning'"
-                            class="outline-badge">
+                            :variant="currentServiceCredentialsGroup ? 'outline-success' : 'outline-warning'">
                             Required
-                        </BBadge>
+                        </GBadge>
                     </template>
                 </span>
 

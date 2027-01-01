@@ -70,7 +70,7 @@ describe("FormCardSticky.vue", () => {
         const wrapper = mountComponent({ isNotLatestVersion: true });
         const badge = wrapper.find("[data-description='newer tool version']");
         expect(badge.exists()).toBe(true);
-        expect(badge.text()).toBe("Newer version available");
+        expect(badge.text()).toContain("Newer version available");
         expect(badge.attributes("title")).toBe("Switch to the latest available tool version");
         expect(badge.element.tagName).toBe("BUTTON");
         expect(badge.attributes("type")).toBe("button");

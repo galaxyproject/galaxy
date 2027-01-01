@@ -126,6 +126,7 @@ from playwright.sync_api import (
     Frame,
     FrameLocator,
     JSHandle,
+    Locator,
     Page,
     Playwright,
     TimeoutError as PlaywrightTimeoutException,
@@ -384,8 +385,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
 
     def assert_absent_or_hidden(self, selector_template: Target):
         """Assert element is absent or hidden using Target."""
-        selector = self._target_to_playwright_selector(selector_template)
-        elements = self._frame_or_page.locator(selector).all()
+        elements = self.playwright_locator(selector_template).all()
         for element in elements:
             assert not element.is_visible()
 
@@ -405,8 +405,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
 
     def assert_disabled(self, selector_template: Target):
         """Assert element is disabled."""
-        selector = self._target_to_playwright_selector(selector_template)
-        elements = self._frame_or_page.locator(selector).all()
+        elements = self.playwright_locator(selector_template).all()
         assert len(elements) > 0, f"No elements found for {selector_template.description}"
         for element in elements:
             assert not element.is_enabled()
@@ -418,9 +417,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
 
     def is_displayed(self, selector_template: Target) -> bool:
         """Check if element is displayed using Target."""
-        selector = self._target_to_playwright_selector(selector_template)
-        element = self._frame_or_page.locator(selector).first
-        return element.is_visible()
+        return self.playwright_locator(selector_template).first.is_visible()
 
     def assert_selector_absent(self, selector: str):
         """Assert element is completely absent from DOM."""
@@ -437,10 +434,23 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
         Returns:
             List of PlaywrightElement objects
         """
-        selector = self._target_to_playwright_selector(selector_template)
         # One snapshot, like Selenium: count() then nth(i) waits out the default timeout if the list shrinks.
-        handles = self._frame_or_page.locator(selector).element_handles()
+        handles = self.playwright_locator(selector_template).element_handles()
         return [PlaywrightElement(handle, self) for handle in handles]
+
+    def playwright_locator(self, selector_template: HasElementLocator) -> Locator:
+        """
+        Playwright Locator, in the current frame, for all elements matching a selector template.
+
+        Args:
+            selector_template: Either a Target or a (locator_type, value) tuple
+        """
+        # Dispatch on tuple, not Target: a SmartTarget wraps a Target without being one.
+        if isinstance(selector_template, tuple):
+            selector = self._selenium_locator_to_playwright_selector(*selector_template)
+        else:
+            selector = self._target_to_playwright_selector(selector_template)
+        return self._frame_or_page.locator(selector)
 
     def find_element(self, selector_template: HasElementLocator) -> WebElementProtocol:
         """
@@ -449,13 +459,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
         Args:
             selector_template: Either a Target or a (locator_type, value) tuple
         """
-        # Dispatch on input type
-        if isinstance(selector_template, Target):
-            selector = self._target_to_playwright_selector(selector_template)
-        else:
-            # It's a tuple (locator_type, value)
-            selector = self._selenium_locator_to_playwright_selector(*selector_template)
-        element_handle = self._frame_or_page.locator(selector).first.element_handle()
+        element_handle = self.playwright_locator(selector_template).first.element_handle()
         return PlaywrightElement(element_handle, self)
 
     def assert_absent(self, selector_template: Target) -> None:
@@ -552,13 +556,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
             selector_template: Either a Target or a (locator_type, value) tuple for the select element
             value: The value attribute of the option to select
         """
-        # Dispatch on input type
-        if isinstance(selector_template, Target):
-            selector = self._target_to_playwright_selector(selector_template)
-        else:
-            # It's a tuple (locator_type, value)
-            selector = self._selenium_locator_to_playwright_selector(*selector_template)
-        self._frame_or_page.locator(selector).first.select_option(value=value)
+        self.playwright_locator(selector_template).first.select_option(value=value)
 
     def select_by_visible_text(self, selector_template: HasElementLocator, text: str) -> None:
         """
@@ -568,11 +566,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
             selector_template: Either a Target or a (locator_type, value) tuple for the select element
             text: The visible text of the option to select
         """
-        if isinstance(selector_template, Target):
-            selector = self._target_to_playwright_selector(selector_template)
-        else:
-            selector = self._selenium_locator_to_playwright_selector(*selector_template)
-        self._frame_or_page.locator(selector).first.select_option(label=text)
+        self.playwright_locator(selector_template).first.select_option(label=text)
 
     def _timeout_in_ms(self, timeout=UNSPECIFIED_TIMEOUT, wait_type: WaitTypeT | None = None, **kwds) -> float:
         """
@@ -736,8 +730,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
         Args:
             selector_template: Target selector for the element
         """
-        selector = self._target_to_playwright_selector(selector_template)
-        self._frame_or_page.locator(selector).first.click()
+        self.playwright_locator(selector_template).first.click()
 
     def click_xpath(self, xpath: str) -> None:
         """

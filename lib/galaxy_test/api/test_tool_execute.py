@@ -251,6 +251,39 @@ def test_identifier_multiple_in_conditional(target_history: TargetHistory, requi
     execute.assert_has_single_job.assert_has_single_output.with_contents_stripped("Normal HDA1")
 
 
+@requires_tool_id("identifier_multiple_in_conditional")
+def test_job_with_multiple_data_in_nested_conditional(required_tool: RequiredTool):
+    job = {
+        "outer_cond": {
+            "cond_param_outer": True,
+            "inner_cond": {
+                "cond_param_inner": True,
+                "input1": [
+                    {"class": "File", "contents": "123", "name": "Normal HDA1"},
+                    {"class": "File", "contents": "456", "name": "Normal HDA2"},
+                ],
+            },
+        },
+    }
+    execute = required_tool.execute().with_job(job)
+    execute.assert_has_single_job.assert_has_single_output.with_contents_stripped("Normal HDA1\nNormal HDA2")
+
+
+@requires_tool_id("identifier_multiple_in_repeat")
+def test_job_with_collection_in_repeat(required_tool: RequiredTool):
+    pair = {
+        "class": "Collection",
+        "collection_type": "paired",
+        "elements": [
+            {"identifier": "forward", "class": "File", "contents": "forward"},
+            {"identifier": "reverse", "class": "File", "contents": "reverse"},
+        ],
+    }
+    job = {"the_repeat": [{"the_data": {"cond_param": True, "input1": pair}}]}
+    execute = required_tool.execute().with_job(job)
+    execute.assert_has_single_job.assert_has_single_output.with_contents_stripped("forward\nreverse")
+
+
 @requires_tool_id("identifier_multiple")
 def test_identifier_with_multiple_normal_datasets(target_history: TargetHistory, required_tool: RequiredTool):
     hda1 = target_history.with_dataset("123", named="Normal HDA1")
@@ -658,6 +691,35 @@ def test_map_over_paired_or_unpaired_with_sample_sheet(target_history: TargetHis
     output_collection.assert_has_dataset_element("foo").with_contents_stripped("text for foo element")
 
 
+@requires_tool_id("__EXTRACT_DATASET__")
+@pytest.mark.parametrize(
+    "which",
+    [{"which_dataset": "first"}, {"which_dataset": "by_index", "index": 0}],
+    ids=["first", "by_index"],
+)
+def test_map_over_extract_dataset_with_single_datasets(
+    target_history: TargetHistory,
+    required_tool: RequiredTool,
+    tool_input_format: DescribeToolInputs,
+    which: dict[str, Any],
+):
+    """Each list element reaches the collection operation as a CollectionAdapter, not as a persisted collection."""
+    hdca = target_history.with_list([("foo", "text for foo element"), ("bar", "text for bar element")])
+    batch_val = {"map_over_type": "single_datasets", **hdca.src_dict}
+    flat_which = {f"which|{key}": value for key, value in which.items()}
+    inputs = (
+        tool_input_format.when.flat({"input": {"batch": True, "values": [batch_val]}, **flat_which})
+        .when.nested({"input": {"batch": True, "values": [batch_val]}, "which": which})
+        .when.request({"input": {"__class__": "Batch", "values": [batch_val]}, "which": which})
+    )
+    execute = required_tool.execute().with_inputs(inputs)
+    execute.assert_has_n_jobs(2).assert_creates_n_implicit_collections(1)
+    output_collection = execute.assert_creates_implicit_collection(0)
+    output_collection.assert_collection_type_is("list")
+    output_collection.assert_has_dataset_element("foo").with_contents_stripped("text for foo element")
+    output_collection.assert_has_dataset_element("bar").with_contents_stripped("text for bar element")
+
+
 @requires_tool_id("collection_paired_or_unpaired")
 def test_map_over_paired_or_unpaired_with_list_of_lists(target_history: TargetHistory, required_tool: RequiredTool):
     hdca = target_history.with_example_list_of_lists()
@@ -797,6 +859,44 @@ def test_adapting_dataset_to_list(target_history: TargetHistory, required_tool: 
         }
     )
     execution.assert_has_job(0).with_output("out_file1").with_contents_stripped("1\t2\t3")
+
+
+@requires_tool_id("__SORTLIST__")
+def test_adapting_dataset_to_list_for_collection_operation(
+    target_history: TargetHistory, dataset_populator: DatasetPopulator
+):
+    hda1 = target_history.with_dataset("1\t2\t3", named="foo").src_dict
+    adapted_list = {
+        "src": "CollectionAdapter",
+        "adapter_type": "PromoteDatasetToCollection",
+        "collection_type": "list",
+        "adapting": hda1,
+    }
+    response = dataset_populator.run_tool(
+        "__SORTLIST__",
+        {"input": adapted_list, "sort_type": {"sort_type": "alpha"}},
+        target_history.id,
+        input_format="21.01",
+    )
+    output_collection = dataset_populator.get_history_collection_details(
+        target_history.id, content_id=response["output_collections"][0]["id"]
+    )
+    assert output_collection["collection_type"] == "list"
+    assert [e["element_identifier"] for e in output_collection["elements"]] == ["foo"]
+
+
+@requires_tool_id("__SORTLIST__")
+def test_sorting_adapted_list_reports_unknown_identifiers(target_history: TargetHistory, required_tool: RequiredTool):
+    adapted_list = {
+        "src": "CollectionAdapter",
+        "adapter_type": "PromoteDatasetToCollection",
+        "collection_type": "list",
+        "adapting": target_history.with_dataset("1\t2\t3", named="foo").src_dict,
+    }
+    sort_file = target_history.with_dataset("bar\n", named="order").src_dict
+    required_tool.execute().with_nested_inputs(
+        {"input": adapted_list, "sort_type": {"sort_type": "file", "sort_file": sort_file}}
+    ).assert_fails.with_error_containing("List of element identifiers does not match")
 
 
 @requires_tool_id("collection_paired_test")

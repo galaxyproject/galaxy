@@ -91,6 +91,11 @@ function mountCard(options?: {
 }
 
 describe("ToolsListCard", () => {
+    it("puts the tool in a heading one level below the page's", () => {
+        const { wrapper } = mountCard();
+        expect(wrapper.findAll("h1, h2, h3, h4").map((heading) => heading.element.tagName)).toEqual(["H2"]);
+    });
+
     it("renders Markdown tool help", async () => {
         const { wrapper } = mountCard({
             propsData: {
@@ -104,6 +109,17 @@ describe("ToolsListCard", () => {
         const help = wrapper.find('[data-description="tools list tool help"]');
         expect(help.find("strong").text()).toBe("Important");
         expect(help.text()).not.toContain("**Important**");
+    });
+
+    it("serves relative help images from the tool's help images", async () => {
+        const { wrapper } = mountCard({
+            propsData: { help: "![a](a.png)", helpFormat: "markdown", version: "1.0.0" },
+        });
+
+        await wrapper.find('[data-description="tools list toggle tool help"]').trigger("click");
+
+        const src = wrapper.find('[data-description="tools list tool help"] img').attributes("src");
+        expect(src).toBe("/api/tools/__FILTER_FAILED_DATASETS__/help_image?path=a.png&tool_version=1.0.0");
     });
 
     it("names the icon-only button that opens the version popover", () => {

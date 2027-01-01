@@ -1,6 +1,7 @@
 import { emittedArg, getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
+import { nextTick } from "vue";
 
 import FormDrilldown from "./FormDrilldown.vue";
 
@@ -79,6 +80,20 @@ describe("FormDrilldown", () => {
     it("marks select all as partly checked when some values are selected", () => {
         const wrapper = mountDrilldown(true, ["aa"]);
         expect(wrapper.find(".select-all-checkbox input").element.indeterminate).toBe(true);
+    });
+
+    it("names each expand button after its option and reports whether it is open", async () => {
+        const wrapper = mountDrilldown(true, ["ba"]);
+        await nextTick();
+        const buttons = wrapper.findAll("button");
+        expect(buttons.map((button) => button.attributes("aria-label"))).toEqual([
+            "Options under a",
+            "Options under ab",
+            "Options under b",
+        ]);
+        expect(buttons.map((button) => button.attributes("aria-expanded"))).toEqual(["false", "false", "true"]);
+        await buttons[0].trigger("click");
+        expect(buttons[0].attributes("aria-expanded")).toBe("true");
     });
 
     it("gives single-select radios one shared name for keyboard navigation", () => {

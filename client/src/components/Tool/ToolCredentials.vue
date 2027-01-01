@@ -26,7 +26,6 @@
 
 import { faCaretRight, faCheck, faExclamation, faKey } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon, FontAwesomeLayers } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, ref } from "vue";
 
@@ -37,6 +36,7 @@ import { useUserStore } from "@/stores/userStore";
 import { useUserToolsServiceCredentialsStore } from "@/stores/userToolsServiceCredentialsStore";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import ToolCredentialsContextCheck from "@/components/Tool/ToolCredentialsContextCheck.vue";
@@ -236,7 +236,7 @@ onMounted(async () => {
 
             <div v-if="!isAnonymous && currentServiceGroups" class="d-flex flex-wrap flex-gapx-1 flex-gapy-1">
                 <div v-for="csg in currentServiceGroups" :key="csg.serviceName" class="d-flex align-items-center">
-                    <BBadge
+                    <GBadge
                         v-g-tooltip.hover
                         :title="getBadgeTitle(csg)"
                         :variant="csg.isRequired ? 'primary' : 'secondary'">
@@ -247,7 +247,7 @@ onMounted(async () => {
                         <em v-else>
                             {{ csg.isRequired ? "Required - No group selected" : "Optional - No group selected" }}
                         </em>
-                    </BBadge>
+                    </GBadge>
                 </div>
             </div>
         </GAlert>

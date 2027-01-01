@@ -50,7 +50,9 @@ from galaxy.model import (
     PostJobAction,
     ToolRequest,
     Workflow,
+    WorkflowInvocation,
     WorkflowInvocationStep,
+    WorkflowOutput,
     WorkflowStep,
     WorkflowStepConnection,
 )
@@ -68,6 +70,8 @@ from galaxy.schema.invocation import (
     CancelReason,
     FailureReason,
     InvocationCancellationReviewFailed,
+    InvocationCancellationUserRequest,
+    InvocationFailureCollectionFailed,
     InvocationFailureDatasetFailed,
     InvocationFailureExpressionEvaluationFailed,
     InvocationFailureOutputNotFound,
@@ -151,6 +155,7 @@ from galaxy.tools.parameters.basic import (
 from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
+    DroppedCaseValuesT,
     Repeat,
 )
 from galaxy.tools.parameters.meta import to_decoded_json
@@ -174,6 +179,7 @@ from galaxy.util import (
     unicodify,
 )
 from galaxy.util.bunch import Bunch
+from galaxy.util.expressions import ExpressionContext
 from galaxy.util.json import safe_loads
 from galaxy.util.rules_dsl import RuleSet
 from galaxy.util.tool_shed.common_util import get_tool_shed_url_from_tool_shed_registry
@@ -185,6 +191,7 @@ from galaxy.workflow.scheduling_dependencies import (
     DependencyType,
     SchedulingDependency,
     ToolInputsNotReadyWithDependencies,
+    unpopulated_collection_dependencies,
 )
 from galaxy.workflow.workflow_parameter_input_definitions import (
     check_validators,
@@ -550,6 +557,9 @@ class WorkflowModule:
         self.state = DefaultToolState()
         # parameters the step gave no value for that got their default; set by check_and_update_state
         self.filled_defaults: dict[str, Any] = {}
+        # Conditionals whose stored values recovering the state dropped; they are saved as stored until corrected.
+        # None for modules that do not report them, see ``ToolModule``.
+        self.dropped_case_values: DroppedCaseValuesT | None = None
 
     # ---- Creating modules from various representations ---------------------
 
@@ -600,9 +610,14 @@ class WorkflowModule:
         """Return a serializable representation of the persistable state of
         the step.
         """
+        return self._encode_state(nested, self.dropped_case_values)
+
+    def _encode_state(self, nested: bool, dropped_case_values: DroppedCaseValuesT | None = None):
         if inputs := self.get_inputs():
             try:
-                return self.state.encode(Bunch(inputs=inputs), self.trans.app, nested=nested)
+                return self.state.encode(
+                    Bunch(inputs=inputs), self.trans.app, nested=nested, dropped_case_values=dropped_case_values
+                )
             except ValueError:
                 log.warning("Tool state invalid for workflow module", exc_info=True)
                 # Always preferable to save unmodified and continue, I think ... we're explicit about alterations when retrieving any workflow,
@@ -614,7 +629,11 @@ class WorkflowModule:
         return self.get_state(nested=True)
 
     def get_tool_state(self):
-        return self.get_state(nested=False)
+        """Return the state for the workflow editor and refactoring, with the cases selected for dropped values.
+
+        Saving it accepts the corrections that the upgrade messages report.
+        """
+        return self._encode_state(nested=False)
 
     def recover_state(self, state, **kwds):
         """Recover tool state (as self.state and self.state.inputs) from dictionary describing
@@ -639,7 +658,7 @@ class WorkflowModule:
 
         self.state = DefaultToolState()
         if inputs := self.get_inputs():
-            self.state.decode(state, Bunch(inputs=inputs), self.trans.app)
+            self.state.decode(state, Bunch(inputs=inputs), self.trans.app, self.dropped_case_values)
         else:
             inputs = safe_loads(state) or {}
             self.validate_state(inputs)
@@ -840,12 +859,91 @@ class WorkflowModule:
         return MapOverPlanner(self.trans).plan_map_over(progress, step, all_inputs)
 
 
+def is_null_or_skipped(value: Any, step: WorkflowStep) -> bool:
+    """Whether a replacement is a skipped or null output: no replacement, or an expression.json dataset holding null."""
+    if value is NO_REPLACEMENT:
+        return True
+    if isinstance(value, model.HistoryDatasetAssociation):
+        return value.is_null_expression(read_value=lambda dataset: read_expression_json(dataset, step=step))
+    return False
+
+
+def subworkflow_output_label(workflow_output: WorkflowOutput) -> str:
+    """Return the name of a subworkflow output on the subworkflow step that runs it."""
+    return workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
+
+
+def wait_for_elements(
+    hdca: model.HistoryDatasetCollectionAssociation, input_step_id: int | None, output_step_id: int | None
+) -> None:
+    """Delay a step that needs the elements of a collection until it has them, fail the step if it never will."""
+    if hdca.collection.populated:
+        return
+    if not hdca.waiting_for_elements:
+        # If we are not waiting for elements, there was some
+        # problem creating the collection. Collection will never
+        # be populated.
+        # We want to be certain of this however, so refresh attribute ...
+        hdca.collection.expire_populated_state()
+        # ... and repeat check to avoid race condition
+        if not hdca.collection.populated:
+            raise FailWorkflowEvaluation(
+                why=InvocationFailureCollectionFailed(
+                    reason=FailureReason.collection_failed,
+                    hdca_id=hdca.id,
+                    workflow_step_id=input_step_id,
+                    dependent_workflow_step_id=output_step_id,
+                )
+            )
+    raise DelayedWorkflowEvaluation(
+        why=f"dependent collection [{hdca.id}] not yet populated with datasets",
+        dependencies=unpopulated_collection_dependencies(hdca.collection),
+    )
+
+
+def subworkflow_step_outputs(step: WorkflowStep, subworkflow_progress: "WorkflowProgress") -> dict[str, Any]:
+    """Return the outputs of a subworkflow step from the progress of its subworkflow invocation."""
+    assert step.subworkflow
+    outputs = {}
+    for workflow_output in step.subworkflow.workflow_outputs:
+        try:
+            replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
+        except KeyError:
+            raise FailWorkflowEvaluation(
+                why=InvocationFailureOutputNotFound(
+                    reason=FailureReason.output_not_found,
+                    workflow_step_id=workflow_output.workflow_step_id,
+                    output_name=workflow_output.output_name,
+                    dependent_workflow_step_id=step.id,
+                )
+            )
+        outputs[subworkflow_output_label(workflow_output)] = replacement
+    return outputs
+
+
 def workflow_step_name(step: WorkflowStep) -> str:
     """Return the step label, a legacy input step's name, or its 1-based position."""
     name = step.label
     if not name and step.is_input_type and step.tool_inputs:
         name = step.tool_inputs.get("name")
     return str(name or step.order_index + 1)
+
+
+def subworkflow_input_default(step: WorkflowStep, input_step: WorkflowStep) -> Any:
+    """Return the default that subworkflow ``step`` passes to its ``input_step``, or ``NO_REPLACEMENT``.
+
+    Only a parameter input gets one, looked up by the input's label. Data defaults are out of scope.
+    A null default doesn't count for a required input.
+    """
+    step_input = step.inputs_by_name.get(input_step.label)
+    if (
+        input_step.type != "parameter_input"
+        or not step_input
+        or not step_input.default_value_set
+        or (step_input.default_value is None and not input_step.input_optional)
+    ):
+        return NO_REPLACEMENT
+    return step_input.default_value
 
 
 def disconnected_required_subworkflow_inputs(step: WorkflowStep, subworkflow: Workflow) -> list[WorkflowStep]:
@@ -858,6 +956,7 @@ def disconnected_required_subworkflow_inputs(step: WorkflowStep, subworkflow: Wo
         if input_step.id not in connected_input_step_ids
         and not input_step.input_optional
         and input_step.get_input_default_value(default_not_set) is default_not_set
+        and subworkflow_input_default(step, input_step) is NO_REPLACEMENT
     ]
 
 
@@ -1062,9 +1161,13 @@ class SubWorkflowModule(WorkflowModule):
         # The subworkflow invocation receives only connected inputs, so only those can be mapped over.
         # Evaluating an unconnected input would materialize its data default into the history on every
         # scheduling pass while this step is delayed.
+        subworkflow_inputs = self.get_all_inputs()
         all_inputs = [
-            input_dict for input_dict in self.get_all_inputs() if input_dict["name"] in step.input_connections_by_name
+            input_dict for input_dict in subworkflow_inputs if input_dict["name"] in step.input_connections_by_name
         ]
+        all_inputs_by_name: dict[str | None, InputDescription] = {
+            input_dict["name"]: input_dict for input_dict in subworkflow_inputs
+        }
         collection_info = self.plan_map_over(progress, step, all_inputs)
 
         if collection_info:
@@ -1090,8 +1193,15 @@ class SubWorkflowModule(WorkflowModule):
                     step_input_name = step_input.name
                     if iteration_elements and step_input_name in iteration_elements:  # noqa: B023
                         value = iteration_elements[step_input_name]  # noqa: B023
-                    else:
+                    elif step_input.connections:
                         value = progress.replacement_for_connection(step_input.connections[0], is_data=True)
+                    elif input_dict := all_inputs_by_name.get(step_input_name):
+                        # What the subworkflow receives for this input.
+                        input_step = self.subworkflow.step_by_index(input_dict["input_subworkflow_step_id"])
+                        value = subworkflow_input_default(step, input_step)
+                    else:
+                        # Read raw, so this doesn't materialize a data default.
+                        value = progress.replacement_for_step_input_default(trans, step, step_input_name, is_data=False)
                     extra_step_state[step_input_name] = value
 
                 when_values.append(
@@ -1109,29 +1219,67 @@ class SubWorkflowModule(WorkflowModule):
             subworkflow_collection_info=collection_info,
             when_values=when_values,
         )
-        subworkflow_invoker.invoke()
-        subworkflow = subworkflow_invoker.workflow
+        subworkflow_invocation = subworkflow_invoker.workflow_invocation
+        if subworkflow_invocation.state in (
+            WorkflowInvocation.states.CANCELLING,
+            WorkflowInvocation.states.CANCELLED,
+        ):
+            # No more steps are scheduled in a cancelled subworkflow invocation.
+            if invocation_step.state == WorkflowInvocationStep.states.SCHEDULED:
+                return None
+            # This step still waits for outputs of it, so this invocation cannot finish either.
+            raise CancelWorkflowEvaluation(
+                why=InvocationCancellationUserRequest(reason=CancelReason.user_request),
+            )
+        try:
+            subworkflow_invoker.invoke()
+        except CancelWorkflowEvaluation as e:
+            # For example a pause step of the subworkflow was rejected.
+            if subworkflow_invocation.cancel():
+                subworkflow_invocation.add_message(e.why)
+            if invocation_step.state == WorkflowInvocationStep.states.SCHEDULED:
+                # This invocation recorded the outputs of the subworkflow, so it goes on without
+                # the steps that are left in the subworkflow.
+                return None
+            raise
+        except FailWorkflowEvaluation as e:
+            # The failure fails this invocation. The scheduler does not schedule the subworkflow
+            # invocation on its own, so record on it why it stopped.
+            subworkflow_invocation.fail()
+            subworkflow_invocation.add_message(e.why)
+            raise
         subworkflow_progress = subworkflow_invoker.progress
         progress.record_subworkflow_delays(subworkflow_progress)
-        outputs = {}
-        for workflow_output in subworkflow.workflow_outputs:
-            workflow_output_label = (
-                workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
-            )
-            try:
-                replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
-            except KeyError:
-                raise FailWorkflowEvaluation(
-                    why=InvocationFailureOutputNotFound(
-                        reason=FailureReason.output_not_found,
-                        workflow_step_id=workflow_output.workflow_step_id,
-                        output_name=workflow_output.output_name,
-                        dependent_workflow_step_id=step.id,
-                    )
-                )
-            outputs[workflow_output_label] = replacement
-        progress.set_step_outputs(invocation_step, outputs)
+        if subworkflow_invoker.has_unscheduled_steps:
+            # Only this step knows how the subworkflow is mapped over and whether it is skipped,
+            # so the subworkflow is invoked from here again until all its steps are scheduled.
+            progress.has_unscheduled_subworkflow = True
+        if invocation_step.state == WorkflowInvocationStep.states.SCHEDULED:
+            # An earlier scheduling iteration recorded the outputs of the subworkflow.
+            return None
+        jobs_left_to_schedule = subworkflow_progress.maximum_jobs_to_schedule_or_none
+        if (
+            subworkflow_invoker.has_unscheduled_steps
+            and jobs_left_to_schedule is not None
+            and jobs_left_to_schedule <= 0
+        ):
+            # The subworkflow stopped at the job limit of this scheduling iteration, so it has steps
+            # it did not reach and that have no outputs yet. Like a tool step that stops at the limit
+            # this step becomes ready.
+            return False
+        progress.set_step_outputs(invocation_step, subworkflow_step_outputs(step, subworkflow_progress))
         return None
+
+    def recover_mapping(self, invocation_step: WorkflowInvocationStep, progress: "WorkflowProgress"):
+        super().recover_mapping(invocation_step, progress)
+        # The invocation step only stores datasets and collections. The subworkflow invocation
+        # holds the other outputs of the subworkflow, such as a parameter it passes on.
+        outputs = progress.outputs[invocation_step.workflow_step_id]
+        subworkflow_invocation = progress.workflow_invocation.get_subworkflow_invocation_for_step(
+            invocation_step.workflow_step
+        )
+        for output_value in subworkflow_invocation.output_values:
+            outputs.setdefault(subworkflow_output_label(output_value.workflow_output), output_value.value)
 
     def get_runtime_state(self):
         state = DefaultToolState()
@@ -2358,19 +2506,10 @@ class PickValueModule(WorkflowModule):
         state.inputs = {}
         return state
 
-    @staticmethod
-    def _is_null_or_skipped(value, step: WorkflowStep) -> bool:
-        """Check if a replacement value represents a skipped/null output."""
-        if value is NO_REPLACEMENT:
-            return True
-        if isinstance(value, model.HistoryDatasetAssociation):
-            return value.is_null_expression(read_value=lambda dataset: read_expression_json(dataset, step=step))
-        return False
-
     def _pick_from_replacements(self, trans: "ProvidesHistoryContext", invocation_step, mode, replacements):
         """Apply pick logic to a list of replacement values. Returns the picked output."""
         step = invocation_step.workflow_step
-        non_null = [r for r in replacements if not self._is_null_or_skipped(r, step)]
+        non_null = [r for r in replacements if not is_null_or_skipped(r, step)]
 
         if mode == "first_non_null":
             if not non_null:
@@ -2450,7 +2589,7 @@ class PickValueModule(WorkflowModule):
             if (
                 stops_at_first_value
                 and isinstance(replacement, model.HistoryDatasetAssociation)
-                and not self._is_null_or_skipped(replacement, step)
+                and not is_null_or_skipped(replacement, step)
             ):
                 return
 
@@ -2584,7 +2723,7 @@ class PickValueModule(WorkflowModule):
         Uses execute_on_mapped_over which operates on step_outputs dict
         rather than requiring a Job object. Skipped outputs are left untouched.
         """
-        if self._is_null_or_skipped(output, step):
+        if is_null_or_skipped(output, step):
             return
         step_outputs = {"output": output}
         step_inputs: dict[str, Any] = {}
@@ -3212,12 +3351,22 @@ class ToolModule(WorkflowModule):
             # Parameters that only lacked a value get their default and are not upgrade problems, unless the tool
             # version changed: then they may be new or renamed parameters, so they stay upgrade messages.
             self.filled_defaults = {}
-            return self.tool.check_and_update_param_values(
+            messages = self.tool.check_and_update_param_values(
                 self.state.inputs,
                 self.trans,
                 workflow_building_mode=True,
                 filled_defaults=None if self.version_changes else self.filled_defaults,
             )
+            for selector, dropped in (self.dropped_case_values or {}).items():
+                keys = ", ".join(f"'{name}'" for name in dropped.names)
+                # Galaxy reports a selector that matches no case itself, until the state holds the replacement.
+                reason = (
+                    messages.get(selector, "The stored selector is missing or matches no case.")
+                    if dropped.selected_case is None
+                    else f"No value is stored for this selector, so '{dropped.selected_case}' is used."
+                )
+                messages[selector] = f"{reason} Stored values that are not used: {keys}."
+            return messages
 
     def add_dummy_datasets(self, connections: Iterable[InputConnection] | None = None, steps=None):
         if self.tool:
@@ -3261,11 +3410,16 @@ class ToolModule(WorkflowModule):
         Sub-classes should supply a `default_state` method which contains the
         initial state `dict` with key, value pairs for all available attributes.
         """
+        self.dropped_case_values = {}
         super().recover_state(state, **kwds)
         if kwds.get("fill_defaults", False) and self.tool:
             self.compute_runtime_state(self.trans, step=None, step_updates=None)
             self.augment_tool_state_for_input_connections(**kwds)
             self.tool.check_and_update_param_values(self.state.inputs, self.trans, workflow_building_mode=True)
+        elif self.tool and kwds.get("input_connections"):
+            # Without the repeat instance a connection targets, the connection is dropped at runtime
+            # with no error - so this cannot depend on fill_defaults.
+            self.augment_tool_state_for_input_connections(**kwds)
 
     def augment_tool_state_for_input_connections(self, **kwds):
         """Update tool state to accommodate specified input connections.
@@ -3286,16 +3440,17 @@ class ToolModule(WorkflowModule):
         case that exercises this code.
         """
 
+        if self.tool is None:
+            raise ToolMissingException(
+                f"Tool {self.tool_id} missing. Cannot augment tool state for input connections.",
+                tool_id=self.tool_id,
+            )
+
         # Ensure any repeats defined only by input_connections are populated.
         input_connections = kwds.get("input_connections", {})
         expected_replacement_keys = input_connections.keys()
 
-        def augment(expected_replacement_key, inputs_states):
-            if self.tool is None:
-                raise ToolMissingException(
-                    f"Tool {self.tool_id} missing. Cannot augment tool state for input connections.",
-                    tool_id=self.tool_id,
-                )
+        def augment(expected_replacement_key, inputs_states, tool_inputs):
             if "|" not in expected_replacement_key:
                 return
 
@@ -3308,26 +3463,29 @@ class ToolModule(WorkflowModule):
                 return
 
             index = int(index)
-            repeat = self.tool.inputs[repeat_name]
-            if repeat.type != "repeat":
+            repeat = tool_inputs.get(repeat_name)
+            if not isinstance(repeat, Repeat):
                 return
 
             if repeat_name not in inputs_states:
                 inputs_states[repeat_name] = []
 
             repeat_values = inputs_states[repeat_name]
-            repeat_instance_state = None
             while index >= len(repeat_values):
-                repeat_instance_state = {"__index__": len(repeat_values)}
+                if kwds.get("fill_defaults", False):
+                    repeat_instance_state = {"__index__": len(repeat_values)}
+                else:
+                    # Nothing else fills a new instance without fill_defaults.
+                    repeat_instance_state = repeat.get_initial_instance(
+                        self.trans, ExpressionContext(inputs_states), len(repeat_values)
+                    )
                 repeat_values.append(repeat_instance_state)
 
-            if repeat_instance_state:
-                # TODO: untest branch - no test case for nested repeats yet...
-                augment(rest, repeat_instance_state)
+            # The instance may already exist from an earlier key, e.g. outer_0|inner_1|x after outer_0|inner_0|x.
+            augment(rest, repeat_values[index], repeat.inputs)
 
         for expected_replacement_key in expected_replacement_keys:
-            inputs_states = self.state.inputs
-            augment(expected_replacement_key, inputs_states)
+            augment(expected_replacement_key, self.state.inputs, self.tool.inputs)
 
     def get_runtime_state(self):
         state = DefaultToolState()
@@ -3371,6 +3529,12 @@ class ToolModule(WorkflowModule):
                 trans, step, step_updates, replace_default_values=replace_default_values
             )
             if step_updates:
+                # Values that the request supplies together with their selector are used, so they are not reported.
+                self.dropped_case_values = {
+                    selector: dropped
+                    for selector, dropped in (self.dropped_case_values or {}).items()
+                    if not step_updates.keys() >= {selector, *dropped.names}
+                }
                 self.runtime_post_job_actions = step_updates.get(RUNTIME_POST_JOB_ACTIONS_KEY, {})
                 step_metadata_runtime_state = self.__step_meta_runtime_state()
                 if step_metadata_runtime_state:
@@ -3590,12 +3754,17 @@ class ToolModule(WorkflowModule):
         )
 
         complete = False
-        # A step resumed after a capped scheduling iteration skips the jobs it already created.
+        # A step skips the jobs it already created. It has some when it resumes after a capped
+        # scheduling iteration. It also has some, and is still new, when an earlier scheduling
+        # attempt failed after committing the jobs but before committing the step as scheduled.
         recorded_job_indexes: set[int] = set()
-        if collection_info and not invocation_step.is_new:
+        if collection_info:
             implicit_collection_jobs = invocation_step.implicit_collection_jobs
             if implicit_collection_jobs is not None:
                 recorded_job_indexes = implicit_collection_jobs.recorded_order_indexes()
+        elif invocation_step.job is not None:
+            # A step that is not mapped over has one job.
+            recorded_job_indexes = {0}
         completed_jobs: dict[int, Job | None] = tool.completed_jobs(
             trans,
             use_cached_job,

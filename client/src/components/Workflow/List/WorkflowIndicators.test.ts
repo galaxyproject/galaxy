@@ -56,17 +56,14 @@ describe("WorkflowIndicators", () => {
     it.each([
         ["shared", false, "/workflows/list_shared_with_me?owner=someone_else"],
         ["published", true, "/workflows/list_published?owner=someone_else"],
-    ])("filters by owner from the keyboard on the %s owner badge", async (_kind, published, path) => {
+    ])("filters by owner when the %s owner badge is clicked", async (_kind, published, path) => {
         const wrapper = mountComponent({}, { owner: "someone_else", published });
         const badge = wrapper.get('[aria-label="Filter by owner someone_else"]');
-        expect(badge.attributes("role")).toBe("button");
-        expect(badge.attributes("tabindex")).toBe("0");
+        // A native button, so Enter and Space reach the click handler without extra key handling.
+        expect(badge.element.tagName).toBe("BUTTON");
 
-        await badge.trigger("keydown", { key: "Enter" });
+        await badge.trigger("click");
         expect(mockPush).toHaveBeenCalledWith(path);
         expect(wrapper.emitted("updateFilter")?.[0]).toEqual(["user", "'someone_else'"]);
-
-        await badge.trigger("keydown", { key: " " });
-        expect(mockPush).toHaveBeenCalledTimes(2);
     });
 });

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faExternalLinkAlt, faFilter, faSortAlphaDown, faSortAlphaUp } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { computed, ref, watch } from "vue";
 
 import { type ToolSection, useToolStore } from "@/stores/toolStore";
@@ -10,19 +9,21 @@ import { errorMessageAsString } from "@/utils/simple-error";
 import { searchSections } from "../Panels/utilities";
 
 import GFormInput from "../BaseComponents/Form/GFormInput.vue";
-import GLink from "../BaseComponents/GLink.vue";
 import ToolOntologyCard from "./ToolOntologyCard.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GDropdown from "@/components/BaseComponents/GDropdown.vue";
 import GDropdownItem from "@/components/BaseComponents/GDropdownItem.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
+import DidYouMean from "@/components/Common/DidYouMean.vue";
 import HelpText from "@/components/Help/HelpText.vue";
 import ScrollList from "@/components/ScrollList/ScrollList.vue";
 
 const toolStore = useToolStore();
 
 const ontologiesFilter = ref("");
+const filterInput = ref<InstanceType<typeof GFormInput> | null>(null);
 const loading = ref(true);
 const errorMessage = ref("");
 
@@ -128,6 +129,12 @@ function clearIfEsc(event: KeyboardEvent) {
     }
 }
 
+/** The suggestion button unmounts once applied, so focus goes back to the filter input. */
+function onSuggestionSelect(term: string) {
+    ontologiesFilter.value = term;
+    filterInput.value?.focus();
+}
+
 /** Since we can have a massive list of ontologies, we use this method to paginate */
 async function loadMore(_: number, limit: number) {
     currentOffset.value += limit;
@@ -147,6 +154,7 @@ watch([ontologiesFilter, sortOrder, showing], async () => {
             <BreadcrumbHeading :items="breadcrumbItems" />
 
             <GFormInput
+                ref="filterInput"
                 v-model="ontologiesFilter"
                 placeholder="Filter ontologies"
                 list="ontology-list-datalist"
@@ -155,19 +163,18 @@ watch([ontologiesFilter, sortOrder, showing], async () => {
                 <option v-for="data in ontologyDatalist" :key="data.value" :label="data.text" :value="data.text" />
             </datalist>
 
-            <BBadge v-if="ontologiesFilter.trim() && !validFilter" class="alert-info w-100">
+            <GAlert
+                v-if="ontologiesFilter.trim() && !validFilter"
+                show
+                class="tool-ontologies-notice mb-0"
+                variant="info">
                 Search term is too short
-            </BBadge>
+            </GAlert>
 
-            <BBadge v-else-if="filtered.closestTerm" class="alert-danger w-100">
-                Did you mean:
-                <i>
-                    <GLink thin @click="ontologiesFilter = filtered.closestTerm">
-                        {{ filtered.closestTerm }}
-                    </GLink>
-                </i>
-                ?
-            </BBadge>
+            <DidYouMean
+                :class="{ 'tool-ontologies-notice': filtered.closestTerm }"
+                :term="filtered.closestTerm"
+                @select="onSuggestionSelect" />
 
             <div class="d-flex justify-content-between align-items-center tool-ontologies-header">
                 <div class="d-flex flex-gapx-1 align-items-center">
@@ -179,12 +186,12 @@ watch([ontologiesFilter, sortOrder, showing], async () => {
                 </div>
 
                 <div class="d-flex flex-gapx-1 align-items-center">
-                    <BBadge class="edam-ontology-badge topic text-left" pill>
+                    <GBadge class="tool-ontologies-pill text-left" pill variant="outline-success">
                         <HelpText uri="galaxy.tools.ontologies.topic" text="What is an EDAM Topic?" />
-                    </BBadge>
-                    <BBadge class="edam-ontology-badge operation text-left" pill>
+                    </GBadge>
+                    <GBadge class="tool-ontologies-pill text-left" pill variant="outline-info">
                         <HelpText uri="galaxy.tools.ontologies.operation" text="What is an EDAM Operation?" />
-                    </BBadge>
+                    </GBadge>
 
                     <GDropdown block :disabled="loading" variant="link" toggle-class="text-decoration-none" size="sm">
                         <template v-slot:button-content>
@@ -233,13 +240,21 @@ watch([ontologiesFilter, sortOrder, showing], async () => {
 </template>
 
 <style lang="scss" scoped>
+// A notice under the filter input sits 1rem below it, as in the tool panel: the column's row gap plus this margin
+.tool-ontologies-notice {
+    margin-top: calc(var(--spacing-4) - var(--spacing-1));
+}
+
 .tool-ontologies-header {
     :deep(.popper-element) {
         max-width: 70vw;
     }
 
-    .edam-ontology-badge {
-        white-space: normal !important;
+    // The two help pills sit in a full toolbar row: at the badge default size the row wraps in the center panel
+    .tool-ontologies-pill {
+        font-size: 0.75em;
+        // Lets the pill text wrap in a narrow center panel instead of overflowing the toolbar row (WCAG 1.4.10)
+        white-space: normal;
     }
 }
 </style>

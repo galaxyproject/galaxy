@@ -1,5 +1,6 @@
 import datetime
 import os
+import re
 import string
 import tempfile
 from pathlib import Path
@@ -10,6 +11,7 @@ from sqlalchemy import select
 
 from galaxy import model
 from galaxy.util import now
+from galaxy.util.hash_util import new_secure_hash_v2
 from galaxy_test.base.populators import (
     LibraryPopulator,
     skip_without_tool,
@@ -103,6 +105,50 @@ class TestScriptsPgCleanupIntegration(RunsCachedBamJob, BaseScriptsIntegrationTe
         history_response = self.dataset_populator._get(f"histories/{history_id}")
         assert history_response.status_code == 200
         assert history_response.json()["purged"] is True, history_response.json()
+
+    def test_purge_deleted_users_gdpr(self):
+        self._skip_unless_postgres()
+
+        email = "pgcleanup-gdpr@example.org"
+        user = self._setup_user(email)
+        db_user = self._db_get(model.User, user["id"])
+        db_user.preferences["extra_user_preferences"] = '{"section|field": "personal value"}'
+        db_user.display_name = "Personal Name"
+        private_role = self._app.security_agent.get_private_user_role(db_user)
+        assert private_role is not None
+        private_role.name = email
+        private_role.description = f"Private Role for {email}"
+        self._app.model.session.commit()
+        private_role_id = private_role.id
+        new_role_user = self._setup_user("pgcleanup-gdpr-new-role@example.org")
+        new_private_role = self._app.security_agent.get_private_user_role(self._db_get(model.User, new_role_user["id"]))
+        assert new_private_role is not None
+        assert new_private_role.name == model.Role.default_name(model.Role.types.PRIVATE)
+        new_private_role_id = new_private_role.id
+        for purged in (user, new_role_user):
+            delete_response = self._delete(f"users/{purged['id']}", admin=True)
+            assert delete_response.status_code == 200
+        action_log = self._pgcleanup_action_log(
+            ["--older-than", "0", "--sequence", "purge_deleted_users_gdpr"], "purge_deleted_users_gdpr"
+        )
+        epoch_match = re.search(r"^Epoch time for this action: (\d+)$", action_log, re.MULTILINE)
+        assert epoch_match, action_log
+        epoch_time = epoch_match.group(1)
+        purged_user = self._db_get(model.User, user["id"])
+        assert purged_user.purged
+        assert purged_user.email == new_secure_hash_v2(email + epoch_time)
+        assert purged_user.username == new_secure_hash_v2(user["username"] + epoch_time)
+        assert "extra_user_preferences" not in purged_user.preferences
+        assert purged_user.display_name is None
+        purged_private_role = self._app.model.session.get(model.Role, private_role_id)
+        assert purged_private_role is not None
+        assert purged_private_role.name == purged_user.email
+        assert purged_private_role.description == f"Private Role for {purged_user.email}"
+        purged_new_role_user = self._db_get(model.User, new_role_user["id"])
+        purged_new_private_role = self._app.model.session.get(model.Role, new_private_role_id)
+        assert purged_new_private_role is not None
+        assert purged_new_private_role.name == purged_new_role_user.email
+        assert purged_new_private_role.description == f"Private Role for {purged_new_role_user.email}"
 
     def test_purge_old_hdas(self):
         self._skip_unless_postgres()

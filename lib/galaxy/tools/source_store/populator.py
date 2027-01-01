@@ -76,9 +76,19 @@ from galaxy.tool_util.parser.util import (
     parse_profile_version,
     parse_tool_version_with_defaults,
 )
+from galaxy.tool_util.patches import (
+    BUILTIN,
+    UnreadableToolPatchError,
+)
 from galaxy.tool_util.toolbox.parser import get_toolbox_parser
 from galaxy.tools import tool_produces_real_jobs
 from galaxy.tools.biotools import get_galaxy_biotools_metadata_source
+from galaxy.tools.evaluation import global_tool_errors
+from galaxy.tools.patches import (
+    apply_tool_patches,
+    indexed_patch_is_current,
+    tool_patch_database_from_config,
+)
 from galaxy.tools.source_store.discover import (
     ADHOC_TOOL_CONF,
     CONVERTER_TOOL_CONF,
@@ -538,6 +548,7 @@ def build_index_entry_from_source(
             source_class=stored.tool_source_class,
             source_path=stored.source_path,
             file_hash=(stored.metadata or {}).get("file_hash"),
+            patch=tool_source.patch_state,
             hidden=hidden,
             require_login=require_login,
             tool_type=tool_type,
@@ -608,15 +619,20 @@ def populate_store(
     verbose: bool = False,
     rebuild_index: bool = False,
     target: str | None = None,
+    tool_patch_paths: list[str] | None = None,
 ) -> dict[str, int]:
     """CLI entry: load Galaxy config from disk, then delegate to
     :func:`populate_store_inline` for the actual work.
 
     ``rebuild_index`` is accepted for backwards compat but has no effect:
-    the index is rebuilt on every non-dry-run.
+    the index is rebuilt on every non-dry-run. ``tool_patch_paths``
+    replaces the config's ``tool_patch_paths``; relative directories in it
+    resolve against the working directory, not ``config_dir``.
     """
     log.info("Loading Galaxy configuration...")
     properties = load_app_properties(config_file=config_file, config_section="galaxy")
+    if tool_patch_paths is not None:
+        properties["tool_patch_paths"] = [p if p == BUILTIN else str(Path(p).absolute()) for p in tool_patch_paths]
     config = GalaxyAppConfiguration(**properties)
     return populate_store_inline(
         config,
@@ -822,6 +838,10 @@ def _populate_store_inline_unlocked(
         tool_specs = [(d, n) for d, n in tool_specs if pattern in d.path]
         log.info(f"Filtered to {len(tool_specs)} tools matching '{pattern}'")
 
+    # Read-only stores are trusted as published; only stores this run writes are patched.
+    tool_patches = tool_patch_database_from_config(config)
+    patch_counts_at_start = tool_patches.state_counts() if tool_patches else None
+
     # Incremental fast path: ``process_tool`` (below, in parallel) compares each
     # tool file's raw md5 — the hash the eager ToolCache uses for reload
     # detection — against the hash recorded on its prior index entry. A
@@ -854,7 +874,8 @@ def _populate_store_inline_unlocked(
         Returns ``(status, discovered, store_name, stored, tool_source, err)``.
         ``stored`` and ``tool_source`` are populated on ``stored`` and
         ``skipped`` so the post-walk index build can read them; ``error``
-        carries the message in the last slot.
+        and ``refused`` (a tool patch file Galaxy can't read) carry the
+        message in the last slot.
         """
         path = d.path
         try:
@@ -869,13 +890,14 @@ def _populate_store_inline_unlocked(
                     and file_hash
                     and old_entry.file_hash == file_hash
                     and old_entry.source_hash in stored_hashes[store_name]
+                    and indexed_patch_is_current(tool_patches, old_entry, path)
                 ):
                     return ("unchanged", d, store_name, None, None, None)
 
             # Galaxy's tool source parser handles macro expansion (XML) and
             # YAML user-tool / CWL parsing transparently; ``to_string`` then
             # serialises whatever the source class needs to round-trip.
-            tool_source = get_tool_source(config_file=path)
+            tool_source = apply_tool_patches(tool_patches, get_tool_source(config_file=path), d.guid, path)
             expanded_content = tool_source.to_string()
             content_hash = compute_hash(expanded_content)
             target_store = stores[store_name]
@@ -910,6 +932,11 @@ def _populate_store_inline_unlocked(
             if not dry_run:
                 target_store.store(stored)
             return ("stored", d, store_name, stored, tool_source, None)
+        except UnreadableToolPatchError as e:
+            log.error("%s", e)
+            # The cached toolbox doesn't load a tool without an index entry, so nothing else tells admins.
+            global_tool_errors.add_error(path, "Tool XML parsing", e)
+            return ("refused", d, store_name, None, None, str(e))
         except Exception as e:
             log.error(f"Error processing {path}: {e}")
             return ("error", d, store_name, None, None, str(e))
@@ -926,6 +953,7 @@ def _populate_store_inline_unlocked(
     index_inputs: dict[str, list[ToolIndexEntry | tuple[DiscoveredTool, StoredToolSource, Any]]] = {
         name: [] for name in writable_names
     }
+    refused_paths: dict[str, set[str]] = {name: set() for name in writable_names}
 
     with ThreadPoolExecutor(max_workers=parallel) as executor:
         futures = [executor.submit(process_tool, d, n) for d, n in tool_specs]
@@ -934,6 +962,9 @@ def _populate_store_inline_unlocked(
 
             if status == "error":
                 stats["errors"] += 1
+            elif status == "refused":
+                stats["errors"] += 1
+                refused_paths[store_name].add(discovered.path)
             elif status == "unchanged":
                 stats["unchanged"] += 1
                 old_entry = old_entry_by_path[store_name].get(discovered.path)
@@ -988,10 +1019,12 @@ def _populate_store_inline_unlocked(
 
             stats["processed"] += 1
 
-            if verbose or status == "error":
+            if verbose or status in ("error", "refused"):
                 log.info(f"{status}: {discovered.path}{' — ' + err if err else ''}")
 
     log.info(f"Population complete: {stats}")
+    if tool_patches is not None:
+        log.info("%s (this populate)", tool_patches.summary(since=patch_counts_at_start))
 
     if not dry_run:
         # Build / update the ToolIndex per writable store from this run's
@@ -1028,7 +1061,9 @@ def _populate_store_inline_unlocked(
                 # A rescanned file defines exactly the entries just built for
                 # it; versions it used to define (an in-place version bump)
                 # would otherwise stay indexed and materialise the old source.
+                # A refused file defines none, so the entry from before it was refused isn't served.
                 rescanned_paths = {entry.source_path for entry in new_entries if entry.source_path}
+                rescanned_paths |= refused_paths[store_name]
                 rebuilt_keys = {(entry.id, entry.version or "") for entry in new_entries}
                 superseded = [
                     (tool_id, version)
@@ -1057,6 +1092,7 @@ def _populate_store_inline_unlocked(
                 index.panel_items = _merge_panel_order(previous_index.panel_items, index.panel_items)
                 index.rebuild_panel_projections()
             index.freshness_token = freshness_tokens.get(store_name)
+            index.tool_patch_collections = tool_patches.collections_summary() if tool_patches else None
             try:
                 stores[store_name].store_index(index)
                 log.info(
@@ -1291,6 +1327,15 @@ def main() -> NoReturn:
         ),
     )
     parser.add_argument(
+        "--tool-patch-path",
+        action="append",
+        dest="tool_patch_paths",
+        help=(
+            "Tool patch collection to apply (repeatable, in order); replaces the "
+            "config's tool_patch_paths. Pass 'builtin' for the bundled collection."
+        ),
+    )
+    parser.add_argument(
         "--watch", "-w", action="store_true", help="Watch for file changes and send reload notifications"
     )
     parser.add_argument(
@@ -1322,6 +1367,7 @@ def main() -> NoReturn:
             verbose=args.verbose,
             rebuild_index=args.rebuild_index,
             target=args.target,
+            tool_patch_paths=args.tool_patch_paths,
         )
 
         sys.exit(1 if stats["errors"] > 0 else 0)

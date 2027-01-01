@@ -18,6 +18,7 @@ from galaxy.selenium.availability import (
     PLAYWRIGHT_BROWSER_NOT_AVAILABLE_MESSAGE,
     SELENIUM_BROWSER_NOT_AVAILABLE_MESSAGE,
 )
+from galaxy.selenium.clipping import is_fully_clipped
 from galaxy.selenium.has_driver import (
     exception_indicates_click_intercepted,
     exception_indicates_not_clickable,
@@ -36,6 +37,7 @@ from galaxy.selenium.has_playwright_driver import (
     PlaywrightTimeoutException,
 )
 from galaxy.selenium.keys import Key
+from galaxy.selenium.smart_components import SmartTarget
 from .util import (
     check_playwright_cached,
     check_selenium_cached,
@@ -279,7 +281,7 @@ class TestElementFinding:
         """Test find_element raises exception when element not found."""
         has_driver_instance.navigate_to(f"{base_url}/basic.html")
         target = SimpleTarget(element_locator=(By.ID, "nonexistent"), description="nonexistent element")
-        with pytest.raises((NoSuchElementException, Exception)):
+        with pytest.raises((NoSuchElementException, PlaywrightTimeoutException)):
             has_driver_instance.find_element(target)
 
 
@@ -1015,6 +1017,32 @@ class TestUtilityMethods:
             assert "original message" in str(new_playwright_exception)
 
 
+class TestPlaywrightLocator:
+    """Test playwright_locator, the public Target/tuple to Playwright Locator bridge."""
+
+    def test_playwright_locator_with_target(self, playwright_driver_instance, base_url: str) -> None:
+        playwright_driver_instance.navigate_to(f"{base_url}/basic.html")
+        target = SimpleTarget(element_locator=(By.CLASS_NAME, "item"), description="items")
+        locator = playwright_driver_instance.playwright_locator(target)
+        assert locator.all_inner_texts() == ["Item 1", "Item 2", "Item 3"]
+
+    def test_playwright_locator_with_smart_target(self, playwright_driver_instance, base_url: str) -> None:
+        # A SmartTarget is not a Target, but click(), is_displayed() and friends are handed one.
+        playwright_driver_instance.navigate_to(f"{base_url}/basic.html")
+        target = SimpleTarget(element_locator=(By.CLASS_NAME, "item"), description="items")
+        smart_target = SmartTarget(target, playwright_driver_instance)
+        locator = playwright_driver_instance.playwright_locator(smart_target)
+        assert locator.all_inner_texts() == ["Item 1", "Item 2", "Item 3"]
+        assert playwright_driver_instance.is_displayed(smart_target)
+        assert len(playwright_driver_instance.find_elements(smart_target)) == 3
+        playwright_driver_instance.click(smart_target)
+
+    def test_playwright_locator_with_tuple(self, playwright_driver_instance, base_url: str) -> None:
+        playwright_driver_instance.navigate_to(f"{base_url}/basic.html")
+        locator = playwright_driver_instance.playwright_locator((By.ID, "test-div"))
+        assert locator.inner_text() == "Test Div"
+
+
 class TestJavaScriptExecution:
     """Tests for JavaScript execution methods."""
 
@@ -1592,3 +1620,31 @@ class TestActiveElement:
         has_driver_instance.press(Key.TAB)
 
         assert has_driver_instance.active_element().get_attribute("id") == "key-target"
+
+
+class TestClipping:
+    """Tests for is_fully_clipped(), which must agree across backends."""
+
+    def test_is_fully_clipped(self, has_driver_instance: HasDriverProtocol, base_url: str) -> None:
+        """Only an ancestor's ``overflow: hidden`` or ``clip`` that leaves nothing in view counts."""
+        expected = {
+            "inside-box": False,
+            "partly-clipped": False,
+            "scrolled-out-of-view": False,
+            "below-box-clipped-on-x-only": False,
+            "inside-inline-ancestor": False,
+            "clipped-on-x": True,
+            "clipped-on-y": True,
+            "clipped-by-outer-ancestor": True,
+            "clipped-under-border": True,
+        }
+        has_driver_instance.navigate_to(f"{base_url}/clipping.html")
+
+        clipped = {
+            element_id: is_fully_clipped(
+                has_driver_instance.execute_script, has_driver_instance.find_element_by_id(element_id)
+            )
+            for element_id in expected
+        }
+
+        assert clipped == expected

@@ -34,6 +34,7 @@ from typing import (
 from urllib.parse import (
     quote,
     urlencode,
+    urljoin,
 )
 
 import yaml
@@ -70,6 +71,7 @@ from .clipboard import (
     ClipboardCapture,
     RecordedClipboard,
 )
+from .clipping import is_fully_clipped
 from .has_driver import (
     exception_indicates_click_intercepted,
     exception_indicates_not_clickable,
@@ -297,6 +299,16 @@ class ColumnDefinition:
     type: Literal["Text", "Integer", "Element Identifier"] = "Text"
     optional: bool = False
     default_value: str | None = None
+
+
+def galaxy_url(base: str, path: str = "") -> str:
+    """``path``, with or without a leading ``/``, under the Galaxy at ``base``, keeping a prefix such as ``/galaxy``."""
+    return urljoin(base.rstrip("/") + "/", path.lstrip("/")) if path else base
+
+
+def workflow_search_term(name: str) -> str:
+    """The longest part of ``name`` free of ``:``, which the workflow list's search reads as ``key:value``."""
+    return max((part.strip() for part in name.split(":")), key=len)
 
 
 class NavigatesGalaxy(HasDriverProxy[WaitType]):
@@ -679,6 +691,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         return final_state
 
     def history_panel_create_new_with_name(self, name):
+        """Create a new current history and wait until it is named ``name``."""
         self.history_panel_create_new()
         self.history_panel_rename(name)
 
@@ -689,11 +702,15 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
         self._wait_on(renamed, f"current history name to become [{name}]", wait_type=WAIT_TYPES.DATABASE_OPERATION)
 
+    def history_selector_modal_select(self, history_id: str):
+        """Pick ``history_id`` in the open history selector modal and wait for it to close."""
+        self.components.history_selector_modal.item(history_id=history_id).wait_for_and_click()
+        self.components.history_selector_modal._.wait_for_absent_or_hidden()
+
     def history_panel_switch_to(self, history_id: str):
         """Make ``history_id`` current via the history panel's Switch to history modal."""
         self.components.history_panel.switch_history_button.wait_for_and_click()
-        self.components.history_selector_modal.item(history_id=history_id).wait_for_and_click()
-        self.components.history_selector_modal._.wait_for_absent_or_hidden()
+        self.history_selector_modal_select(history_id)
         self._wait_on(
             lambda driver=None: True if self.current_history_id() == history_id else None,
             f"history {history_id} to become current",
@@ -946,7 +963,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.edit_dataset_attributes.save_button.wait_for_and_click()
 
     def edit_dataset_attribute_fields(self) -> list[FormField]:
-        """On the dataset edit view, return the Attributes tab's visible fields."""
+        """On the dataset edit view, return the General tab's visible fields."""
         edit = self.components.edit_dataset_attributes
         edit.name_input.wait_for_visible()
         return [
@@ -968,6 +985,22 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         return {
             key: [tag.text for tag in edit.permission_roles(permission=field).all()] for key, field in fields.items()
         }
+
+    def edit_dataset_datatype(self, datatype: str):
+        """On the dataset edit view, pick ``datatype`` as New Type on the Datatypes tab and Save."""
+        edit = self.components.edit_dataset_attributes
+        edit.datatypes_tab.wait_for_and_click()
+        self.select_set_value(edit.datatype_dropdown, datatype)
+        edit.datatype_save_button.wait_for_and_click()
+
+    def edit_dataset_convert(self, datatype: str):
+        """On the dataset edit view, pick ``datatype`` as Target datatype on the Datatypes tab and Create Dataset."""
+        edit = self.components.edit_dataset_attributes
+        edit.datatypes_tab.wait_for_and_click()
+        # Options are labelled "csv (using 'Convert tabular to CSV')", so pick by value, not by text.
+        edit.conversion_dropdown.wait_for_and_click()
+        edit.conversion_option(datatype=datatype).wait_for_and_click()
+        edit.convert_button.wait_for_and_click()
 
     def get_history_card(self, card_name):
         card_list = self.components.histories.history_cards.all()
@@ -1438,7 +1471,11 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         if editor.inputs.activity_panel.is_absent:
             editor.inputs.activity_button.wait_for_and_click()
             # occasionally the tooltip on the input will block the collection input click
-            self.clear_tooltips()
+            # Move the pointer to the inputs panel and not to the middle of the canvas:
+            # new steps are inserted around the middle of the canvas at a random offset,
+            # and a step button under the pointer opens a tooltip that never closes.
+            editor.inputs.activity_panel.wait_for_visible()
+            self.clear_tooltips(editor.inputs.activity_panel.selector)
 
         editor.inputs.input(id=item_name).wait_for_and_click()
         self.sleep_for(self.wait_types.UX_RENDER)
@@ -1666,6 +1703,24 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         editor = self.components.workflow_editor
         editor.annotation_input.wait_for_and_clear_and_send_keys(annotation)
 
+    def workflow_editor_set_output_hidden(self, node: EditorNodeReference, output: str, hidden: bool = True) -> None:
+        """Click the eye icon of ``node``'s ``output`` so runs hide (or show) that dataset in the history."""
+        target = self.workflow_editor_node(node)
+        toggle = {True: target.output_hidden_toggle(name=output), False: target.output_visible_toggle(name=output)}
+        if toggle[hidden].is_absent:
+            toggle[not hidden].wait_for_and_click()
+            toggle[hidden].wait_for_present()
+
+    def workflow_editor_set_runtime_value(self, parameter: str, node: EditorNodeReference | None = None) -> None:
+        """Make the open step's tool ``parameter`` *set at runtime* (the caret icon by its name)."""
+        editor = self.components.workflow_editor
+        self.workflow_editor_ensure_tool_form_open(node)
+        caret = editor.collapse_icon(name=parameter)
+        caret.wait_for_visible()
+        if not editor.parameter_field(name=parameter).is_absent:
+            caret.wait_for_and_click()
+            editor.parameter_field(name=parameter).wait_for_absent()
+
     def workflow_editor_ensure_tool_form_open(self, node: EditorNodeReference | None = None):
         # if node is_empty just assume current tool step is open
         editor = self.components.workflow_editor
@@ -1699,9 +1754,34 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Open the run form from the editor's Run activity."""
         return self.components.workflow_editor.tool_bar.run.wait_for_and_click()
 
-    def workflow_editor_click_save(self):
-        self.wait_for_and_click_selector("#workflow-save-button")
-        self.sleep_for(self.wait_types.DATABASE_OPERATION)
+    def workflow_editor_click_save(self) -> None:
+        """Click Save and wait for the save to finish.
+
+        The editor marks the button as loading before the click returns, and until the saved
+        workflow is loaded back. A save the editor reports as failed raises here. A workflow
+        with errors asks for confirmation first, so this returns with that dialog open and
+        nothing saved.
+        """
+        editor = self.components.workflow_editor
+        editor.save_button.wait_for_and_click()
+        editor.save_button_idle.wait_for_present(wait_type=self.wait_types.DATABASE_OPERATION)
+        error_modal = editor.error_modal_open
+        if not error_modal.is_absent:
+            raise AssertionError(f"The workflow editor reported an error on save: {error_modal.wait_for_text()}")
+
+    def workflow_editor_wait_for_changes(self, wait_type: WaitType = WAIT_TYPES.UX_TRANSITION) -> None:
+        """Wait for the editor to have unsaved changes, which is when it enables Save."""
+        save_button = self.components.workflow_editor.save_button
+        save_button.wait_for_visible()
+        self._wait_on(
+            lambda: not save_button.has_class("g-disabled"),
+            "the workflow editor to have changes to save",
+            wait_type=wait_type,
+        )
+
+    def assert_workflow_has_changes_and_save(self) -> None:
+        self.workflow_editor_wait_for_changes()
+        self.workflow_editor_click_save()
 
     def workflow_editor_search_for_workflow(self, name: str):
         editor = self.components.workflow_editor
@@ -1787,9 +1867,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             self.send_enter(elem)
             self.sleep_for(self.wait_types.UX_RENDER)
 
-    def navigate_to_histories_page(self):
+    def navigate_to_histories_activity(self) -> None:
+        """Open the Histories activity from the home page, without waiting for a tab's content."""
         self.home()
         self.components.histories.activity.wait_for_and_click()
+
+    def navigate_to_histories_page(self):
+        self.navigate_to_histories_activity()
         self.components.histories.history_cards.wait_for_present()
 
     def navigate_to_storage_dashboard(self):
@@ -1818,6 +1902,48 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         cleanup.confirm_enabled.wait_for_and_click()
         cleanup.success.wait_for_visible()
 
+    def navigate_to_datasets_list(self):
+        """Open the Datasets list (Activity Bar > Datasets): every dataset of the user."""
+        self.home()
+        self.components.datasets.activity.wait_for_and_click()
+        self.components.datasets.table.wait_for_visible()
+
+    def datasets_list_rows(self) -> list[dict[str, str]]:
+        """The Datasets list's rows as ``name``, ``history`` and ``extension`` texts."""
+        datasets = self.components.datasets
+        return [
+            {
+                "name": datasets.cell(field="name", index=index).wait_for_text(),
+                "history": datasets.history_name(index=index).wait_for_text(),
+                "extension": datasets.cell(field="extension", index=index).wait_for_text(),
+            }
+            for index in range(len(datasets.rows.all()))
+        ]
+
+    def datasets_list_search(self, text: str):
+        """Filter the Datasets list by name."""
+        self.components.datasets.search_input.wait_for_and_clear_and_send_keys(text)
+
+    def datasets_list_select_row(self, index: int):
+        """Tick row ``index`` of the Datasets list for its bulk actions."""
+        datasets = self.components.datasets
+        datasets.row_select(index=index).wait_for_and_click()
+        datasets.selected_row(index=index).wait_for_visible()
+
+    def datasets_list_delete_selected(self):
+        """Delete the Datasets list's selected rows with Delete Selected, confirming the dialog."""
+        self.components.datasets.bulk_delete_button.wait_for_and_click()
+        self.components.confirm_dialog.ok_button.wait_for_and_click()
+
+    def datasets_list_copy_selected_to(self, history_id: str):
+        """Copy the Datasets list's selected rows into ``history_id`` with Copy Selected."""
+        self.components.datasets.bulk_copy_button.wait_for_and_click()
+        self.history_selector_modal_select(history_id)
+
+    def datasets_list_click_history(self, index: int):
+        """Click the history link of row ``index`` of the Datasets list: switch to it and show that dataset."""
+        self.components.datasets.history_name(index=index).wait_for_and_click()
+
     def navigate_to_saved_visualizations(self):
         self.home()
         visualizations = self.components.visualization
@@ -1825,8 +1951,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         visualizations.show_all_button.wait_for_and_click()
 
     def navigate_to_histories_shared_with_me_page(self):
-        self.home()
-        self.components.histories.activity.wait_for_and_click()
+        self.navigate_to_histories_activity()
         self.components.shared_histories.shared_tab.wait_for_and_click()
 
     def navigate_to_manage_information(self):
@@ -1909,10 +2034,20 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def navigate_to_dataset_error(self, hid):
         """Display a dataset and click the error tab."""
         self.display_dataset(hid)
-        error_tab = self.wait_for_selector_clickable(
-            ".nav-item[title='View error information for this dataset'] > a.nav-link"
-        )
-        error_tab.click()
+        self.components.dataset_error.tab.wait_for_and_click()
+
+    def history_panel_item_show_error(self, hid):
+        """Open dataset ``hid``'s error page from its bug icon, expanding the history item if needed."""
+        item = self.history_panel_ensure_showing_item_details(hid)
+        item.error_button.wait_for_and_click()
+        self.components.dataset_error.tool_id.wait_for_visible()
+
+    def submit_email_report(self, message: str) -> str:
+        """Fill the open Issue Report form with ``message``, submit it and return the result's text."""
+        report = self.components.email_report
+        report.message.wait_for_and_send_keys(message)
+        report.submit.wait_for_and_click()
+        return report.result.wait_for_text()
 
     def galaxy_wizard_analyze(self):
         """Click the wizard analyze button and wait for the response."""
@@ -1929,6 +2064,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.home()
         self.components.workflows.activity.wait_for_and_click()
         self.components.workflows.published_tab.wait_for_and_click()
+        self.components.workflows.published_tab_active.wait_for_visible()
 
     def navigate_to_curated_workflows(self):
         self.home()
@@ -1936,8 +2072,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflows.curated_tab.wait_for_and_click()
 
     def navigate_to_published_histories(self):
-        self.home()
-        self.components.histories.activity.wait_for_and_click()
+        self.navigate_to_histories_activity()
         self.components.published_histories.tab.wait_for_and_click()
 
     def navigate_to_tools(self):
@@ -2199,28 +2334,40 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Open the workflow titled ``name`` (else the only one whose title contains it) in the editor."""
         self._workflow_card_action(name, self.navigation.workflows.edit_button)
 
-    def _workflow_card_action(self, name: str, action: Target):
-        """Search the workflow list for ``name``, click ``action`` in its card and return the card."""
-        self.workflow_index_open()
-        self.workflow_index_search_for(name)
+    def workflow_preview_open(self, name: str, tab: Target | None = None):
+        """Open the preview of workflow ``name`` on ``tab`` (default My workflows) and return its container."""
+        self._workflow_card_action(name, self.navigation.workflows.view_button, tab=tab)
+        return self.components.workflows.workflow_preview_container.wait_for_visible()
 
-        def click_action():
+    def _workflow_card_action(self, name: str, action: Target, tab: Target | None = None) -> None:
+        """Search the workflow list (``tab``, default My workflows) and click ``action`` on the card for ``name``."""
+        self._with_workflow_card(name, lambda card: card.find_element(*action.element_locator).click(), tab=tab)
+
+    def _with_workflow_card(self, name: str, use: Callable[[WebElementProtocol], T], tab: Target | None = None) -> T:
+        """Search the workflow list (``tab``, default My workflows) and return ``use`` of the card for ``name``."""
+        self.workflow_index_open()
+        if tab is not None:
+            self.wait_for_and_click(tab)
+        search_term = workflow_search_term(name)
+        self.workflow_index_search_for(search_term)
+
+        def use_card() -> T:
             card = self._wait_on(
                 lambda: self._workflow_card_named(name),
-                f"search results with a workflow titled or uniquely containing [{name}]",
+                f"a workflow titled [{name}], or only one listed and its title containing that, searching [{search_term}]",
                 wait_type=self.wait_types.DATABASE_OPERATION,
             )
-            card.find_element(*action.element_locator).click()
-            return card
+            return use(card)
 
         # Cards stay mounted under a loading overlay while the search reloads them.
-        return retry_call_during_transitions(click_action)
+        return retry_call_during_transitions(use_card)
 
-    def _workflow_card_named(self, name: str):
-        """Card titled exactly ``name``, else the only card, once every listed title contains ``name``.
+    def _workflow_card_named(self, name: str) -> WebElementProtocol | None:
+        """The first card titled exactly ``name``, else the only card listed if its title contains ``name``.
 
-        Until then the list still shows unfiltered workflows (search input is debounced). Like the
-        server's search, containment ignores case.
+        An exact title is taken from the list as it stands: the search is debounced, and the server
+        ignores raw search words under four characters, so the list may not be filtered yet, or ever.
+        Like the server's search, containment ignores case. Only the current page's cards are read.
         """
         cards = self.components.workflows.workflow_card.all()
         title_locator = self.navigation.workflows.workflow_card_title.element_locator
@@ -2230,11 +2377,11 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             if not exception_indicates_stale_element(e):
                 raise
             return None
-        if not titles or any(name.lower() not in title.lower() for title in titles):
-            return None
         if name in titles:
             return cards[titles.index(name)]
-        return cards[0] if len(cards) == 1 else None
+        if len(cards) == 1 and name.lower() in titles[0].lower():
+            return cards[0]
+        return None
 
     def workflow_shared_with_me_open(self):
         self.workflow_index_open()
@@ -2290,13 +2437,19 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def workflow_delete_by_name(self, name: str):
         """Delete the workflow titled ``name`` (else the only one whose title contains it)."""
         workflows = self.navigation.workflows
-        card = self._workflow_card_action(name, workflows.workflow_drop_down)
-        # Every card renders its own (hidden) menu, so the item must come from this card.
-        delete_item = card.find_element(*workflows.delete_button.element_locator)
-        self._wait_on(
-            delete_item.is_displayed, f"delete item of workflow [{name}]", wait_type=self.wait_types.UX_RENDER
-        )
-        delete_item.click()
+
+        def click_delete(card: WebElementProtocol) -> None:
+            # Every card renders its own (hidden) menu, so the item must come from this card.
+            delete_item = card.find_element(*workflows.delete_button.element_locator)
+            # A retry finds the menu already open, and a second click would close it.
+            if not delete_item.is_displayed():
+                card.find_element(*workflows.workflow_drop_down.element_locator).click()
+                self._wait_on(
+                    delete_item.is_displayed, f"delete item of workflow [{name}]", wait_type=self.wait_types.UX_RENDER
+                )
+            delete_item.click()
+
+        self._with_workflow_card(name, click_delete)
         self.components.confirm_dialog.ok_button.wait_for_and_click()
 
     def workflow_bookmark_by_name(self, name: str):
@@ -2318,6 +2471,18 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
     def workflow_share_click(self):
         self.components.workflows.share_button.wait_for_and_click()
+
+    def workflow_card_download_href(self, name: str) -> str:
+        """The absolute URL behind the Download button on the card of workflow ``name``."""
+        download = self.navigation.workflows.download_button.element_locator
+
+        def download_href(card: WebElementProtocol) -> str:
+            href = card.find_element(*download).get_attribute("href")
+            assert href, f"Download button of workflow [{name}] has no href"
+            # Selenium resolves the attribute against the page, Playwright returns it as written.
+            return urljoin(self.current_url, href)
+
+        return self._with_workflow_card(name, download_href)
 
     def workflow_index_view_external_link(self, workflow_index=0):
         self.components.workflows.workflow_drop_down.wait_for_and_click()
@@ -2360,6 +2525,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             raise KeyError(f"Failed to find tag {tag} on workflow with index {workflow_index}")
 
     def workflow_import_submit_url(self, url):
+        """Import a workflow from ``url`` via the import wizard; call from the workflow import page."""
         # Click the "Fetch URL" card to select that import method
         # (auto-navigates to the URL input step)
         self.components.workflows.import_url_link.wait_for_and_click()
@@ -2374,9 +2540,6 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         import_button.click()
         # Wait for workflow list to appear after import completes
         self.components.workflows.workflow_cards.wait_for_visible()
-
-    def workflow_sharing_click_publish(self):
-        self.wait_for_and_click_selector("input[name='make_accessible_and_publish']")
 
     def tagging_add(self, tags, auto_closes=True, parent_selector=""):
         for i, tag in enumerate(tags):
@@ -2419,6 +2582,14 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflow_run.run_workflow_disabled.wait_for_absent()
         self.components.workflow_run.run_workflow.wait_for_and_click()
 
+    def workflow_run_wait_for_ok(self, hid: int, expand: bool = False) -> None:
+        """Wait for a workflow output to be ok in the history panel, optionally expanding it."""
+        timeout = self.wait_length(self.wait_types.JOB_COMPLETION)
+        item = self.content_item_by_attributes(hid=hid, state="ok")
+        item.wait_for_present(timeout=timeout)
+        if expand:
+            item.title.wait_for_and_click()
+
     def workflow_run_ensure_expanded(self):
         workflow_run = self.components.workflow_run
         # Wait for the form to load first - both forms have the run_workflow button
@@ -2450,11 +2621,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         annotation = annotation or self._get_random_name()
         self.workflow_editor_set_annotation(annotation)
         if save_workflow:
-            save_button = self.components.workflow_editor.save_button
-            save_button.wait_for_visible()
-            assert not save_button.has_class("g-disabled")
-            save_button.wait_for_and_click()
-            self.sleep_for(self.wait_types.UX_RENDER)
+            self.assert_workflow_has_changes_and_save()
         return name
 
     def workflow_editor_set_annotation(self, annotation: str):
@@ -2506,6 +2673,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         invocations.activity.wait_for_and_click()
 
     def open_toolbox(self) -> None:
+        """Open the Tools activity panel (tool search and sections), in the analysis view or workflow editor."""
         self.sleep_for(self.wait_types.UX_RENDER)
 
         def click_activity() -> None:
@@ -2944,6 +3112,29 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         copy_modal.copy_button.wait_for_and_click()
         copy_modal._.wait_for_absent_or_hidden()
 
+    def history_panel_archive(self, screenshot_name: str | None = None) -> None:
+        """Archive the current history: History options > Archive History > Archive history."""
+        self.click_history_option(self.components.history_panel.options_archive_history)
+        archive = self.components.histories.archive
+        archive.archive_button.wait_for_visible()
+        self.screenshot_if(screenshot_name)
+        archive.archive_button.wait_for_and_click()
+        archive.archived_alert.wait_for_visible()
+
+    def navigate_to_archived_histories(self) -> None:
+        """Open Histories > Archived Histories."""
+        # not navigate_to_histories_page: that waits for a card, and My Histories may be empty
+        self.navigate_to_histories_activity()
+        self.components.histories.archived_tab.wait_for_and_click()
+        self.components.histories.archived_tab_active.wait_for_visible()
+
+    def histories_unarchive(self, history_id: str) -> None:
+        """Unarchive a history from its card on Histories > Archived Histories, confirming the dialog."""
+        card = self.components.histories.history_card.selector(history_id=history_id)
+        card.unarchive.wait_for_and_click()
+        self.components.confirm_dialog.ok_button.wait_for_and_click()
+        card.wait_for_absent_or_hidden()
+
     def click_history_option_extract_workflow(self):
         self.use_bootstrap_dropdown(option="extract workflow", menu="history options")
 
@@ -2969,6 +3160,62 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Set the workflow name and submit the extraction form."""
         self.extract_workflow_set_name(name)
         self.extract_workflow_submit()
+
+    def extract_workflow_toggle_job(self, job_id: str) -> None:
+        """Toggle the selection checkbox for a specific job card by job_id.
+
+        The card's Bootstrap checkbox input is transparent and its label is empty (zero-size), so
+        neither can take a regular click; click the input via script. Returns once the card
+        shows the new state.
+        """
+        checkbox = self.components.workflow_extract.card_checkbox_by_job_id(job_id=job_id)
+        element = checkbox.wait_for_present()
+        was_selected = element.is_selected()
+        self.execute_script_click(element)
+        self._wait_on(
+            lambda: checkbox.wait_for_present().is_selected() != was_selected,
+            f"extraction card checkbox for job {job_id} to toggle",
+            wait_type=WAIT_TYPES.UX_TRANSITION,
+        )
+
+    def extract_workflow_toggle_output_star(self, job_id: str) -> None:
+        """Star/un-star the first output of the tool card for the given job.
+
+        Raises if the star is disabled, as it is while its card is unchecked, since the click
+        would do nothing. Returns once the star shows the new state.
+        """
+        star_target = self.components.workflow_extract.output_star_for_job(job_id=job_id)
+        star = star_target.wait_for_present()
+        assert not star.get_attribute("disabled"), f"star for job {job_id} is disabled — its card is unchecked"
+        was_active = star_target.has_class("active")
+        self.execute_script_click(star)
+        self._wait_on(
+            lambda: star_target.has_class("active") != was_active,
+            f"output star for job {job_id} to toggle",
+            wait_type=WAIT_TYPES.UX_TRANSITION,
+        )
+
+    def extract_workflow_rename_output(self, job_id: str, new_label: str) -> None:
+        """Click the output label button, type a new label in the modal, and
+        click the modal OK button. Requires the output to already be starred
+        (label button is v-if=output.exposed)."""
+        label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
+        self.execute_script_click(label_button)
+        self.rename_modal_rename("output", new_label)
+
+    def extract_workflow_cancel_rename_output(self, job_id: str) -> None:
+        """Open the rename modal, type some text, and dismiss without
+        confirming. Asserts the modal closes without applying the rename."""
+        label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
+        self.execute_script_click(label_button)
+        self.components.workflow_extract.output_rename_input.wait_for_and_clear_and_send_keys("discarded label")
+        self.components.workflow_extract.output_rename_cancel.wait_for_and_click()
+        self.components.workflow_extract.output_rename_input.wait_for_absent()
+
+    def extract_workflow_rename_input(self, hid: int, new_name: str) -> None:
+        """Rename the workflow input built from dataset ``hid`` via its card's pencil and the rename modal."""
+        self.components.workflow_extract.input_rename_for_hid(hid=hid).wait_for_and_click()
+        self.rename_modal_rename("input", new_name)
 
     def click_history_option(self, option_label_or_component):
         # Open menu
@@ -3229,6 +3476,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
     @edit_details
     def history_panel_add_tags(self, tags):
+        """Add each tag in ``tags`` to the current history."""
         history_panel = self.components.history_panel
         self.tags_add_from_button(history_panel.tag_area_button, history_panel.tag_area_input, tags)
 
@@ -3246,6 +3494,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.send_escape(input_element)
 
     def history_panel_rename(self, new_name):
+        """Rename the current history from the history panel's name editor."""
         editable_text_input_element = self.history_panel_name_input()
         # a simple .clear() doesn't work here since we perform a .blur because of that
         self.aggressive_clear(editable_text_input_element)
@@ -3318,6 +3567,20 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Delete history item ``hid`` with its trash button."""
         self.history_panel_item_component(hid=hid).delete_button.wait_for_and_click()
 
+    def history_panel_item_copy_link(self, hid) -> str:
+        """Click expanded item ``hid``'s Copy Link button; returns the copied download URL."""
+        with self.capture_clipboard() as clipboard:
+            self.history_panel_item_component(hid=hid).copy_link_button.wait_for_and_click()
+            return clipboard.wait_for_text()
+
+    def history_panel_item_show_related(self, hid):
+        """Click expanded item ``hid``'s Show Related Items button; clicking it again clears the filter."""
+        self.history_panel_item_component(hid=hid).highlight_button.wait_for_and_click()
+
+    def history_panel_filter_text(self) -> str:
+        """The history panel's filter text, e.g. ``related:1``."""
+        return self.components.history_panel.search.wait_for_value()
+
     def history_panel_item_undelete(self, hid):
         """Undelete history item ``hid`` with its Undelete button; deleted items must be shown."""
         self.history_panel_item_component(hid=hid).undelete_button.wait_for_and_click()
@@ -3339,6 +3602,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.history_panel.search.wait_for_and_clear_and_send_keys(text)
 
     def open_history_multi_view(self):
+        """Open History Multiview from the history panel's histories menu."""
         self.components.history_panel.histories_operation_menu.wait_for_and_click()
         self.components.history_panel.multi_view_button.wait_for_and_click()
 
@@ -3373,7 +3637,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.edit_dataset_attributes._.wait_for_visible()
 
     def history_panel_collection_edit(self, hid: int):
-        """Open collection ``hid``'s Edit Collection Attributes view (its pencil)."""
+        """Open collection ``hid``'s Edit Collection view (its pencil)."""
         self.history_panel_item_component(hid=hid).edit_button.wait_for_and_click()
         edit = self.components.edit_collection_attributes
         edit.attributes_tab.wait_for_visible()
@@ -3396,11 +3660,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         edit.convert_btn.wait_for_and_click()
 
     def display_dataset(self, hid):
+        """Show dataset ``hid`` in the center panel (the history item's eye icon)."""
         item = self.history_panel_item_component(hid=hid)
         item.display_button.wait_for_and_click()
         self.components.dataset_view._.wait_for_visible()
 
     def show_dataset_details(self, hid):
+        """Open the Details tab for dataset ``hid`` in the center panel."""
         self.display_dataset(hid)
         # Find and click the Details tab
         details_tab_button = self.wait_for_selector_clickable(
@@ -3506,6 +3772,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.history_panel_item_view_dataset_details(hid)
 
     def history_panel_click_item_title(self, hid, **kwds):
+        """Click history item ``hid``'s title to expand or collapse it; ``wait=True`` waits for the toggle."""
         item_component = self.history_panel_item_component(hid=hid)
         details_component = item_component.details
         details_displayed = not details_component.is_absent and details_component.is_displayed
@@ -3635,6 +3902,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             self.logout()
 
     def logout(self):
+        """Log out through the masthead user menu and confirm the API sees no user."""
         self.components.masthead.logged_in_only.wait_for_visible()
         self.components.masthead.user.wait_for_and_click()
         self.components.masthead.logout.wait_for_and_click()
@@ -3732,6 +4000,15 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         See details above for more information about this.
         """
         super().assert_absent_or_hidden_after_transitions(selector_template, **kwds)
+
+    def assert_not_fully_clipped(self, element: WebElementProtocol, what: str) -> None:
+        """Assert ``element`` isn't clipped out of view by an ancestor with ``overflow: hidden`` or ``clip``.
+
+        Selenium already counts an element that ``overflow: hidden`` clips away as not displayed; Playwright
+        counts it as visible.
+        Assumes the element is laid out in normal flow: a positioned element can escape such an ancestor.
+        """
+        assert not is_fully_clipped(self.execute_script, element), f"{what} is clipped out of view"
 
     def assert_tooltip_text(self, element, expected: str | HasText, sleep: int = 0, click_away: bool = True):
         if hasattr(expected, "text"):
@@ -3925,12 +4202,23 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def share_ensure_by_user_available(self, sharing_component):
         sharing_component.share_with_multiselect.wait_for_visible()
 
-    def share_unshare_with_user(self, sharing_component, email):
+    def share_unshare_with_user(self, sharing_component, email: str, api_name: str, item_id: str) -> None:
+        """Unshare an item on its open sharing page and wait until the server has saved it.
+
+        The page drops the user before the change is sent, and leaving the page at once can
+        lose the request, so this waits on the sharing API (``api_name`` is e.g. ``histories``).
+        """
         self.share_ensure_by_user_available(sharing_component)
         unshare_user_button = self.components.histories.sharing.unshare_with_user_button(email=email)
         unshare_user_button.wait_for_and_click()
         self.components.histories.sharing.submit_sharing_with.wait_for_and_click()
         unshare_user_button.wait_for_absent_or_hidden()
+
+        def unshared(*_) -> bool:
+            users_shared_with = self.api_get(f"{api_name}/{item_id}/sharing")["users_shared_with"]
+            return email not in [user["email"] for user in users_shared_with]
+
+        self._wait_on(unshared, f"{api_name} {item_id} to be unshared with {email}")
 
     def share_with_user(
         self,
@@ -4046,8 +4334,8 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         else:
             self.action_chains().move_to_element(element).key_down(Keys.SHIFT).click().key_up(Keys.SHIFT).perform()
 
-    def set_file_input(self, file_input: WebElementProtocol, test_path: str) -> None:
-        """Attach a local file to a file input element, visible or not.
+    def set_file_input(self, file_input: WebElementProtocol, test_path: str | list[str]) -> None:
+        """Attach local files to a file input element, visible or not; a list needs a ``multiple`` input.
 
         Playwright types into an element rather than setting its value, so a file
         input there has to go through set_input_files.
@@ -4056,7 +4344,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             pw_driver = cast("HasPlaywrightDriver", self._driver_impl)
             pw_driver._unwrap_element(file_input).set_input_files(test_path)
         else:
-            file_input.send_keys(test_path)
+            file_input.send_keys(test_path if isinstance(test_path, str) else "\n".join(test_path))
 
     def send_keys_to_page(self, *value: str) -> None:
         """Send keys to the currently focused element / page.

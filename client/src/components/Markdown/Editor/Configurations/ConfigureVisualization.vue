@@ -7,7 +7,10 @@
             :object-name="objectName"
             object-type="history_dataset_id"
             @change="onChange" />
-        <FormElementLabel title="Height" help="Specify the height of the view in pixel.">
+        <FormElementLabel
+            title="Height"
+            label-for="visualization-height"
+            help="Specify the height of the view in pixel.">
             <FormNumber
                 id="visualization-height"
                 :model-value="height"

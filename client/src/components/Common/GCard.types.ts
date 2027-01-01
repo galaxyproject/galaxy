@@ -1,5 +1,6 @@
 import type { SizeProp } from "@fortawesome/fontawesome-svg-core";
 import type { IconDefinition } from "@fortawesome/free-solid-svg-icons";
+import type { BadgeVariant } from "@galaxyproject/galaxy-ui";
 
 import type { BootstrapSize, BootstrapVariant } from "@/components/Common";
 
@@ -74,14 +75,13 @@ export interface TitleIcon {
 }
 
 /** Card badge for displaying status or metadata */
-export interface CardBadge
-    extends BaseCardElement,
-        NavigationProps,
-        Pick<StylingProps, "variant" | "icon" | "class" | "spin"> {
+export interface CardBadge extends BaseCardElement, NavigationProps, Pick<StylingProps, "icon" | "class" | "spin"> {
     /** Accessible name when the label alone does not say what the badge does */
     ariaLabel?: string;
     /** Badge display type */
     type?: CardBadgeType;
+    /** GBadge color scheme */
+    variant?: BadgeVariant;
 }
 
 /** Card indicator for visual status information */

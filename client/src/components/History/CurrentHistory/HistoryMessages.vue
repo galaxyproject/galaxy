@@ -56,7 +56,7 @@ const hasMessages = computed(
             {{ localize("History has been deleted") }}
         </GAlert>
 
-        <GAlert v-if="showArchived" variant="warning">
+        <GAlert v-if="showArchived" variant="warning" data-description="history archived message">
             <FontAwesomeIcon :icon="faArchive" fixed-width />
             {{ localize("History has been archived") }}
         </GAlert>

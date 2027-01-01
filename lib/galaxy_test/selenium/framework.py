@@ -40,20 +40,24 @@ from galaxy.selenium.navigates_galaxy import (
     NavigatesGalaxy,
     retry_during_transitions,
 )
+from galaxy.tool_util.parser.interface import TestCollectionDef
 from galaxy.tool_util.verify import (
     verify,
     verify_job_metadata,
 )
+from galaxy.tool_util.verify._types import ToolTestDescriptionDict
 from galaxy.tool_util.verify.interactor import (
     discovered_output_name,
     prepare_request_params,
+    stage_data_in_history,
+    stage_request_in_history,
+    ToolTestDescription,
 )
 from galaxy.util import (
     asbool,
     classproperty,
     DEFAULT_SOCKET_TIMEOUT,
 )
-from galaxy.util.unittest_utils import skip_if_github_down
 from galaxy.util.unittest_utils.test_http_server import TestHttpServer
 from galaxy.util.wait import TimeoutAssertionError
 from galaxy_test.base import populators
@@ -73,7 +77,6 @@ from galaxy_test.base.env import (
 from galaxy_test.base.populators import (
     Cat1Run,
     load_data_dict,
-    stage_inputs,
 )
 from galaxy_test.base.testcase import FunctionalTestCase
 
@@ -680,14 +683,6 @@ class TestWithSeleniumMixin(GalaxyTestSeleniumContext, UsesApiTestCaseMixin, Use
         return GALAXY_TEST_SELENIUM_ADMIN_USER_EMAIL
 
     @retry_assertion_during_transitions
-    def assert_workflow_has_changes_and_save(self):
-        save_button = self.components.workflow_editor.save_button
-        save_button.wait_for_visible()
-        assert not save_button.has_class("g-disabled")
-        save_button.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_RENDER)
-
-    @retry_assertion_during_transitions
     def assert_modal_has_text(self, expected_text):
         modal_element = self.components.workflow_editor.state_upgrade_modal.wait_for_visible()
         text = modal_element.text
@@ -854,6 +849,21 @@ class UsesHistoryItemAssertions(NavigatesGalaxyMixin):
         assert hid_text == f"{hid}:", hid_text
 
 
+def _flat_state(state: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Flatten nested tool state to the keys of the tool form: ``cond|param`` and ``repeat_0|param``."""
+    flat: dict[str, Any] = {}
+    for key, value in state.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict) and "src" not in value:
+            flat.update(_flat_state(value, f"{name}|"))
+        elif isinstance(value, list) and value and all(isinstance(v, dict) and "src" not in v for v in value):
+            for index, instance in enumerate(value):
+                flat.update(_flat_state(instance, f"{name}_{index}|"))
+        else:
+            flat[name] = value
+    return flat
+
+
 class RunsToolTests(NavigatesGalaxyMixin):
     """Mixin that drives tool execution through the browser form using tool test definitions."""
 
@@ -876,70 +886,43 @@ class RunsToolTests(NavigatesGalaxyMixin):
     # -- Data staging --
 
     def _stage_test_data(
-        self, test_def: dict, history_id: str, galaxy_interactor
+        self, test_def: ToolTestDescriptionDict, history_id: str, galaxy_interactor
     ) -> tuple[dict[str, int], set[str], dict[str, int]]:
-        """Stage test data files and collections using stage_inputs().
+        """Stage the test's datasets and collections the way the tool test interactor does.
 
         Returns (hid_map, required_filenames, collection_hid_map) where:
-        - hid_map maps filenames to HIDs for scalar data params
+        - hid_map maps filenames to HIDs for data params
         - required_filenames is the set of filenames from required_files
-        - collection_hid_map maps param keys to collection HIDs
+        - collection_hid_map maps flat param keys (``cond|param``, ``repeat_0|param``) to collection HIDs
         """
-        required_files = test_def.get("required_files", [])
-        inputs = test_def.get("inputs", {})
-        required_filenames = {f[0] for f in required_files}
+        required_filenames = {f[0] for f in test_def.get("required_files", [])}
+        test = ToolTestDescription(test_def)
+        if test.request is None:
+            # The form is filled from the test's inputs, which a test without a request still has.
+            stage_data_in_history(
+                galaxy_interactor, test.tool_id, test.test_data(), history_id, tool_version=test.tool_version
+            )
+            collection_ids = {
+                key: galaxy_interactor._create_collection(history_id, value)
+                for key, value in test.inputs.items()
+                if isinstance(value, TestCollectionDef)
+            }
+        else:
+            staged_request = stage_request_in_history(galaxy_interactor, test, history_id)
+            collection_ids = {
+                key: value["id"]
+                for key, value in _flat_state(staged_request).items()
+                if isinstance(value, dict) and value.get("src") == "hdca"
+            }
 
-        file_meta: dict[str, dict] = {}
-        for entry in required_files:
-            fname = entry[0]
-            if len(entry) > 1 and isinstance(entry[1], dict):
-                file_meta[fname] = entry[1]
-
-        job: dict = {}
-        filename_by_key: dict[str, str] = {}
-        collection_keys: set[str] = set()
-
-        for key, value in inputs.items():
-            raw = value[0] if isinstance(value, list) and len(value) == 1 else value
-            if isinstance(raw, dict) and raw.get("model_class") == "TestCollectionDef":
-                job[key] = self._convert_collection_def(raw, file_meta)
-                collection_keys.add(key)
-            elif isinstance(raw, str) and raw in required_filenames:
-                file_entry: dict = {"class": "File", "path": raw}
-                ftype = file_meta.get(raw, {}).get("ftype")
-                if ftype:
-                    file_entry["filetype"] = ftype
-                job[key] = file_entry
-                filename_by_key[key] = raw
-
-        if not job:
-            return {}, required_filenames, {}
-
-        staged_job, datasets = stage_inputs(
-            galaxy_interactor,
-            history_id,
-            job,
-            use_path_paste=False,
-            tool_or_workflow="tool",
-        )
-
-        dataset_id_to_hid = {ds["id"]: ds["hid"] for ds in datasets}
+        contents = self.api_get(f"histories/{history_id}/contents")
+        hids = {(item["history_content_type"], item["id"]): item["hid"] for item in contents}
         hid_map: dict[str, int] = {}
-        for key, ref in staged_job.items():
-            if key in collection_keys:
-                continue
-            filename = filename_by_key.get(key)
-            if filename and ref.get("id") in dataset_id_to_hid:
-                hid_map[filename] = dataset_id_to_hid[ref["id"]]
-
-        collection_hid_map: dict[str, int] = {}
-        if collection_keys:
-            contents = self.api_get(f"histories/{history_id}/contents?type=dataset_collection")
-            collection_id_to_hid = {item["id"]: item["hid"] for item in contents}
-            for key in collection_keys:
-                ref = staged_job.get(key, {})
-                if ref.get("id") in collection_id_to_hid:
-                    collection_hid_map[key] = collection_id_to_hid[ref["id"]]
+        for filename in required_filenames:
+            reference = galaxy_interactor.uploads.get(filename)
+            if reference is not None:
+                hid_map[filename] = hids[("dataset", reference["id"])]
+        collection_hid_map = {key: hids[("dataset_collection", id_)] for key, id_ in collection_ids.items()}
 
         for hid in hid_map.values():
             self.history_panel_wait_for_hid_ok(hid)
@@ -947,36 +930,6 @@ class RunsToolTests(NavigatesGalaxyMixin):
             self.history_panel_wait_for_hid_ok(hid)
 
         return hid_map, required_filenames, collection_hid_map
-
-    @staticmethod
-    def _convert_collection_def(coll_def: dict, file_meta: dict | None = None) -> dict:
-        """Convert a TestCollectionDef dict to a CWL-like collection job entry."""
-        file_meta = file_meta or {}
-        elements = []
-        for elem in coll_def["elements"]:
-            inner = elem["element_definition"]
-            if inner.get("model_class") == "TestCollectionDef":
-                converted = RunsToolTests._convert_collection_def(inner, file_meta)
-                converted["identifier"] = elem["element_identifier"]
-                elements.append(converted)
-            else:
-                file_entry: dict = {
-                    "identifier": elem["element_identifier"],
-                    "class": "File",
-                    "path": inner["value"],
-                }
-                ftype = file_meta.get(inner["value"], {}).get("ftype")
-                if ftype:
-                    file_entry["filetype"] = ftype
-                elements.append(file_entry)
-        result: dict = {
-            "class": "Collection",
-            "collection_type": coll_def["collection_type"],
-            "elements": elements,
-        }
-        if coll_def.get("name"):
-            result["name"] = coll_def["name"]
-        return result
 
     # -- Form filling --
 
@@ -1227,7 +1180,6 @@ class UsesWorkflowAssertions(NavigatesGalaxyMixin):
             )
         return self._example_workflow_url
 
-    @skip_if_github_down
     def _workflow_import_from_url(self, url: str | None = None):
         self.workflow_index_click_import()
         self.workflow_import_submit_url(url or self.example_workflow_url)
@@ -1325,13 +1277,6 @@ class RunsWorkflows(GalaxyTestSeleniumContext):
         self.sleep_for(self.wait_types.UX_TRANSITION)
         return history_id
 
-    def workflow_run_wait_for_ok(self, hid: int, expand=False):
-        timeout = self.wait_length(self.wait_types.JOB_COMPLETION)
-        item = self.content_item_by_attributes(hid=hid, state="ok")
-        item.wait_for_present(timeout=timeout)
-        if expand:
-            item.title.wait_for_and_click()
-
 
 class ExtractsWorkflows(GalaxyTestSeleniumContext):
     """Shared history setup + extraction-form UI drivers.
@@ -1376,12 +1321,6 @@ class ExtractsWorkflows(GalaxyTestSeleniumContext):
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
         return run["implicit_collections"][0]["id"]
 
-    def extract_workflow_toggle_job(self, job_id: str):
-        """Toggle the selection checkbox for a specific job card by job_id."""
-        checkbox = self.components.workflow_extract.card_checkbox_by_job_id(job_id=job_id)
-        element = checkbox.wait_for_present()
-        self.execute_script_click(element)
-
     def find_workflow_by_name(self, name: str) -> str:
         """Find workflow ID by name via API. Returns most recently created if multiple match."""
         response = self.workflow_populator._get("workflows")
@@ -1417,37 +1356,6 @@ class ExtractsWorkflows(GalaxyTestSeleniumContext):
         """Get job IDs from all tool-step cards."""
         cards = self.components.workflow_extract.tool_card_with_job_id.all()
         return [card.get_attribute("data-job-id") for card in cards]
-
-    def extract_workflow_toggle_output_star(self, job_id: str):
-        """Star/un-star the first output of the tool card for the given job.
-        The star button in WorkflowExtractionCard.vue is disabled while
-        `!props.job.checked` — a regression that defaults cards to
-        unchecked turns the click into a silent no-op, so the test surfaces
-        the bug directly rather than via a downstream timeout."""
-        star = self.components.workflow_extract.output_star_for_job(job_id=job_id).wait_for_present()
-        assert not star.get_attribute("disabled"), f"star for job {job_id} is disabled — its card is unchecked"
-        self.execute_script_click(star)
-        self.sleep_for(self.wait_types.UX_RENDER)
-
-    def extract_workflow_rename_output(self, job_id: str, new_label: str):
-        """Click the output label button, type a new label in the modal, and
-        click the modal OK button. Requires the output to already be starred
-        (label button is v-if=output.exposed)."""
-        label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
-        self.execute_script_click(label_button)
-        self.components.workflow_extract.output_rename_input.wait_for_and_clear_and_send_keys(new_label)
-        self.components.workflow_extract.output_rename_confirm.wait_for_and_click()
-        # Modal closes asynchronously after the rename callback resolves.
-        self.components.workflow_extract.output_rename_input.wait_for_absent()
-
-    def extract_workflow_cancel_rename_output(self, job_id: str):
-        """Open the rename modal, type some text, and dismiss without
-        confirming. Asserts the modal closes without applying the rename."""
-        label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
-        self.execute_script_click(label_button)
-        self.components.workflow_extract.output_rename_input.wait_for_and_clear_and_send_keys("discarded label")
-        self.components.workflow_extract.output_rename_cancel.wait_for_and_click()
-        self.components.workflow_extract.output_rename_input.wait_for_absent()
 
     def count_active_output_stars(self) -> int:
         return len(self.components.workflow_extract.all_active_output_stars.all())

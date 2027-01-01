@@ -5,6 +5,7 @@ import { computed } from "vue";
 
 import type { CardBadge } from "@/components/Common/GCard.types";
 import { useHistoryStore } from "@/stores/historyStore";
+import localize from "@/utils/localization";
 
 import type { BatchWithProgressAndUploads } from "./uploadProgressUi";
 import { getBatchDisplayInfo, getBatchProgressSummary, getBatchProgressUi } from "./uploadProgressUi";
@@ -135,12 +136,15 @@ function onDismiss(event: Event) {
                         :class="ui.barClass"
                         :style="{ width: `${batch.progress}%` }"
                         role="progressbar"
+                        :aria-label="`${localize('Upload progress of')} ${batch.name}`"
                         :aria-valuenow="batch.progress"
                         aria-valuemin="0"
                         aria-valuemax="100" />
                 </div>
 
-                <div v-if="expanded" class="batch-uploads mt-2 pl-3">
+                <!-- Clicks on the files are not clicks on the batch, which would collapse it -->
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
+                <div v-if="expanded" class="batch-uploads mt-2 pl-3" @click.stop>
                     <UploadFileRow v-for="file in batch.uploads" :key="file.id || file.name" :file="file" nested />
                 </div>
             </template>
@@ -162,6 +166,7 @@ function onDismiss(event: Event) {
 
 .batch-uploads {
     border-left: 2px solid $border-color;
+    cursor: auto;
 }
 
 .batch-error {

@@ -155,6 +155,80 @@ def test_import_export_history_allow_discarded_data():
     assert imported_job.output_datasets[0].dataset == datasets[1]
 
 
+def _export_history_with_an_unreadable_output(export_directory):
+    app = _mock_app()
+    u, h, d1, d2, j = _setup_simple_cat_job(app)
+    d1.name = "readable.bed"
+    d2.name = "unreadable.bed"
+    d2.peek = "UNREADABLE PEEK"
+    d2.info = "UNREADABLE INFO"
+    d2.blurb = "UNREADABLE BLURB"
+    app.commit()
+
+    with store.DirectoryModelExportStore(
+        export_directory, app=app, export_files="copy", can_access_dataset=lambda instance: instance != d2
+    ) as export_store:
+        export_store.export_history(h)
+    return app, u
+
+
+def test_export_history_leaves_out_what_the_requester_cannot_access(tmp_path):
+    _export_history_with_an_unreadable_output(tmp_path)
+
+    exported = "\n".join(path.read_text(errors="replace") for path in tmp_path.rglob("*") if path.is_file())
+    with open(TEST_PATH_1) as readable, open(TEST_PATH_2) as unreadable:
+        assert readable.readline() in exported
+        assert unreadable.readline() not in exported
+    assert "UNREADABLE" not in exported
+    # Its only output is unreadable, so the job is left out.
+    assert json.loads((tmp_path / store.ATTRS_FILENAME_JOBS).read_text()) == []
+    datasets = json.loads((tmp_path / store.ATTRS_FILENAME_DATASETS).read_text())
+    provenance = json.loads((tmp_path / f"{store.ATTRS_FILENAME_DATASETS}.provenance").read_text())
+    assert [d["name"] for d in datasets] == ["readable.bed"]
+    assert [d["name"] for d in provenance] == ["unreadable.bed"]
+
+
+def test_export_leaves_out_a_job_whose_output_collection_has_an_unreadable_element(tmp_path):
+    app = _mock_app()
+    u = model.User(email="collection@example.com", password="password")
+    h = model.History(name="Test History", user=u)
+    d1, d2 = _create_datasets(app.model.context, h, 2)
+    c1 = model.DatasetCollection(collection_type="list", populated=True)
+    hc1 = model.HistoryDatasetCollectionAssociation(history=h, hid=3, collection=c1, name="split")
+    dce1 = model.DatasetCollectionElement(collection=c1, element=d1, element_identifier="part1", element_index=0)
+    dce2 = model.DatasetCollectionElement(collection=c1, element=d2, element_identifier="part2", element_index=1)
+    j = model.Job()
+    j.user = u
+    j.tool_id = "split"
+    j.state = "ok"
+    j.add_output_dataset_collection("output", hc1)
+    app.add_and_commit(h, d1, d2, c1, hc1, dce1, dce2, j)
+    app.object_store.update_from_file(d1, file_name=TEST_PATH_1, create=True)
+    app.object_store.update_from_file(d2, file_name=TEST_PATH_2, create=True)
+
+    with store.DirectoryModelExportStore(
+        tmp_path, app=app, export_files="copy", can_access_dataset=lambda instance: instance != d2
+    ) as export_store:
+        export_store.export_collection(hc1)
+
+    assert json.loads((tmp_path / store.ATTRS_FILENAME_JOBS).read_text()) == []
+
+
+def test_export_without_unreadable_content_imports_it_as_discarded(tmp_path):
+    app, u = _export_history_with_an_unreadable_output(tmp_path)
+    import_history = model.History(name="Test History for Import", user=u)
+    app.add_and_commit(import_history)
+
+    import_options = store.ImportOptions(discarded_data=store.ImportDiscardedDataType.ALLOW)
+    _perform_import_from_directory(tmp_path, app, u, import_history, import_options=import_options)
+
+    readable, unreadable = import_history.datasets
+    assert readable.state == model.Dataset.states.OK
+    assert unreadable.name == "unreadable.bed"
+    assert unreadable.state == model.Dataset.states.DISCARDED
+    assert unreadable.peek is None
+
+
 def setup_history_with_implicit_conversion():
     app = _mock_app()
 
@@ -928,6 +1002,33 @@ def test_export_invocation_to_ro_crate(tmp_path):
         export_store.export_workflow_invocation(workflow_invocation)
     validate_invocation_crate_directory(tmp_path)
     validate_based_on(open_ro_crate(tmp_path))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_ro_crate_main_entity_is_the_exported_workflow(tmp_path, monkeypatch, reverse):
+    # The order of a directory listing is arbitrary, the main workflow must not depend on it.
+    app = _mock_app()
+    workflow_invocation = _setup_invocation(app)
+    subworkflow = _workflow_from_steps(workflow_invocation.user, [])
+    subworkflow.name = "Test Subworkflow"
+    subworkflow_step = model.WorkflowStep()
+    subworkflow_step.order_index = 2
+    subworkflow_step.type = "subworkflow"
+    subworkflow_step.subworkflow = subworkflow
+    workflow_invocation.workflow.steps.append(subworkflow_step)
+    subworkflow_invocation = workflow_invocation.create_subworkflow_invocation_for_step(subworkflow_step)
+    app.add_and_commit(subworkflow, subworkflow_step, subworkflow_invocation)
+
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path: sorted(listdir(path), reverse=reverse))
+    with store.ROCrateModelExportStore(tmp_path, app=app) as export_store:
+        export_store.export_workflow_invocation(workflow_invocation)
+
+    assert len(list((tmp_path / "workflows").glob("*.gxwf.yml"))) == 2
+    workflow_key = app.security.encode_id(workflow_invocation.workflow.id, kind="model_export")
+    main_entity = open_ro_crate(tmp_path).mainEntity
+    assert main_entity.id == f"workflows/{workflow_key}.gxwf.yml"
+    assert main_entity["subjectOf"].id == f"workflows/{workflow_key}.abstract.cwl"
 
 
 def test_export_simple_invocation_to_ro_crate(tmp_path):

@@ -2,7 +2,6 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 PASTED_CONTENT = "this is pasted"
 CURRENT_HID = 1
@@ -10,7 +9,7 @@ RELATED_HID = 2
 UNRELATED_HID = 3
 
 
-class TestHistoryRelatedFilter(SeleniumTestCase, UsesUploadActivity):
+class TestHistoryRelatedFilter(SeleniumTestCase):
     @selenium_test
     def test_history_related_filter(self):
         self.register()
@@ -27,9 +26,16 @@ class TestHistoryRelatedFilter(SeleniumTestCase, UsesUploadActivity):
 
         # test related filter on current item using button: only current and related items show
         current_hda = self.history_panel_click_item_title(CURRENT_HID, wait=True)
-        current_hda.highlight_button.wait_for_and_click()
+        self.history_panel_item_show_related(CURRENT_HID)
         unrelated_hda = self.history_panel_item_component(hid=UNRELATED_HID)
         unrelated_hda.assert_absent_or_hidden()
+
+        # clicking the button again clears the filter
+        self.history_panel_item_show_related(CURRENT_HID)
+        unrelated_hda.wait_for_visible()
+        assert self.history_panel_filter_text() == ""
+        self.history_panel_item_show_related(CURRENT_HID)
+        unrelated_hda.wait_for_absent_or_hidden()
 
         # test related filter on unrelated item using filterText: only unrelated item shows
         filter_element = self.components.history_panel.search.wait_for_and_click()
@@ -53,7 +59,7 @@ class TestHistoryRelatedFilter(SeleniumTestCase, UsesUploadActivity):
         self.components.history_view.switch_to_history.wait_for_and_click()
         self.history_panel_wait_for_hid_ok(UNRELATED_HID)
 
-        current_hda = self.history_panel_click_item_title(CURRENT_HID, wait=True)
-        current_hda.highlight_button.wait_for_and_click()
+        self.history_panel_click_item_title(CURRENT_HID, wait=True)
+        self.history_panel_item_show_related(CURRENT_HID)
         self.history_panel_item_component(hid=UNRELATED_HID).wait_for_absent_or_hidden()
         self.history_panel_item_component(hid=RELATED_HID).wait_for_visible()

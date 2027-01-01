@@ -56,6 +56,14 @@ describe("FormNumber", () => {
         await assertRange(props, false);
     });
 
+    it("names the slider, which the field's label doesn't reach", async () => {
+        const wrapper = await mountFormNumber({ id: "cutoff", modelValue: 5, type: "integer", min: 0, max: 10 });
+        const slider = await getInputRange(wrapper);
+        expect(slider.attributes("aria-label")).toBe("Slider");
+        expect(slider.attributes("id")).not.toBe("cutoff");
+        wrapper.unmount();
+    });
+
     it("shows an alert when the entered value is outside the defined min/max range", async () => {
         const checkOutOfRangeAlert = async (number) => {
             const props = { modelValue: 50, type: "float", min: 10, max: 100 };

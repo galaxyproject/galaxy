@@ -266,7 +266,7 @@ class TestToolsUpload(ApiTestCase):
                 "hashes": [{"hash_function": "SHA-1", "hash_value": "f030155d3459c233efd37e13bc1061c1dc744ebf"}],
             }
         }
-        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
         # By default this appends the newline.
@@ -277,7 +277,7 @@ class TestToolsUpload(ApiTestCase):
     def test_stage_object(self, history_id: str) -> None:
         job = {"input1": "randomstr"}
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -285,7 +285,7 @@ class TestToolsUpload(ApiTestCase):
 
     def test_stage_object_fetch(self, history_id: str) -> None:
         job = {"input1": "randomstr"}
-        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
         assert content == '"randomstr"'
@@ -300,7 +300,7 @@ class TestToolsUpload(ApiTestCase):
             }
         }
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -320,7 +320,7 @@ class TestToolsUpload(ApiTestCase):
             }
         }
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -337,7 +337,7 @@ class TestToolsUpload(ApiTestCase):
             }
         }
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -507,7 +507,7 @@ class TestToolsUpload(ApiTestCase):
                 ],
             }
         }
-        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
 
     @skip_without_datatype("velvet")
@@ -523,7 +523,7 @@ class TestToolsUpload(ApiTestCase):
                 ],
             }
         }
-        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
 
     @skip_without_datatype("velvet")
@@ -539,7 +539,7 @@ class TestToolsUpload(ApiTestCase):
                 ],
             }
         }
-        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False)
+        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False, by_shape=True)
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
 
     @skip_without_datatype("velvet")
@@ -1174,6 +1174,29 @@ class TestToolsUpload(ApiTestCase):
                 history_id, dataset=new_dataset, assert_ok=False
             )
             assert dataset_details["state"] == "error"
+
+    def test_upload_and_validate_hash_key_invalid(self):
+        # Besides a hashes list, an item can carry its hash as an MD5 or SHA-* key.
+        for hash_key in ["SHA-1", "SHA-256"]:
+            with self.dataset_populator.test_history() as history_id:
+                details = self._fetch_1_2_3_with(history_id, {hash_key: "invalidhash"})
+                assert details["state"] == "error", (hash_key, details["state"])
+
+    def test_upload_hash_key_recorded(self):
+        sha1 = "65e9d53484d28eef5447bc06fe2d754d1090975a"
+        with self.dataset_populator.test_history() as history_id:
+            details = self._fetch_1_2_3_with(history_id, {"SHA-1": sha1})
+            assert details["state"] == "ok", details["state"]
+            hashes = {(h["hash_function"], h["hash_value"]) for h in details["hashes"]}
+            assert ("SHA-1", sha1) in hashes, details["hashes"]
+
+    def _fetch_1_2_3_with(self, history_id, hash_fields):
+        item = {"src": "url", "url": URI_FOR_1_2_3, **hash_fields}
+        payload = {"history_id": history_id, "targets": [{"destination": {"type": "hdas"}, "items": [item]}]}
+        fetch_response = self.dataset_populator.fetch(payload, assert_ok=True, wait=False)
+        new_dataset = fetch_response.json()["outputs"][0]
+        self.dataset_populator.wait_for_history(history_id, assert_ok=False)
+        return self.dataset_populator.get_history_dataset_details(history_id, dataset=new_dataset, assert_ok=False)
 
     def _velvet_upload(self, history_id, extra_inputs):
         payload = self.dataset_populator.upload_payload(

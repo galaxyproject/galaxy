@@ -3140,10 +3140,11 @@ export interface paths {
          * Return job state summary info for jobs, implicit groups jobs for collections or workflow invocations.
          * @description Return job state summary info for jobs, implicit groups jobs for collections or workflow invocations.
          *
-         *     **Warning**: We allow anyone to fetch job state information about any object they
-         *     can guess an encoded ID for - it isn't considered protected data. This keeps
-         *     polling IDs as part of state calculation for large histories and collections as
-         *     efficient as possible.
+         *     **Warning**: We allow anyone to fetch job state information about any job or
+         *     implicit collection jobs object they can guess an encoded ID for - it isn't
+         *     considered protected data. This keeps polling IDs as part of state calculation
+         *     for large histories and collections as efficient as possible. The caller must
+         *     be able to access each workflow invocation.
          */
         get: operations["index_jobs_summary_api_histories__history_id__jobs_summary_get"];
         put?: never;
@@ -3524,10 +3525,9 @@ export interface paths {
         };
         /**
          * Get job state summary info aggregated across all current jobs of the workflow invocation.
-         * @description Warning: We allow anyone to fetch job state information about any object they
-         *     can guess an encoded ID for - it isn't considered protected data. This keeps
-         *     polling IDs as part of state calculation for large histories and collections as
-         *     efficient as possible.
+         * @description Return a summary of the job states across all current jobs of the invocation.
+         *
+         *     The caller must be able to access the invocation.
          */
         get: operations["invocation_jobs_summary_api_invocations__invocation_id__jobs_summary_get"];
         put?: never;
@@ -3661,10 +3661,9 @@ export interface paths {
         };
         /**
          * Get job state summary info aggregated per step of the workflow invocation.
-         * @description Warning: We allow anyone to fetch job state information about any object they
-         *     can guess an encoded ID for - it isn't considered protected data. This keeps
-         *     polling IDs as part of state calculation for large histories and collections as
-         *     efficient as possible.
+         * @description Return a summary of the job states for each step of the invocation.
+         *
+         *     The caller must be able to access the invocation.
          */
         get: operations["invocation_step_jobs_summary_api_invocations__invocation_id__step_jobs_summary_get"];
         put?: never;
@@ -5904,6 +5903,26 @@ export interface paths {
          * @description **Warning**: This API is unstable and may change without notice.
          */
         post: operations["tools__outputs_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/{tool_id}/help_image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an image referenced by a tool's help
+         * @description Return an image shipped with a tool that its help references by a relative path.
+         */
+        get: operations["get_help_image_api_tools__tool_id__help_image_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -45468,6 +45487,12 @@ export interface operations {
                 include_nested_invocations?: boolean;
                 /** @description Return only invocations matching every term. `workflow:<name>` and `history:<name>` match the name of the invocation's workflow or history, as a substring or, when the name is quoted, exactly. Text without a key matches the workflow name. `workflow_id:<id>` and `history_id:<id>` can repeat, and match any of the given ids. At most 10 keyed or quoted terms are used. */
                 search?: string | null;
+                /** @description Return only invocations created on or after this date or time (e.g. '2014-01-01'). A date without a time means 00:00 UTC on that day. */
+                date_range_min?: string | null;
+                /** @description Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). A date without a time means 00:00 UTC on that day, so the rest of that day is left out. */
+                date_range_max?: string | null;
+                /** @description Return only invocations in one of these states. Repeat the parameter for several states. With `include_terminal=false`, only the non-terminal states given here can match. */
+                state?: components["schemas"]["InvocationState"][] | null;
             };
             header?: {
                 /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
@@ -53033,6 +53058,68 @@ export interface operations {
             };
         };
     };
+    get_help_image_api_tools__tool_id__help_image_get: {
+        parameters: {
+            query: {
+                /** @description Path relative to the tool's directory. A path outside `static/images/` is looked up there first. */
+                path: string;
+                /** @description The tool version. */
+                tool_version?: string | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description The image has not been modified since the last request */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The tool or the image wasn't found, or the file isn't a servable image */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
     get_icon_api_tools__tool_id__icon_get: {
         parameters: {
             query?: never;
@@ -57282,6 +57369,12 @@ export interface operations {
                 view?: string | null;
                 /** @description Include details for individual invocation steps and populate a steps attribute in the resulting dictionary. */
                 step_details?: boolean;
+                /** @description Return only invocations created on or after this date or time (e.g. '2014-01-01'). A date without a time means 00:00 UTC on that day. */
+                date_range_min?: string | null;
+                /** @description Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). A date without a time means 00:00 UTC on that day, so the rest of that day is left out. */
+                date_range_max?: string | null;
+                /** @description Return only invocations in one of these states. Repeat the parameter for several states. With `include_terminal=false`, only the non-terminal states given here can match. */
+                state?: components["schemas"]["InvocationState"][] | null;
             };
             header?: {
                 /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
@@ -58432,6 +58525,12 @@ export interface operations {
                 view?: string | null;
                 /** @description Include details for individual invocation steps and populate a steps attribute in the resulting dictionary. */
                 step_details?: boolean;
+                /** @description Return only invocations created on or after this date or time (e.g. '2014-01-01'). A date without a time means 00:00 UTC on that day. */
+                date_range_min?: string | null;
+                /** @description Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). A date without a time means 00:00 UTC on that day, so the rest of that day is left out. */
+                date_range_max?: string | null;
+                /** @description Return only invocations in one of these states. Repeat the parameter for several states. With `include_terminal=false`, only the non-terminal states given here can match. */
+                state?: components["schemas"]["InvocationState"][] | null;
             };
             header?: {
                 /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */

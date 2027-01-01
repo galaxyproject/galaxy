@@ -141,6 +141,8 @@ const columnDefs = computed(() => {
             field: "datasets",
             editable: false,
             cellRenderer: "PairedDatasetCellComponent",
+            // The renderer shows the whole object, so skip type inference, which asks for a text formatter
+            cellDataType: false,
             rowDrag: true,
         };
     } else {
@@ -758,7 +760,7 @@ function onPair(firstId: string, secondId: string, pairBy: PairBy) {
 }
 
 function _refresh() {
-    gridApi.value?.setRowData(rowData.value);
+    gridApi.value?.setGridOption("rowData", rowData.value);
 }
 
 function onUnpair(pair: GenericPair<HistoryItemSummary>) {
@@ -857,10 +859,18 @@ function dismissUnmatchedDatasets() {
     _refresh();
 }
 
+// The row id is built from the forward dataset, so a swapped pair gets a new row rather than a
+// change in place. The new id and `datasets` value are also what make AG Grid redraw the row.
 function onSwap(pair: GenericPair<HistoryItemSummary>) {
-    const newForward = pair.reverse;
-    pair.reverse = pair.forward;
-    pair.forward = newForward;
+    const rowId = pairedRowId(pair.forward.id);
+    const index = rowData.value.findIndex((row) => row.id == rowId);
+    const row = rowData.value[index];
+    if (!row) {
+        return;
+    }
+    const swapped = { ...pair, forward: pair.reverse, reverse: pair.forward };
+    rowData.value.splice(index, 1, { ...row, datasets: swapped, id: pairedRowId(swapped.forward.id) });
+    _refresh();
 }
 
 function goToAutoPairing() {

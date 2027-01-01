@@ -2,20 +2,22 @@
 import { faBars, faCog, faDatabase, faExchangeAlt, faRedo, faSave, faUser } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import type { AxiosError } from "axios";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import { fetchDatasetAttributes } from "@/api/datasets";
 import { setAttributes } from "@/components/DatasetInformation/services";
+import { refreshHistoryItem } from "@/components/History/model/refreshItem";
+import { useDatasetStore } from "@/stores/datasetStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
 
-import Heading from "../Common/Heading.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GTab from "@/components/BaseComponents/GTab.vue";
 import GTabs from "@/components/BaseComponents/GTabs.vue";
 import FormDisplay from "@/components/Form/FormDisplay.vue";
+import VisibilityInput from "@/components/History/Content/VisibilityInput.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
 interface Props {
@@ -24,8 +26,13 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const datasetStore = useDatasetStore();
 const historyStore = useHistoryStore();
 
+const dataset = computed(() => datasetStore.getDataset(props.datasetId));
+
+/** Set only while the user has an unsaved choice. */
+const visible = ref<boolean>();
 const loading = ref(false);
 const loadingFailed = ref(false);
 const messageText = ref<string>();
@@ -55,15 +62,25 @@ function onError(message: string) {
 }
 
 async function submit(key: string, operation: string) {
+    const savesVisibility = operation === "attributes";
+    const changes = savesVisibility ? { visible: visible.value } : {};
     try {
-        const response = await setAttributes(props.datasetId, formData.value[key], operation);
+        const response = await setAttributes(props.datasetId, { ...formData.value[key], ...changes }, operation);
 
         messageText.value = response.message;
         messageVariant.value = response.status;
 
-        historyStore.loadCurrentHistory();
+        if (savesVisibility && dataset.value) {
+            refreshHistoryItem(dataset.value, changes);
+            // The switch may have been used again while saving
+            if (visible.value === changes.visible) {
+                visible.value = undefined;
+            }
+        } else {
+            historyStore.loadCurrentHistory();
+        }
     } catch (e) {
-        onError(errorMessageAsString(e, "Unable to save dataset attributes."));
+        onError(errorMessageAsString(e, "Unable to save changes to this dataset."));
     }
 }
 
@@ -74,7 +91,7 @@ async function fetchForms() {
     } catch (e) {
         const error = e as AxiosError<{ err_msg?: string }>;
 
-        onError(error.response?.data?.err_msg || "Unable to fetch available dataset attributes.");
+        onError(error.response?.data?.err_msg || "Unable to load the edit options for this dataset.");
         return false;
     }
 }
@@ -91,30 +108,28 @@ onMounted(async () => {
 </script>
 
 <template>
-    <div class="dataset-attributes" aria-labelledby="dataset-attributes-heading">
-        <Heading id="dataset-attributes-heading" h1 separator inline size="md">
-            {{ localize("Edit Dataset Attributes") }}
-        </Heading>
-
+    <div class="dataset-attributes p-1">
         <GAlert v-if="messageText" class="dataset-attributes-alert" :variant="messageVariant" show>
             {{ localize(messageText) }}
         </GAlert>
 
         <GAlert v-if="loading" variant="info" show>
-            <LoadingSpan message="Loading dataset attributes..." />
+            <LoadingSpan message="Loading edit options..." />
         </GAlert>
         <div v-else-if="!loadingFailed" class="mt-3">
             <GTabs>
                 <GTab v-if="!datasetAttributes['attribute_disable']">
                     <template v-slot:title>
                         <FontAwesomeIcon :icon="faBars" class="mr-1" />
-                        {{ localize("Attributes") }}
+                        {{ localize("General") }}
                     </template>
 
                     <FormDisplay
                         v-if="datasetAttributes['attribute_inputs']"
                         :inputs="datasetAttributes['attribute_inputs']"
                         @onChange="onAttribute" />
+
+                    <VisibilityInput v-if="dataset" v-model="visible" :item="dataset" />
 
                     <div class="mt-2">
                         <GButton
@@ -166,7 +181,11 @@ onMounted(async () => {
                                 @onChange="onDatatype" />
 
                             <div class="mt-2">
-                                <GButton color="blue" class="mr-1" @click="submit('datatype', 'datatype')">
+                                <GButton
+                                    id="dataset-attributes-datatype-save"
+                                    color="blue"
+                                    class="mr-1"
+                                    @click="submit('datatype', 'datatype')">
                                     <FontAwesomeIcon :icon="faSave" class="mr-1" />
                                     {{ localize("Save") }}
                                 </GButton>
@@ -200,7 +219,10 @@ onMounted(async () => {
                                 @onChange="onConversion" />
 
                             <div class="mt-2">
-                                <GButton color="blue" @click="submit('conversion', 'conversion')">
+                                <GButton
+                                    id="dataset-attributes-convert"
+                                    color="blue"
+                                    @click="submit('conversion', 'conversion')">
                                     <FontAwesomeIcon :icon="faExchangeAlt" class="mr-1" />
                                     {{ localize("Create Dataset") }}
                                 </GButton>

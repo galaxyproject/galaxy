@@ -60,9 +60,9 @@
                             :to="{ name: 'DataManagerTable', params: { name: dataTable['name'] } }"
                             :variant="dataTable['managed'] === true ? 'primary' : 'link'">
                             {{ dataTable["name"] }}
-                            <BBadge v-if="dataTable['managed'] === true" variant="primary" pill
+                            <GBadge v-if="dataTable['managed'] === true" pill variant="primary"
                                 ><span class="fa fa-exchange"
-                            /></BBadge>
+                            /></GBadge>
                         </BListGroupItem>
                     </BListGroup>
                 </BCard>
@@ -74,7 +74,6 @@
 <script>
 import axios from "axios";
 import {
-    BBadge,
     BCard,
     BCardGroup,
     BCol,
@@ -93,12 +92,12 @@ import { getAppRoot } from "@/onload/loadConfig";
 import { alertVariant } from "@/utils/alertVariant";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
 
 export default {
     components: {
-        BBadge,
         BCard,
         BCardGroup,
         BCol,
@@ -111,6 +110,7 @@ export default {
         BListGroupItem,
         BRow,
         GAlert,
+        GBadge,
         GButton,
         GButtonGroup,
     },

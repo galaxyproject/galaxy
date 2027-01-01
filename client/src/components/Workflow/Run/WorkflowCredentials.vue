@@ -24,7 +24,6 @@
 
 import { faCaretRight, faCheck, faExclamation, faKey, faWrench } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon, FontAwesomeLayers } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, ref } from "vue";
 
@@ -34,6 +33,7 @@ import { useUserStore } from "@/stores/userStore";
 import { useUserToolsServiceCredentialsStore } from "@/stores/userToolsServiceCredentialsStore";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import WorkflowCredentialsManagement from "@/components/Workflow/Run/WorkflowCredentialsManagement.vue";
@@ -208,7 +208,7 @@ onMounted(async () => {
                     v-for="wsg in currentWorkflowServiceGroups"
                     :key="`${wsg.toolName}-${wsg.serviceName}`"
                     class="d-flex align-items-center">
-                    <BBadge
+                    <GBadge
                         v-g-tooltip.hover
                         :title="getBadgeTitle(wsg.toolName, wsg.isRequired, wsg.groupName)"
                         :variant="wsg.isRequired ? 'primary' : 'secondary'">
@@ -220,7 +220,7 @@ onMounted(async () => {
                         <em v-else>
                             {{ wsg.isRequired ? "Required - No group" : "Optional - No group" }}
                         </em>
-                    </BBadge>
+                    </GBadge>
                 </div>
             </div>
         </GAlert>

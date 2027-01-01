@@ -57,6 +57,8 @@ def fake_filesystems(monkeypatch):
     monkeypatch.setattr(commoncrawl.CommonCrawlFilesSource, "required_module", FakeCommonCrawlFileSystem)
     monkeypatch.setattr(iiif, "IIIFFileSystem", FakeIIIFFileSystem)
     monkeypatch.setattr(iiif.IIIFFilesSource, "required_module", FakeIIIFFileSystem)
+    # the root of a source is the URL of its manifest, which is the address the source checks
+    monkeypatch.setattr(iiif, "parse_path", lambda path: (path, None))
 
 
 def _file_sizes(entries) -> dict[str, int | None]:
@@ -80,6 +82,7 @@ def test_common_crawl_files_whose_size_cannot_be_fetched_have_unknown_size():
     }
 
 
+@pytest.mark.usefixtures("fake_public_dns")
 def test_iiif_canvases_without_a_size_have_unknown_size():
     source = iiif.IIIFFilesSource(
         iiif.IIIFFileSourceTemplateConfiguration(

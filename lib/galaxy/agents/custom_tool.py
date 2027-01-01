@@ -27,11 +27,17 @@ from pydantic_ai import (
     capture_run_messages,
 )
 from pydantic_ai.exceptions import (
+    ModelAPIError,
     ModelHTTPError,
     UnexpectedModelBehavior,
 )
 
+from galaxy.managers.user_tool_check import (
+    check_user_tool_source,
+    validate_user_tool_source,
+)
 from galaxy.schema.agents import ConfidenceLevel
+from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.deps.mulled.recommend import (
     biocontainer_tag_built,
     ContainerRecommendation,
@@ -40,12 +46,16 @@ from galaxy.tool_util.deps.mulled.recommend import (
     QUAY_BIOCONTAINERS_PREFIX,
     recommend_container,
 )
-from galaxy.tool_util.lint import lint_user_tool_source
 from galaxy.tool_util_models import (
     CondaPackage,
     format_validation_errors,
     UserToolSource,
     UserToolSourceAuthoringView,
+)
+from galaxy.tool_util_models.user_tool_check import (
+    format_user_tool_problem,
+    UserToolCheckResult,
+    UserToolProblem,
 )
 from .base import (
     ActionSuggestion,
@@ -68,6 +78,81 @@ log = logging.getLogger(__name__)
 _SCRIPT_INVOCATION_RE = re.compile(
     r"\b(?:python3?|Rscript|bash|sh|perl|ruby)\s+['\"]?(?P<script>[\w./-]+\.(?:py|R|r|sh|bash|pl|rb))\b"
 )
+
+
+def _unwritten_scripts(tool: UserToolSource) -> dict[str, str]:
+    """The scripts ``shell_command`` hands to an interpreter by name that no configfile writes.
+
+    Keyed by file name, which is what tells one script from another, with the path the command
+    gives for it. A script that comes in as an input (``$(inputs.script.path)``) is left out.
+    """
+    command = tool.shell_command or ""
+    provided = {
+        name.strip().lstrip("./").rsplit("/", 1)[-1]
+        for configfile in (tool.configfiles or [])
+        for name in (configfile.filename, configfile.name)
+        if name
+    }
+    unwritten: dict[str, str] = {}
+    for match in _SCRIPT_INVOCATION_RE.finditer(command):
+        token = match.group("script")
+        if "$(" in token or "inputs." in token:
+            continue
+        base = token.lstrip("./").rsplit("/", 1)[-1]
+        if base not in provided:
+            unwritten.setdefault(base, token)
+    return unwritten
+
+
+def collect_script_invocation_problems(tool: UserToolSource) -> list[UserToolProblem]:
+    """Report scripts ``shell_command`` hands to an interpreter by name that no configfile writes.
+
+    ``Rscript boxplot.R`` with no ``configfiles`` entry for ``boxplot.R`` only runs if the image
+    happens to ship that file, which neither the schema nor lint looks into.
+    """
+    return [
+        UserToolProblem(
+            check="script_invocation",
+            severity="error",
+            message=(
+                f"shell_command runs '{token}' but no configfile creates it. Add a configfiles "
+                f"entry with filename '{base}' containing the script, or inline the script with an "
+                "interpreter flag (e.g. `python -c` / `Rscript -e`)."
+            ),
+            path=["shell_command"],
+        )
+        for base, token in _unwritten_scripts(tool).items()
+    ]
+
+
+def check_user_tool_source_for_agent(
+    representation: UserToolSource | Any,
+    container_allowlist: ContainerAllowlist | None,
+) -> UserToolCheckResult:
+    """The shared check of a user-defined tool with the agent's script check layered on.
+
+    Saving cannot adopt the script check, because a script the command names may ship inside
+    the container. A tool that fails the schema gets the script check listed as not run.
+    """
+    tool: UserToolSource | None
+    if isinstance(representation, UserToolSource):
+        tool = representation
+    else:
+        tool, _ = validate_user_tool_source(representation)
+    result = check_user_tool_source(representation if tool is None else tool, container_allowlist)
+    if tool is None:
+        result.not_run.append("script_invocation")
+    else:
+        result.problems.extend(collect_script_invocation_problems(tool))
+    return result
+
+
+def _only_the_image_is_off_list(result: UserToolCheckResult) -> bool:
+    return (
+        bool(result.problems)
+        and not result.not_run
+        and all(problem.check == "container_allowlist" for problem in result.problems)
+    )
 
 
 def _find_validation_error(exc: BaseException) -> ValidationError | None:
@@ -184,6 +269,10 @@ class _ProducerFailure:
 
     errors: list[str]
     prior_yaml: str | None = None
+    # The draft itself when it got past the schema, for telling its author everything wrong with it.
+    tool: UserToolSource | None = None
+    # The run that wrote ``tool``, for a draft that is handed on after all.
+    result: Any = None
 
 
 class CustomToolAgent(BaseGalaxyAgent):
@@ -238,6 +327,12 @@ class CustomToolAgent(BaseGalaxyAgent):
         # (and to keep unit tests off the network).
         self._recommender = recommender
         self._tag_verifier = tag_verifier
+        # Set by ``process``. The script check exists to earn a draft its retry, and save does not
+        # apply it, so a draft with no retry left carries its script problems as notes on the tool.
+        self._script_check_is_advisory = False
+        # The scripts, by file name, the draft runs and nothing writes. A later stage may leave these in and
+        # may not add one.
+        self._draft_unwritten_scripts: set[str] = set()
 
     def _requires_structured_output(self) -> bool:
         return True
@@ -347,6 +442,10 @@ class CustomToolAgent(BaseGalaxyAgent):
 
         try:
             attempts = 1
+            self._script_check_is_advisory = not self._validator_retry_enabled()
+            self._draft_unwritten_scripts = set()
+            # Changes a later stage made that failed the checker, so the tool it had was kept.
+            dropped_changes: list[dict[str, Any]] = []
             produced = await self._produce_tool(query)
             if produced is None:
                 return self._invalid_structured_output_response(query)
@@ -357,7 +456,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                 # otherwise surface the issues to the user.
                 if not self._validator_retry_enabled():
                     log.debug("CustomTool: validator retry disabled; failing with issues: %s", produced.errors)
-                    return self._validation_failed_response(produced.errors, query, attempts=attempts)
+                    return self._refused_draft_response(produced, query, attempts)
                 attempts = 2
                 log.info("CustomTool: model failed validation (%d issue(s)); retrying once", len(produced.errors))
                 log.debug(
@@ -367,15 +466,21 @@ class CustomToolAgent(BaseGalaxyAgent):
                 )
                 if produced.prior_yaml:
                     log.debug("CustomTool: rejected first attempt:\n%s", produced.prior_yaml)
-                # Thread the prior attempt (when we have it) so the retry prompt can
-                # anchor the error list to the YAML the model actually produced.
-                retried = await self._produce_tool(query, retry_errors=produced.errors, prior_yaml=produced.prior_yaml)
-                if retried is None:
-                    log.warning(
-                        "CustomTool: retry produced no usable structured output (issues fed back: %s)",
-                        produced.errors,
-                    )
-                    return self._invalid_structured_output_response(query)
+                self._script_check_is_advisory = True
+                retried = await self._retry_draft(query, produced)
+                if (
+                    isinstance(retried, _ProducerFailure)
+                    and produced.tool is not None
+                    and produced.prior_yaml is not None
+                    and not self._draft_problems(produced.tool)
+                ):
+                    # Only the script check held the first draft, and that is a note now, so however the
+                    # retry failed the first draft is still a tool to go on with.
+                    log.info("CustomTool: the retry failed; going on with the first draft and its script note")
+                    retried = (produced.tool, produced.prior_yaml, produced.result)
+                elif retried is produced:
+                    # The retry left nothing to put in its place.
+                    return self._refused_draft_response(produced, query, attempts)
                 if isinstance(retried, _ProducerFailure):
                     first, again = set(produced.errors), set(retried.errors)
                     log.warning(
@@ -386,18 +491,25 @@ class CustomToolAgent(BaseGalaxyAgent):
                         sorted(first & again) or "none",
                         sorted(again - first) or "none",
                     )
-                    return self._validation_failed_response(retried.errors, query, attempts=attempts)
-                log.info("CustomTool: retry recovered after %d first-attempt issue(s)", len(produced.errors))
+                    return self._refused_draft_response(retried, query, attempts)
+                if retried[0] is not produced.tool:
+                    log.info("CustomTool: retry recovered after %d first-attempt issue(s)", len(produced.errors))
                 tool, tool_yaml, result = retried
             else:
                 tool, tool_yaml, result = produced
+            self._script_check_is_advisory = False
+            self._draft_unwritten_scripts = set(_unwritten_scripts(tool))
 
             # Quality critic: clarity/idiomaticity only (container is resolved below).
             # The critic supplies the fixes, not just the diagnosis:
             #   - field-level ``edits`` are applied deterministically -- no second
             #     producer call, and they can't regress fields the critic didn't name.
-            #   - a structural change (``needs_full_refine``) or a patch that fails to
-            #     apply/validate falls back to a full producer re-roll.
+            #     Edits that fail the checker are dropped, the shell_command ones first.
+            #   - a structural change (``needs_full_refine``), or edits that don't apply
+            #     or fail the schema, fall back to a full producer re-roll.
+            # A re-roll is held to the attempt's gate, so it can trade an allowed image for one the
+            # container stage then leaves alone. Keep the draft to return if that happens.
+            draft = (tool, tool_yaml, result)
             if self._quality_critic_enabled():
                 critique = await self._run_critic(tool_yaml, query)
                 if critique is not None and critique.needs_full_refine:
@@ -406,27 +518,66 @@ class CustomToolAgent(BaseGalaxyAgent):
                         len(critique.clarity_issues),
                         len(critique.idiomaticity_issues),
                     )
-                    tool, tool_yaml, result = await self._full_refine(query, critique, tool, tool_yaml, result)
+                    tool, tool_yaml, result = await self._full_refine(
+                        query, critique, tool, tool_yaml, result, dropped_changes
+                    )
                 elif critique is not None and critique.edits:
                     patched = self._apply_edits(tool, critique.edits)
-                    if patched is not None:
-                        tool, tool_yaml = patched
-                        log.info(
-                            "CustomTool: applied %d deterministic critic edit(s); no refine call",
-                            len(critique.edits),
+                    if patched is None:
+                        log.info("CustomTool: critic edits not applicable; falling back to full refine")
+                        tool, tool_yaml, result = await self._full_refine(
+                            query, critique, tool, tool_yaml, result, dropped_changes
                         )
                     else:
-                        log.info("CustomTool: critic edits not applicable; falling back to full refine")
-                        tool, tool_yaml, result = await self._full_refine(query, critique, tool, tool_yaml, result)
+                        tool, tool_yaml = self._edits_that_pass(
+                            (tool, tool_yaml), patched, critique.edits, dropped_changes
+                        )
 
             # Container resolution (opt-in, critic-independent). The producer's own
             # image choice is a best guess; a dedicated container critic infers
             # the conda packages from the final tool's shell_command/configfiles, the
             # recommender resolves a verified quay.io image, and the deterministic
             # gate applies it. Run last so it sees the post-refine command.
-            tool, tool_yaml = await self._resolve_container(tool, tool_yaml)
+            tool, tool_yaml = await self._resolve_container(tool, tool_yaml, dropped_changes)
 
-            return self._success_response(tool, tool_yaml, result, query, attempts=attempts)
+            # The gates above leave an off-list image to the container stage, which may not replace
+            # it, and none of them looks at a check that did not run.
+            final_check = check_user_tool_source_for_agent(tool, self.deps.container_allowlist)
+            if not self._passes(tool, final_check):
+                messages = self._check_messages(final_check)
+                draft_check = check_user_tool_source_for_agent(draft[0], self.deps.container_allowlist)
+                if self._passes(draft[0], draft_check):
+                    log.warning(
+                        "CustomTool: refined tool failed the checker (%d issue(s)); returning the draft that passed",
+                        len(messages),
+                    )
+                    tool, tool_yaml, result = draft
+                    dropped_changes.append({"stage": "critic", "errors": messages})
+                else:
+                    # No version passed.
+                    outcome: tuple[UserToolSource, str, Any] | _ProducerFailure
+                    outcome = failure = _ProducerFailure(messages, prior_yaml=tool_yaml)
+                    if attempts == 1 and self._validator_retry_enabled() and _only_the_image_is_off_list(final_check):
+                        # The gates left the image to the container stage, so this problem has not had
+                        # the retry it gets when that stage is off.
+                        attempts = 2
+                        self._script_check_is_advisory = True
+                        log.info("CustomTool: the container stage left an off-list image; retrying once")
+                        outcome = await self._retry_off_list_image(query, failure)
+                    if isinstance(outcome, _ProducerFailure):
+                        return self._refused_draft_response(outcome, query, attempts)
+                    tool, tool_yaml, result = outcome
+                    # A new draft: what the stages dropped, they dropped from the one it replaces.
+                    dropped_changes.clear()
+
+            notes = [
+                f"{format_user_tool_problem(problem)} Leave it as it is if the container already has the script, "
+                "or the command puts it in place."
+                for problem in collect_script_invocation_problems(tool)
+            ]
+            return self._success_response(
+                tool, tool_yaml, result, query, attempts=attempts, dropped_changes=dropped_changes, notes=notes
+            )
 
         except (OSError, ValueError) as e:
             log.error(f"Tool creation error: {e}")
@@ -470,16 +621,15 @@ class CustomToolAgent(BaseGalaxyAgent):
                 # the canonical model. The view is a strict subset, so this never fails.
                 tool = UserToolSource.model_validate(authored.model_dump(by_alias=True))
                 tool_yaml = self._render_tool_yaml(tool)
-                # Lint + an agent-side check that any script the command runs by name
-                # is actually materialized by a configfile (a common producer miss the
-                # canonical validators don't catch -- e.g. `Rscript boxplot.R` with no
-                # configfile, which would fail at runtime).
-                issues = lint_user_tool_source(tool) + self._unmaterialized_scripts(tool)
+                # Everything save checks (lint, the container allow-list, the templates), so a
+                # tool handed back is one save takes, plus the agent's own check that a script
+                # the command runs by name is materialized by a configfile.
+                issues = self._draft_problem_messages(tool)
                 if issues:
-                    log.debug("CustomToolAgent lint/script failure: %s", issues)
+                    log.debug("CustomToolAgent check failure: %s", issues)
                     # The tool validated, so we have its rendered YAML -- carry it so a
                     # retry can show the model exactly what to fix in place.
-                    return _ProducerFailure(issues, prior_yaml=tool_yaml)
+                    return _ProducerFailure(issues, prior_yaml=tool_yaml, tool=tool, result=result)
                 return tool, tool_yaml, result
             except UnexpectedModelBehavior as e:
                 pydantic_error = _find_validation_error(e)
@@ -491,6 +641,87 @@ class CustomToolAgent(BaseGalaxyAgent):
                         prior_yaml=_invalid_attempt_yaml(messages),
                     )
                 raise e
+
+    async def _retry_draft(
+        self, query: str, failure: _ProducerFailure
+    ) -> tuple[UserToolSource, str, Any] | _ProducerFailure:
+        """Ask the producer once more, showing it the draft that failed and what was wrong with it.
+
+        Returns what the retry wrote, held to a draft's gate. When it wrote no tool that can be
+        read back the answer is ``failure`` itself.
+        """
+        try:
+            retried = await self._produce_tool(query, retry_errors=failure.errors, prior_yaml=failure.prior_yaml)
+        except (OSError, ValueError, ModelAPIError, UnexpectedModelBehavior) as e:
+            # Without this call the draft came back with its problems, and a failed call must not cost it that.
+            log.warning("CustomTool: the retry failed (%s); reporting the draft it was for", e)
+            return failure
+        if retried is None:
+            # Nothing to read back, so the draft there is and its problems are still what to report.
+            log.warning("CustomTool: the retry wrote no tool; reporting the draft it was for")
+            return failure
+        if isinstance(retried, _ProducerFailure) and retried.prior_yaml is None and failure.prior_yaml is not None:
+            # pydantic-ai hands over prose or unreadable arguments as a schema failure with nothing to read back.
+            log.warning(
+                "CustomTool: the retry wrote no readable tool (%s); reporting the draft it was for", retried.errors
+            )
+            return failure
+        return retried
+
+    async def _retry_off_list_image(
+        self, query: str, failure: _ProducerFailure
+    ) -> tuple[UserToolSource, str, Any] | _ProducerFailure:
+        """Ask the producer once more for a tool whose image the allow-list refused.
+
+        Returns the new draft when it passes every check, and otherwise the failure to report.
+        """
+        retried = await self._retry_draft(query, failure)
+        if isinstance(retried, _ProducerFailure):
+            return retried
+        # The draft's own gate does not count an off-list image while the container stage is on.
+        check = check_user_tool_source_for_agent(retried[0], self.deps.container_allowlist)
+        if self._passes(retried[0], check):
+            return retried
+        return _ProducerFailure(self._check_messages(check), prior_yaml=retried[1])
+
+    @staticmethod
+    def _check_messages(result: UserToolCheckResult) -> list[str]:
+        messages = [format_user_tool_problem(problem) for problem in result.problems]
+        messages.extend(f"The '{name}' check did not run, so this tool cannot be confirmed." for name in result.not_run)
+        return messages
+
+    def _held_to(self, tool: UserToolSource, result: UserToolCheckResult) -> list[UserToolProblem]:
+        """The problems in ``result``, a check of ``tool``, that the tool is refused for."""
+        scripts_are_notes = self._script_check_is_advisory or self._draft_unwritten_scripts.issuperset(
+            _unwritten_scripts(tool)
+        )
+        return [
+            problem for problem in result.problems if not (scripts_are_notes and problem.check == "script_invocation")
+        ]
+
+    def _passes(self, tool: UserToolSource, result: UserToolCheckResult) -> bool:
+        """Whether every check of ``tool`` ran and found nothing it is refused for."""
+        return not self._held_to(tool, result) and not result.not_run
+
+    def _draft_problems(self, tool: UserToolSource) -> list[UserToolProblem]:
+        """The problems a draft is held to at its gate; none means the draft goes on.
+
+        They are not everything: with container recommendation on an off-list image is left to the
+        container stage, and checks that did not run are not consulted.
+        """
+        result = check_user_tool_source_for_agent(tool, self.deps.container_allowlist)
+        # The container stage owns the image and runs later; counting an off-list one here
+        # would spend the retry on something that stage is about to replace.
+        image_is_pending = self._container_recommendation_enabled()
+        return [
+            problem
+            for problem in self._held_to(tool, result)
+            if not (image_is_pending and problem.check == "container_allowlist")
+        ]
+
+    def _draft_problem_messages(self, tool: UserToolSource) -> list[str]:
+        """One message per problem a draft is held to at its gate, which a retry lists for the producer to fix."""
+        return [format_user_tool_problem(problem) for problem in self._draft_problems(tool)]
 
     @staticmethod
     def _build_producer_prompt(
@@ -566,7 +797,13 @@ class CustomToolAgent(BaseGalaxyAgent):
             return None
 
     async def _full_refine(
-        self, query: str, critique: CritiqueReport, tool: UserToolSource, tool_yaml: str, result: Any
+        self,
+        query: str,
+        critique: CritiqueReport,
+        tool: UserToolSource,
+        tool_yaml: str,
+        result: Any,
+        dropped_changes: list[dict[str, Any]],
     ) -> tuple[UserToolSource, str, Any]:
         """Re-roll the whole tool to address ``critique``; keep the prior tool on failure.
 
@@ -581,6 +818,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                 "CustomTool: refinement broke validation (%d issue(s)); keeping pre-refine tool",
                 len(refined.errors),
             )
+            dropped_changes.append({"stage": "critic", "errors": refined.errors})
         return tool, tool_yaml, result
 
     def _apply_edits(self, tool: UserToolSource, edits: list[ToolEdit]) -> tuple[UserToolSource, str] | None:
@@ -601,6 +839,39 @@ class CustomToolAgent(BaseGalaxyAgent):
             log.warning("CustomTool: critic edits failed validation (%s); falling back", e)
             return None
         return patched, self._render_tool_yaml(patched)
+
+    def _edits_that_pass(
+        self,
+        unedited: tuple[UserToolSource, str],
+        patched: tuple[UserToolSource, str],
+        edits: list[ToolEdit],
+        dropped_changes: list[dict[str, Any]],
+    ) -> tuple[UserToolSource, str]:
+        """The tool with all of the critic's edits, without its shell_command edits, or unedited.
+
+        Whichever of those passes the checker first, in that order. No full refine follows a
+        failure here: that is another model call for a change being dropped.
+        """
+        issues = self._draft_problem_messages(patched[0])
+        if not issues:
+            log.info("CustomTool: applied %d deterministic critic edit(s); no refine call", len(edits))
+            return patched
+        dropped_changes.append({"stage": "critic", "errors": issues})
+        # shell_command is the one patchable field the template and script checks read, so a bad edit
+        # to it should not cost the tool the edits to its labels and help.
+        others = [edit for edit in edits if edit.attribute != "shell_command"]
+        if others and len(others) < len(edits):
+            without_command = self._apply_edits(unedited[0], others)
+            if without_command is not None and not self._draft_problem_messages(without_command[0]):
+                log.warning(
+                    "CustomTool: critic's shell_command edit failed the checker (%d issue(s)); "
+                    "applied its %d other edit(s)",
+                    len(issues),
+                    len(others),
+                )
+                return without_command
+        log.warning("CustomTool: critic edits failed the checker (%d issue(s)); keeping the unedited tool", len(issues))
+        return unedited
 
     # (target, attribute) pairs we apply deterministically. All are string-valued;
     # anything outside this set is a structural change the critic must route through
@@ -630,7 +901,9 @@ class CustomToolAgent(BaseGalaxyAgent):
                 return True
         return False
 
-    async def _resolve_container(self, tool: UserToolSource, tool_yaml: str) -> tuple[UserToolSource, str]:
+    async def _resolve_container(
+        self, tool: UserToolSource, tool_yaml: str, dropped_changes: list[dict[str, Any]]
+    ) -> tuple[UserToolSource, str]:
         """Pick a verified biocontainer for ``tool`` and apply it if warranted.
 
         No-op unless ``container_recommendation_enabled``. Otherwise: the container
@@ -652,7 +925,7 @@ class CustomToolAgent(BaseGalaxyAgent):
             and self._container_differs(tool.container, recommendation.image)
             and await self._should_override_container(tool.container, recommendation.match_quality)
         ):
-            rewritten = self._rewrite_container(tool, recommendation.image)
+            rewritten = self._rewrite_container(tool, recommendation.image, dropped_changes)
             if rewritten is not None:
                 log.info("CustomTool: rewrote container to verified biocontainer %s", recommendation.image)
                 return rewritten
@@ -732,14 +1005,21 @@ class CustomToolAgent(BaseGalaxyAgent):
             return False
         return (current or "").strip() != recommended.strip()
 
-    def _rewrite_container(self, tool: UserToolSource, image: str) -> tuple[UserToolSource, str] | None:
-        """Return ``(tool, yaml)`` with the container replaced, or None if that breaks validation."""
+    def _rewrite_container(
+        self, tool: UserToolSource, image: str, dropped_changes: list[dict[str, Any]]
+    ) -> tuple[UserToolSource, str] | None:
+        """Return ``(tool, yaml)`` with the container replaced, or None if the checker refuses the result."""
         updated = tool.model_copy(update={"container": image})
-        if lint_errors := lint_user_tool_source(updated):
+        # A recommended image the server refuses must not displace the one the tool had.
+        check = check_user_tool_source_for_agent(updated, self.deps.container_allowlist)
+        if problems := self._held_to(updated, check):
             log.warning(
                 "CustomTool: recommended container %s failed validation (%d issue(s)); keeping original",
                 image,
-                len(lint_errors),
+                len(problems),
+            )
+            dropped_changes.append(
+                {"stage": "container", "errors": [format_user_tool_problem(problem) for problem in problems]}
             )
             return None
         return updated, self._render_tool_yaml(updated)
@@ -757,41 +1037,6 @@ class CustomToolAgent(BaseGalaxyAgent):
         """
         tool_dict = tool.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True)
         return yaml.dump(tool_dict, default_flow_style=False, sort_keys=False)
-
-    @staticmethod
-    def _unmaterialized_scripts(tool: UserToolSource) -> list[str]:
-        """Flag scripts the command runs by name that no configfile creates.
-
-        ``shell_command: Rscript boxplot.R`` with no ``configfiles`` entry naming
-        ``boxplot.R`` is a runtime failure (the file never exists) that the schema
-        validators don't catch. Returns one issue per missing script so the retry
-        loop makes the producer add the configfile (or inline the script). Scripts
-        referenced via ``$(inputs...)`` are real inputs, not missing files.
-        """
-        command = tool.shell_command or ""
-        provided = {
-            name.strip().lstrip("./").rsplit("/", 1)[-1]
-            for configfile in (tool.configfiles or [])
-            for name in (configfile.filename, configfile.name)
-            if name
-        }
-        errors: list[str] = []
-        seen: set[str] = set()
-        for match in _SCRIPT_INVOCATION_RE.finditer(command):
-            token = match.group("script")
-            if "$(" in token or "inputs." in token:
-                continue
-            base = token.lstrip("./").rsplit("/", 1)[-1]
-            if base in seen:
-                continue
-            seen.add(base)
-            if base not in provided:
-                errors.append(
-                    f"shell_command runs '{token}' but no configfile creates it. Add a configfiles "
-                    f"entry with filename '{base}' containing the script, or inline the script with an "
-                    "interpreter flag (e.g. `python -c` / `Rscript -e`)."
-                )
-        return errors
 
     def _capability_error_response(self, message: str, query: str) -> AgentResponse:
         return self._build_response(
@@ -821,11 +1066,22 @@ class CustomToolAgent(BaseGalaxyAgent):
             error="invalid_structured_output",
         )
 
+    def _refused_draft_response(self, failure: _ProducerFailure, query: str, attempts: int) -> AgentResponse:
+        """Hand a draft that failed back to its author, with everything that is wrong with it."""
+        errors = failure.errors
+        if failure.tool is not None:
+            # A retry is told what it is held to. The author gets the tool to fix by hand, so they hear
+            # about all of it, an image the gates were leaving to the container stage included.
+            check = check_user_tool_source_for_agent(failure.tool, self.deps.container_allowlist)
+            errors = self._check_messages(check)
+        return self._validation_failed_response(errors, query, attempts=attempts, rejected_yaml=failure.prior_yaml)
+
     def _validation_failed_response(
         self,
         validation_errors: list[str],
         query: str,
         attempts: int = 1,
+        rejected_yaml: str | None = None,
     ) -> AgentResponse:
         log.warning(
             "CustomToolAgent produced a UserToolSource that failed validation: %s",
@@ -837,22 +1093,39 @@ class CustomToolAgent(BaseGalaxyAgent):
             "that need to be fixed before it can be saved:\n\n"
             f"{bullet_list}"
         )
+        agent_data: dict[str, Any] = {
+            "validation_errors": validation_errors,
+            # Number of producer calls made (1 = first attempt, 2 = a retry was
+            # spent). Surfaced for offline benchmarking of schema/model quality.
+            "attempts": attempts,
+        }
+        if rejected_yaml:
+            # What the errors are about, so its author can fix it by hand. Not ``tool_yaml``: that key
+            # means a tool ready to save. There is none when the model's output could not be read back.
+            agent_data["rejected_tool_yaml"] = rejected_yaml
+            # A chat shows this text and nothing else, and it is all a later turn is told of this one.
+            newline = "" if rejected_yaml.endswith("\n") else "\n"
+            # Longer than any run of backticks in the tool, so a fence inside it cannot close this one.
+            fence = "`" * max([3, *(len(run) + 1 for run in re.findall(r"`+", rejected_yaml))])
+            content += f"\n\nThis is the tool as the model wrote it:\n\n{fence}yaml\n{rejected_yaml}{newline}{fence}"
         return self._build_response(
             content=content,
             confidence=ConfidenceLevel.LOW,
             method="validation_error",
             query=query,
             error="validation_failed",
-            agent_data={
-                "validation_errors": validation_errors,
-                # Number of producer calls made (1 = first attempt, 2 = a retry was
-                # spent). Surfaced for offline benchmarking of schema/model quality.
-                "attempts": attempts,
-            },
+            agent_data=agent_data,
         )
 
     def _success_response(
-        self, tool: UserToolSource, tool_yaml: str, result: Any, query: str, attempts: int = 1
+        self,
+        tool: UserToolSource,
+        tool_yaml: str,
+        result: Any,
+        query: str,
+        attempts: int = 1,
+        dropped_changes: list[dict[str, Any]] | None = None,
+        notes: list[str] | None = None,
     ) -> AgentResponse:
         response_content = f"""I've created a custom Galaxy tool:
 
@@ -865,7 +1138,12 @@ class CustomToolAgent(BaseGalaxyAgent):
 **Version**: {tool.version}
 **Container**: {tool.container}
 
-The tool is ready to be saved and used in Galaxy."""
+"""
+        if notes:
+            listed = "\n".join(f"- {note}" for note in notes)
+            response_content += f"The tool is ready to be saved.\n\nBefore you run it, check:\n\n{listed}"
+        else:
+            response_content += "The tool is ready to be saved and used in Galaxy."
 
         suggestions = [
             ActionSuggestion(
@@ -877,6 +1155,20 @@ The tool is ready to be saved and used in Galaxy."""
             ),
         ]
 
+        agent_data: dict[str, Any] = {
+            "tool_id": tool.id,
+            "tool_name": tool.name,
+            "tool_yaml": tool_yaml,
+            # 1 = produced on the first attempt, 2 = a validator retry was needed.
+            # Surfaced for offline benchmarking of schema/model quality.
+            "attempts": attempts,
+        }
+        if dropped_changes:
+            # The tool returned is the last version that passed; these are the later changes it lost.
+            agent_data["dropped_changes"] = dropped_changes
+        if notes:
+            # Things save does not refuse the tool for, which its author should still look at.
+            agent_data["notes"] = notes
         return self._build_response(
             content=response_content,
             confidence=ConfidenceLevel.HIGH,
@@ -884,14 +1176,7 @@ The tool is ready to be saved and used in Galaxy."""
             result=result,
             query=query,
             suggestions=suggestions,
-            agent_data={
-                "tool_id": tool.id,
-                "tool_name": tool.name,
-                "tool_yaml": tool_yaml,
-                # 1 = produced on the first attempt, 2 = a validator retry was needed.
-                # Surfaced for offline benchmarking of schema/model quality.
-                "attempts": attempts,
-            },
+            agent_data=agent_data,
         )
 
     def _handle_model_http_error(self, e: ModelHTTPError, query: str) -> AgentResponse:

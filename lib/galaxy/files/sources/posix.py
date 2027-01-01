@@ -121,6 +121,20 @@ class PosixFilesSource(BaseFilesSource[PosixTemplateConfiguration, PosixConfigur
         else:
             shutil.move(source_native_path, native_path)
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[PosixConfiguration]) -> bool:
+        if not context.config.root and not context.user_data.is_admin:
+            raise exceptions.ItemAccessibilityException("Access to file:// URLs has been disabled.")
+
+        effective_root = self._effective_root(context.config)
+        native_path = self._to_native_path(path, context.config)
+        if context.config.enforce_symlink_security:
+            if not safe_contains(effective_root, native_path, allowlist=self._allowlist):
+                raise Exception("Operation not allowed.")
+        else:
+            native_path = os.path.normpath(native_path)
+            assert native_path.startswith(os.path.normpath(effective_root))
+        return os.path.lexists(native_path)
+
     def _write_from(self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[PosixConfiguration]):
         effective_root = self._effective_root(context.config)
         target_native_path = self._to_native_path(target_path, context.config)

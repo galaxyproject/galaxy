@@ -2,6 +2,7 @@
 Manager and Serializer for Users.
 """
 
+import calendar
 import hashlib
 import logging
 import random
@@ -316,9 +317,29 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                 "The configuration of this Galaxy instance does not allow admins to delete users."
             )
         super().delete(user, flush=False)
+        # Stopping the jobs locks them, so it comes before the statements that revoke the credentials.
         self._stop_all_jobs_from_user(user)
+        # Committed together with the flag.
+        self._revoke_credentials(user)
         if flush:
             self.session().commit()
+
+    def _revoke_credentials(self, user):
+        """Invalidate the user's browser sessions and expire their password reset tokens."""
+        session = self.session()
+        GalaxySession = self.app.model.GalaxySession
+        session.execute(
+            update(GalaxySession)
+            .where(GalaxySession.user_id == user.id, GalaxySession.is_valid == true())
+            .values(is_valid=False)
+        )
+        PasswordResetToken = self.app.model.PasswordResetToken
+        current_time = now()
+        session.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.expiration_time > current_time)
+            .values(expiration_time=current_time)
+        )
 
     def _stop_all_jobs_from_user(self, user):
         active_jobs = self._get_all_active_jobs_from_user(user)
@@ -353,6 +374,10 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             )
         if user.purged:
             raise exceptions.ItemDeletionException("Purged user cannot be undeleted.")
+        if user.deleted:
+            # Sessions and reset tokens from before the deletion must not work again,
+            # including those of users deleted before deletion revoked them.
+            self._revoke_credentials(user)
         super().undelete(user, flush=flush)
 
     def purge(self, user, flush=True):
@@ -546,11 +571,17 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         Whether a login can land in an existing account by its email address alone, so that a self-chosen
         address would claim the account that someone else's first login lands in. Remote user logins look
         accounts up by email, accounts come only from external logins when local accounts are disabled, and
-        with a single OIDC provider and no other authenticators (``fixed_delegated_auth``) a first OIDC login
-        is associated with the account that has its email.
+        a first OIDC login is associated with the account that has its email when there is a single OIDC
+        provider and no other authenticators (``fixed_delegated_auth``) or when the provider is handled by
+        python-social-auth (``oidc_logins_associate_by_email``).
         """
         config = self.app.config
-        return config.use_remote_user or config.disable_local_accounts or config.fixed_delegated_auth
+        return (
+            config.use_remote_user
+            or config.disable_local_accounts
+            or config.fixed_delegated_auth
+            or config.oidc_logins_associate_by_email
+        )
 
     def _is_admin_email(self, email: str) -> bool:
         return email.lower() in (admin_email.lower() for admin_email in self.app.config.admin_users_list)
@@ -654,9 +685,9 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return None, "Please provide a token or a user and password."
         if token:
             token_result = trans.sa_session.get(self.app.model.PasswordResetToken, token)
-            if not token_result or not token_result.expiration_time > now():
+            user = token_result.user if token_result else None
+            if not token_result or not token_result.expiration_time > now() or user is None or user.deleted:
                 return None, "Invalid or expired password reset token, please request a new one."
-            user = token_result.user
             message = self.__set_password(trans, user, password, confirm)
             if message:
                 return None, message
@@ -666,7 +697,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             if not isinstance(id, int):
                 id = self.app.security.decode_id(id)
             user = self.by_id(id)
-            if user:
+            if user and not user.deleted:
                 message = self.app.auth_manager.check_change_password(user, current, trans.request)
                 if message:
                     return None, message
@@ -675,7 +706,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                     return None, message
                 return user, "Password has been changed."
             else:
-                return user, "User not found."
+                return None, "User not found."
 
     def __set_password(self, trans: ProvidesUserContext, user, password, confirm):
         if not password:
@@ -811,7 +842,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             )
         if message := validate_email(trans, email, check_dup=False):
             raise exceptions.RequestParameterInvalidException(message)
-        reset_user, prt = self.get_reset_token(trans, email)
+        reset_user, prt, issued = self._live_or_new_reset_token(trans, email)
         if reset_user is None or prt is None:
             log.warning("Password reset requested for an address without an active account.")
             return
@@ -826,11 +857,13 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         try:
             util.send_mail(self.app.config.email_from, email, f"{app_name} Password Reset", body, self.app.config)
         except Exception:
-            # Keep delivery errors private and invalidate the undelivered token.
+            # Keep delivery errors private and invalidate the undelivered token. A token from an
+            # earlier request stays valid: its link was already sent.
             log.exception("Failed to send password reset email.")
-            prt.expiration_time = now()
-            trans.sa_session.add(prt)
-            trans.sa_session.commit()
+            if issued:
+                prt.expiration_time = now()
+                trans.sa_session.add(prt)
+                trans.sa_session.commit()
             return
         trans.log_event(f"User reset password: {email}")
         log.info("Sent a password reset email for user %s.", reset_user.id)
@@ -875,17 +908,34 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             trans.sa_session.add(token)
 
     def get_reset_token(self, trans: ProvidesAppContext, email):
+        reset_user, prt, _ = self._live_or_new_reset_token(trans, email)
+        return reset_user, prt
+
+    def _live_or_new_reset_token(
+        self, trans: ProvidesAppContext, email: str
+    ) -> tuple[User | None, model.PasswordResetToken | None, bool]:
+        """Return the user, their reset token and whether the token was issued by this call."""
         reset_user = self.by_email(email)
         if not reset_user:
             reset_user = self.by_email(email, case_sensitive=False)
         if reset_user and not reset_user.deleted:
-            # Only the most recent link works, so repeated requests cannot pile up live tokens.
-            self.expire_reset_tokens(trans, reset_user)
-            prt = self.app.model.PasswordResetToken(reset_user)
-            trans.sa_session.add(prt)
-            trans.sa_session.commit()
-            return reset_user, prt
-        return None, None
+            # A repeated request gets the live link again: requests cannot pile up live tokens,
+            # and a request by someone else leaves a link that was already sent working.
+            PasswordResetToken = self.app.model.PasswordResetToken
+            stmt = (
+                select(PasswordResetToken)
+                .where(PasswordResetToken.user_id == reset_user.id, PasswordResetToken.expiration_time > now())
+                .order_by(PasswordResetToken.expiration_time.desc())
+                .limit(1)
+            )
+            prt = trans.sa_session.scalars(stmt).first()
+            issued = prt is None
+            if prt is None:
+                prt = PasswordResetToken(reset_user)
+                trans.sa_session.add(prt)
+                trans.sa_session.commit()
+            return reset_user, prt, issued
+        return None, None, False
 
     def send_subscription_email(self, email):
         if self.app.config.smtp_server is None:
@@ -906,6 +956,34 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         self.session().add(user)
         session = self.session()
         session.commit()
+
+    def is_login_allowed(self, user) -> bool:
+        """
+        Whether a user who proved their password may log in: not deleted or purged, and activated
+        or still within the activation grace period. The login form also refuses external users,
+        this check deliberately does not.
+        """
+        if user.deleted or user.purged:
+            return False
+        if self.app.config.user_activation_on and not user.active:
+            return self._is_within_activation_grace_period(user)
+        return True
+
+    def _is_within_activation_grace_period(self, user) -> bool:
+        grace_period_hours = int(self.app.config.activation_grace_period)
+        # create_time is a naive UTC timestamp
+        seconds_since_created = time.time() - calendar.timegm(user.create_time.timetuple())
+        return grace_period_hours != 0 and seconds_since_created <= grace_period_hours * 3600
+
+    def may_obtain_api_key(self, user) -> bool:
+        """
+        Whether a user may be handed an API key: not deleted or purged, and activated when
+        ``user_activation_on`` is set. The activation grace period of the login form does not
+        apply, because a key keeps working after that period ends.
+        """
+        if user.deleted or user.purged:
+            return False
+        return not self.app.config.user_activation_on or bool(user.active)
 
     def get_or_create_remote_user(self, remote_user_email):
         """

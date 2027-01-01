@@ -1,5 +1,4 @@
 import logging
-import os
 import shutil
 import tempfile
 from json import dumps
@@ -88,10 +87,14 @@ from galaxy.tool_util_models.parameters import (
 from galaxy.tools import Tool
 from galaxy.tools._types import InputFormatT
 from galaxy.tools.cached_toolbox import CachedToolBox
+from galaxy.tools.help_images import (
+    find_help_image,
+    find_tool_file,
+    help_image_media_type,
+)
 from galaxy.tools.job_parameters import DATA_MANAGER_MODE
 from galaxy.tools.parameters.meta import validate_matched_batch_lengths
 from galaxy.tools.search import ToolBoxSearch
-from galaxy.util.path import safe_contains
 from galaxy.util.tool_version import remove_version_from_guid
 from galaxy.webapps.galaxy.services._fetch_util import validate_and_normalize_targets
 from galaxy.webapps.galaxy.services.base import ServiceBase
@@ -269,7 +272,9 @@ def file_landing_payload_to_fetch_targets(data_landing_payload: CreateFileLandin
                 )
             )
 
-    return [target.model_dump(mode="json", exclude_unset=True) for target in TargetsAdapter.validate_python(targets)]
+    return TargetsAdapter.dump_python(
+        TargetsAdapter.validate_python(targets), mode="json", by_alias=True, exclude_unset=True, exclude_none=True
+    )
 
 
 OUTPUT_ACTIONS_ADAPTER = TypeAdapter(ToolOutputActionsByName)
@@ -361,7 +366,7 @@ class ToolsService(ServiceBase):
         data_landing_payload: CreateDataLandingPayload,
     ) -> CreateToolLandingRequestPayload:
         request_version = "1"
-        payload = data_landing_payload.model_dump(exclude_unset=True)["request_state"]
+        payload = data_landing_payload.model_dump(by_alias=True, exclude_unset=True, exclude_none=True)["request_state"]
         for target in payload["targets"]:
             # The claimant runs the landing, so it may only import into their own history.
             if target["destination"]["type"] in ("library", "library_folder"):
@@ -370,7 +375,9 @@ class ToolsService(ServiceBase):
         validated_back_to_model = TargetsAdapter.validate_python(payload["targets"])
         request_state = {
             "request_version": request_version,
-            "request_json": {"targets": TargetsAdapter.dump_python(validated_back_to_model, exclude_unset=True)},
+            "request_json": {
+                "targets": TargetsAdapter.dump_python(validated_back_to_model, by_alias=True, exclude_unset=True)
+            },
             "file_count": "0",
         }
         return CreateToolLandingRequestPayload(
@@ -398,7 +405,8 @@ class ToolsService(ServiceBase):
         fetch_payload: FetchDataFormPayload | FetchDataPayload,
         files: list[UploadFile] | None = None,
     ) -> JobCreateResponse:
-        payload = fetch_payload.model_dump(exclude_unset=True)
+        # By alias, so SHA keys come out under the names replace_request_syntax_sugar folds into hashes.
+        payload = fetch_payload.model_dump(by_alias=True, exclude_unset=True, exclude_none=True)
         request_version = "1"
         history_id = payload.pop("history_id")
         clean_payload = {}
@@ -702,21 +710,27 @@ class ToolsService(ServiceBase):
                     detected_versions.append(tool.version)
         return detected_versions
 
-    def get_tool_icon_path(self, trans: ProvidesUserContext, tool_id, tool_version=None) -> str | None:
-        tool = self._get_tool(trans, tool_id, tool_version)
+    def get_tool_icon_path(self, trans: ProvidesUserContext, tool_id, tool_version=None) -> str:
+        tool = self._get_tool(trans, tool_id, tool_version, user=trans.user)
         if tool.icon:
             materialized_tool = trans.app.toolbox.materialize_tool(tool, reason="detail")
-            icon_file_path = tool.icon
-            if icon_file_path and materialized_tool.tool_dir:
-                # Prevent any path traversal attacks. The icon_src must be in the tool's directory.
-                if not safe_contains(materialized_tool.tool_dir, icon_file_path):
-                    raise Exception(
-                        f"Invalid icon path for tool '{tool_id}'. Path must be within the tool's directory."
-                    )
-                file_path = os.path.join(materialized_tool.tool_dir, icon_file_path)
-                if os.path.exists(file_path):
-                    return file_path
-        return None
+            if materialized_tool.tool_dir and (icon_path := find_tool_file(materialized_tool.tool_dir, tool.icon)):
+                return icon_path
+        raise exceptions.ObjectNotFound(f"Tool icon file not found or not provided by the tool: {tool_id}")
+
+    def get_tool_help_image(
+        self, trans: ProvidesUserContext, tool_id: str, image_path: str, tool_version: str | None = None
+    ) -> tuple[str, str]:
+        """Return the file and media type of an image the tool's help references by a relative path."""
+        media_type = help_image_media_type(image_path)
+        if media_type:
+            tool = self._get_materialized_tool(
+                trans, tool_id, tool_version, user=trans.user, materialization_reason="detail"
+            )
+            # A Tool Shed tool's images may sit at the root of its repository rather than beside the tool.
+            if found_path := find_help_image((tool.tool_dir, tool._repository_dir), image_path):
+                return found_path, media_type
+        raise exceptions.ObjectNotFound(f"Help image '{image_path}' not found for tool '{tool_id}'.")
 
     # === Batch Endpoint Methods (use cached toolbox index when available) ===
 

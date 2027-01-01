@@ -185,7 +185,7 @@ export default {
     database: "数据库",
 
     // ---- hda-edit
-    "Edit attributes": "编辑属性",
+    Edit: "编辑",
     "Cannot edit attributes of datasets removed from disk": "无法编辑已从磁盘中移除的数据集的属性",
     "Undelete dataset to edit attributes": "取消删除数据集以编辑属性",
     "This dataset must finish uploading before it can be edited": "该数据集必须先上传完成, 才能编辑",
@@ -273,7 +273,7 @@ export default {
     Permissions: "权限",
     Datatypes: "数据类型",
     Convert: "转换",
-    Attributes: "属性",
+    General: "常规",
     // ---------------------------------------------------------------------------- dataset-li-edit
     Visualization: "可视化",
     // ---------------------------------------------------------------------------- library-dataset-view

@@ -5,6 +5,7 @@ import {
     faKey,
     faMask,
     faPlus,
+    faSlidersH,
     faTrash,
     faTrashRestore,
     faUnlock,
@@ -75,6 +76,16 @@ const fields: FieldArray = [
                 condition: (data: UserEntry) => !data.deleted,
                 handler: (data: UserEntry) => {
                     emit(`/user/information?id=${data.id}`);
+                },
+            },
+            {
+                title: "Manage Extra Configurations",
+                icon: faSlidersH,
+                condition: (data: UserEntry, config: GalaxyConfiguration) => {
+                    return config.value.has_user_preferences_extra && !data.deleted;
+                },
+                handler: (data: UserEntry) => {
+                    emit(`/user/extra_preferences?id=${data.id}`);
                 },
             },
             {

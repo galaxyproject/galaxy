@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faHourglass } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { parseISO } from "date-fns";
 import { storeToRefs } from "pinia";
 import { computed } from "vue";
@@ -9,6 +8,8 @@ import { computed } from "vue";
 import type { HDASummary, HDCASummary } from "@/api";
 import { isHDA } from "@/api";
 import { useObjectStoreStore } from "@/stores/objectStoreStore";
+
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 
 interface ExpirableObjectStoreTime {
     objectStoreId: string;
@@ -157,8 +158,8 @@ const variant = computed(() => {
 </script>
 <template>
     <span v-if="canExpire" class="expiration-indicator">
-        <BBadge v-g-tooltip.hover.left :variant="variant" :title="expirationTooltip">
+        <GBadge v-g-tooltip.hover.left :status-icon="false" :variant="variant" :title="expirationTooltip">
             <FontAwesomeIcon :icon="faHourglass" /> {{ expirationMessage }}
-        </BBadge>
+        </GBadge>
     </span>
 </template>

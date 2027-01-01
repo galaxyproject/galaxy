@@ -27,6 +27,10 @@ from typing import (
 import pulsar.core
 import yaml
 from packaging.version import Version
+from pulsar.client.action_mapper import (
+    BaseRemoteTransferAction,
+    path_type,
+)
 from pulsar.client.coexecution_manager import build_client_manager
 from pulsar.client.destination import url_to_destination_params
 from pulsar.client.exceptions import PulsarClientTransportError
@@ -54,6 +58,7 @@ from sqlalchemy.orm import scoped_session
 
 from galaxy import model
 from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
     ConfigurationError,
     InsufficientPermissionsException,
 )
@@ -137,7 +142,9 @@ MISSING_EXIT_CODE_REMOTE_ERROR = (
 # The files a job script writes its metrics to, in the job's metadata directory.
 JOB_METRICS_FILE_PATTERN = f"{re.escape(INSTRUMENT_FILE_PREFIX)}_.*"
 
-UPGRADE_PULSAR_ERROR = "Galaxy is misconfigured, please contact administrator. The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
+# Begins each error a user sees for a destination that cannot run their job as configured.
+MISCONFIGURED_ERROR = "Galaxy is misconfigured, please contact administrator."
+UPGRADE_PULSAR_ERROR = f"{MISCONFIGURED_ERROR} The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
 
 
 def _job_metrics_directory(job_wrapper: "MinimalJobWrapper") -> str:
@@ -177,6 +184,8 @@ def effective_dependency_resolution(destination_params: dict[str, Any], containe
 # Is there a good way to infer some default for this? Can only use
 # url_for from web threads. https://gist.github.com/jmchilton/9098762
 DEFAULT_GALAXY_URL = "http://localhost:8080"
+# With these file actions Pulsar transfers files through the job files API, authorized by the job key.
+JOB_FILES_API_FILE_ACTIONS = ("remote_transfer", "remote_transfer_tus")
 
 PULSAR_PARAM_SPECS = dict(
     transport=dict(map=specs.to_str_or_none, valid=specs.is_in("urllib", "curl", None), default=None),
@@ -561,7 +570,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         pulsar_status: str | None,
         full_status: dict[str, Any] | None = None,
     ) -> AsynchronousJobState | None:
-        log.debug("(%s) Received status update: %s", job_state.job_id, pulsar_status)
+        # Polling runners get here for every job on every monitor iteration
+        if pulsar_status != job_state.old_state:
+            log.debug("(%s) Received status update: %s", job_state.job_id, pulsar_status)
+            job_state.old_state = pulsar_status  # type: ignore[assignment]
         if pulsar_status in ["complete", "cancelled"]:
             self.mark_as_finished(job_state)
             return None
@@ -696,6 +708,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             # Set the job destination here (unlike other runners) because there are likely additional job destination
             # params from the Pulsar client.
             job_wrapper.set_job_destination(job_destination, external_id=external_job_id, flush=True, job=job)
+        except GalaxyMisconfiguredException as e:
+            job_wrapper.fail(str(e))
+            log.error("failure running job %d: %s", job_wrapper.job_id, e)
+            return
         except Exception:
             job_wrapper.fail("failure running job", exception=True)
             log.exception("failure running job %d", job_wrapper.job_id)
@@ -722,6 +738,23 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         compute_environment: PulsarComputeEnvironment | None = None
         remote_container = None
         dependencies_description = None
+
+        if job_destination.params.get("default_file_action") in JOB_FILES_API_FILE_ACTIONS:
+            try:
+                self.app.config.check_job_keys_allowed()
+            except ConfigDoesNotAllowException as e:
+                log.error("failure preparing job %d: %s", job_wrapper.job_id, e)
+                job_state = self._job_state(job_wrapper.get_job(), job_wrapper)
+                job_state.fail_message = str(e)
+                self.work_queue.put((self.fail_job, job_state))
+                return (
+                    command_line,
+                    client,
+                    remote_job_config,
+                    compute_environment,
+                    remote_container,
+                    dependencies_description,
+                )
 
         fail_or_resubmit = False
         fail_message = None
@@ -1022,6 +1055,8 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             client_inputs_list.append(
                 ClientInput(input_metadata_path, CLIENT_INPUT_PATH_TYPES.INPUT_METADATA_PATH, url=url)
             )
+        if issue_url:
+            _check_url_inputs_are_fetched(compute_environment.path_mapper.action_mapper, client_inputs_list)
         return ClientInputs(client_inputs_list)
 
     def get_client(
@@ -1527,16 +1562,17 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         if staging is None:
             return
         if staging not in OBJECT_STORE_STAGING_MODES:
-            raise ConfigurationError(
+            raise GalaxyMisconfiguredException(
                 f"object_store_staging must be one of {OBJECT_STORE_STAGING_MODES}, not {staging!r}"
             )
         if not rewrite_parameters:
             # Galaxy would hand Pulsar its own paths, with no object store identity to stage by.
-            raise ConfigurationError("object_store_staging needs rewrite_parameters")
+            raise GalaxyMisconfiguredException("object_store_staging needs rewrite_parameters")
         # Galaxy no longer pulls these inputs into its cache, so an action reading their path finds nothing.
         if pulsar_client.default_file_action not in URL_FILE_ACTIONS:
-            raise ConfigurationError(
-                f"object_store_staging needs a default_file_action of {' or '.join(URL_FILE_ACTIONS)}, "
+            raise GalaxyMisconfiguredException(
+                "object_store_staging needs a default_file_action of "
+                f"{' or '.join(URL_FILE_ACTIONS)}, "
                 f"not {pulsar_client.default_file_action!r}"
             )
 
@@ -1744,6 +1780,32 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         of them would finish the same job at once.
         """
         return bool(self.runner_params.get("relay_url")) and job.handler != self.app.config.server_name
+
+
+def _check_url_inputs_are_fetched(action_mapper, client_inputs: list[ClientInput]) -> None:
+    """Raise if an input staged from a URL gets a file action that reads its path, and Galaxy doesn't have it there.
+
+    Galaxy does not pull such an input into a caching store's cache, so Pulsar would fail on the missing path. An
+    input Galaxy reads in place, such as one in a disk store, is at its path for any action, as Pulsar checks.
+    """
+    for client_input in client_inputs:
+        if client_input.extra_files:
+            sources = [
+                {"path": os.path.join(client_input.path, name), "url": url}
+                for name, url in client_input.extra_files.items()
+            ]
+        elif client_input.url:
+            sources = [{"path": client_input.path, "url": client_input.url}]
+        else:
+            continue
+        for source in sources:
+            action = action_mapper.action(source, path_type.INPUT)
+            if not isinstance(action, BaseRemoteTransferAction) and not os.path.exists(source["path"]):
+                raise GalaxyMisconfiguredException(
+                    f"object_store_staging stages {source['path']} from a URL, but the "
+                    f"destination's file_actions give it the {action.action_type!r} action, which reads its path, "
+                    f"and Galaxy has not pulled it there. Stage it with {' or '.join(URL_FILE_ACTIONS)}."
+                )
 
 
 def _lacks_exit_code(full_status: dict[str, Any]) -> bool:
@@ -1967,8 +2029,15 @@ class PulsarComputeEnvironment(ComputeEnvironment):
         if self.object_store_staging in OBJECT_STORE_STAGING_MODES and dataset.dataset.id is not None:
             local_extra_files_path = dataset.dataset.get_extra_files_path(sync_cache=False)
             if local_extra_files_path not in self.input_extra_files:
-                # Listed now, so a store that can't list fails the job here with its reason.
-                names = dataset.dataset.list_extra_files()
+                # Listed now, so a store that can't list fails the job while it is prepared.
+                try:
+                    names = dataset.dataset.list_extra_files()
+                except NotImplementedError as e:
+                    raise GalaxyMisconfiguredException(
+                        f"object_store_staging cannot stage the extra files of dataset "
+                        f"{dataset.dataset.id} from its object store ({e}); stage this destination's inputs by path, "
+                        "without object_store_staging."
+                    ) from e
                 self.input_extra_files[local_extra_files_path] = (dataset.dataset.id, names)
         else:
             local_extra_files_path = dataset.extra_files_path
@@ -2099,3 +2168,10 @@ class PulsarComputeEnvironment(ComputeEnvironment):
 class UnsupportedPulsarException(Exception):
     def __init__(self, needed):
         super().__init__(UPGRADE_PULSAR_ERROR % needed)
+
+
+class GalaxyMisconfiguredException(ConfigurationError):
+    """A destination misconfiguration the job fails with, so its message tells users to contact their administrator."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(f"{MISCONFIGURED_ERROR} {message}")

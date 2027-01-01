@@ -275,6 +275,21 @@ describe("DatasetView", () => {
             expect(wrapper.find(".dataset-view").exists()).toBe(false);
         });
 
+        it("keeps the open tab while a history update reloads the dataset details", async () => {
+            const wrapper = await mountDatasetView("edit");
+            expect(wrapper.find("dataset-attributes-stub").exists()).toBe(true);
+
+            server.use(http.get("/api/datasets/:dataset_id", () => new Promise(() => {})));
+            // A history update stores the changed dataset as a summary, which makes the store fetch its details again
+            const summary = { id: DATASET_ID, name: "Test Dataset", state: "ok", history_content_type: "dataset" };
+            useDatasetStore().saveDatasets([summary]);
+            await flushPromises();
+
+            expect(useDatasetStore().isLoadingDataset(DATASET_ID)).toBe(true);
+            expect(wrapper.find(".loading-message").exists()).toBe(false);
+            expect(wrapper.find("dataset-attributes-stub").exists()).toBe(true);
+        });
+
         it("renders dataset information", async () => {
             const wrapper = await mountDatasetView();
 
@@ -418,7 +433,7 @@ describe("DatasetView", () => {
             const wrapper = await mountDatasetView("preview", { dataset: detailedDataset });
 
             const editTab = wrapper.find(".dataset-edit-tab");
-            expect(editTab.attributes("title")).toBe("Edit dataset attributes and metadata");
+            expect(editTab.attributes("title")).toBe("Edit name, metadata, datatype and permissions");
             expect(editTab.find(".nav-link").attributes("disabled")).not.toBe("true");
             expect(wrapper.find("[data-label='Database/Build']").element.tagName).toBe("A");
         });

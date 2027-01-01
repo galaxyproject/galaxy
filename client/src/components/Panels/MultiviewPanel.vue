@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faPlus, faUndo } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -14,6 +13,7 @@ import { localize } from "@/utils/localization";
 import { withPrefix } from "@/utils/redirect";
 import { errorMessageAsString } from "@/utils/simple-error";
 
+import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
 import FilterMenu from "@/components/Common/FilterMenu.vue";
@@ -144,9 +144,9 @@ function userTitle(title: string) {
         </template>
 
         <div v-if="isAnonymous">
-            <BBadge class="alert-info w-100 mx-2">
+            <GAlert show class="mb-2 mx-2" variant="info">
                 Please <a :href="withPrefix('/login')">log in or register</a> to create multiple histories.
-            </BBadge>
+            </GAlert>
         </div>
 
         <HistoryList

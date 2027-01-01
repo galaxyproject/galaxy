@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { BBadge } from "bootstrap-vue";
 import { computed, ref } from "vue";
 
 import { bytesToString } from "@/utils/utils";
 
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import Popper from "@/components/Popper/Popper.vue";
 
 interface Props {
@@ -78,7 +78,7 @@ const deltaChangePercentOfCurrent = computed(() => {
     <div class="storage-quota-impact-bar py-2">
         <div class="d-flex align-items-center mb-1">
             <span class="small text-muted font-weight-bold">{{ props.storeLabel }}</span>
-            <BBadge v-if="props.isTargetStore" variant="info" class="ml-2">Target</BBadge>
+            <GBadge v-if="props.isTargetStore" variant="info" class="ml-2">Target</GBadge>
         </div>
 
         <div

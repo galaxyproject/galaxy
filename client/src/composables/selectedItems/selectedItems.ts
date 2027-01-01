@@ -33,7 +33,8 @@ export function useSelectedItems<T, ComponentType extends ComponentInstanceExten
     const lastInRange = ref<T>();
     const lastItemId = ref<string | null>(null);
 
-    const currItemFocused = useActiveElement();
+    const activeElement = useActiveElement();
+    const currItemFocused = computed(() => resolveClickTarget(activeElement.value));
 
     const selectionSize = computed(() => (isQuerySelection.value ? totalItemsInQuery.value : selectedItems.value.size));
     const isQuerySelection = computed(() => allSelected.value && totalItemsInQuery.value !== selectedItems.value.size);
@@ -317,7 +318,8 @@ export function useSelectedItems<T, ComponentType extends ComponentInstanceExten
     }
 
     function onKeyDown(item: T, event: KeyboardEvent) {
-        if (!validateClassList((event.target as HTMLElement)?.classList)) {
+        const target = resolveClickTarget(event.target as HTMLElement | null);
+        if (!target || !validateClassList(target.classList)) {
             return;
         }
 
@@ -375,6 +377,17 @@ export function useSelectedItems<T, ComponentType extends ComponentInstanceExten
             }
         }
         return true;
+    }
+
+    /**
+     * The item an element stands for, if it is the button that stands for a whole item, or else the element itself.
+     * Such a button takes focus from its item, which must not look like a move between items.
+     */
+    function resolveClickTarget(element: Element | null | undefined) {
+        if (element?.matches("[data-item-click-target]")) {
+            return element.closest(`.${expectedKeyDownClass}`) ?? element;
+        }
+        return element;
     }
 
     /** If the event target does not match the expected class, or contains a disallowed class, ignore the event. */

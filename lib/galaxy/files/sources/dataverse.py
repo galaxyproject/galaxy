@@ -14,6 +14,7 @@ from galaxy.exceptions import (
     MessageException,
     ObjectNotFound,
 )
+from galaxy.files.checked_http import checked_session
 from galaxy.files.models import (
     AnyRemoteEntry,
     Entry,
@@ -53,6 +54,12 @@ def build_title_search_query(query: str | None) -> str:
         return "*"
     prefix_terms = " ".join(f"+{term}*" for term in terms)
     return f"title:({prefix_terms})"
+
+
+# Characters Dataverse does not allow in file names (FileMetadata.label).
+_FORBIDDEN_FILENAME_CHARS = re.compile(r'[:<>;#/"*|?\\]')
+# Dataverse takes the API token of the user in this header.
+API_KEY_HEADER = "X-Dataverse-Key"
 
 
 class DataverseDataset(TypedDict):
@@ -250,16 +257,34 @@ class DataverseRDMFilesSource(RDMFilesSource):
     def _is_zip_archive(self, file_name: str) -> bool:
         return file_name.endswith(".zip")
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]) -> bool:
+        # Uploads always add a new file (Dataverse renames duplicates), and listed paths are ids, not names.
+        return False
+
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
-    ):
-        """Used when uploading files to dataverse."""
+    ) -> str | None:
+        """Used when uploading files to dataverse.
+
+        Returns the path of the stored file, which identifies it by ID: Dataverse can't find files by name,
+        and it may store the file under another name.
+        """
         self._ensure_target_in_container(target_path)
         dataset_id, _ = self.parse_path(target_path)
         # parse_path expands the last segment into a dataset-scoped persistent ID, but the
-        # upload needs the bare filename (Dataverse rejects names containing '/' or ':').
-        filename = target_path.rsplit("/", 1)[-1]
-        self.repository.upload_file_to_draft_container(dataset_id, filename, native_path, context)
+        # upload needs the bare filename, without the characters Dataverse refuses.
+        filename = _FORBIDDEN_FILENAME_CHARS.sub("_", target_path.rsplit("/", 1)[-1])
+        stored_files = self.repository.add_file_to_dataset(dataset_id, filename, native_path, context)
+        stored_file = stored_files[0].get("dataFile") if len(stored_files) == 1 else None
+        if not stored_file:
+            return None
+        # Dataverse unpacks zip archives into their members; _realize_to reads those back as a zip of the
+        # whole dataset when given the archive's name, so keep the target path for them.
+        is_unpacked_zip = self._is_zip_archive(filename) and not self._is_zip_archive(stored_file.get("filename", ""))
+        if is_unpacked_zip:
+            return None
+        file_identifier = self.repository.file_identifier(stored_file)
+        return self.to_relative_path(self.repository.to_plugin_uri(dataset_id, file_identifier))
 
 
 class DataverseRepositoryInteractor(RDMRepositoryInteractor):
@@ -269,6 +294,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
     _LEGACY_HASH_MAP: dict[str, HashFunctionNames] = {
         hash_name.lower().replace("-", ""): hash_name for hash_name in _SUPPORTED_HASHES
     }
+    credential_headers = (API_KEY_HEADER,)
 
     @property
     def api_base_url(self) -> str:
@@ -411,7 +437,9 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, collection_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_collection_url(parent_alias), data=collection_payload, headers=headers)
+        response = self._request(
+            "POST", self.create_collection_url(parent_alias), data=collection_payload, headers=headers
+        )
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -419,7 +447,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, dataset_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
+        response = self._request("POST", self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -431,13 +459,30 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         context: FilesSourceRuntimeContext[RDMFileSourceConfiguration],
     ):
         """Uploads a file to a draft dataset in the repository."""
+        self.add_file_to_dataset(dataset_id, filename, file_path, context)
+
+    def add_file_to_dataset(
+        self,
+        dataset_id: str,
+        filename: str,
+        file_path: str,
+        context: FilesSourceRuntimeContext[RDMFileSourceConfiguration],
+    ) -> list[dict[str, Any]]:
+        """Uploads a file to a draft dataset and returns the files Dataverse stored.
+
+        That is the file itself, or the members of a zip archive, which Dataverse unpacks.
+        """
         headers = self._get_request_headers(context, auth_required=True)
 
         with open(file_path, "rb") as file:
             files = {"file": (filename, file)}
             add_files_url = self.add_files_to_dataset_url(dataset_id)
-            response = requests.post(add_files_url, files=files, headers=headers)
-            self._ensure_response_has_expected_status_code(response, 200)
+            response = self._request("POST", add_files_url, files=files, headers=headers)
+            # Dataverse's message is often just "Failed to add file to dataset.", so name the file.
+            self._ensure_response_has_expected_status_code(
+                response, 200, action=f"add file '{filename}' to dataset {dataset_id}"
+            )
+        return response.json().get("data", {}).get("files", [])
 
     def download_file_from_container(
         self,
@@ -467,7 +512,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             # pass the token as a header only when using the API
             headers.update(self._get_request_headers(context))
         try:
-            with requests.Session() as session:
+            with checked_session(self.plugin.fetch_url_allowlist, self.credential_headers) as session:
                 with session.get(
                     download_file_content_url,
                     headers=headers,
@@ -514,20 +559,17 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             )
         return rval
 
+    @staticmethod
+    def file_identifier(data_file: dict[str, Any]) -> str:
+        """Identify a file by its persistent ID, or by its database ID prefixed with 'id:' when it has none
+        (e.g. when FilePIDsEnabled is false on the Dataverse instance)."""
+        return data_file.get("persistentId") or f"id:{data_file.get('id')}"
+
     def _get_files_from_response(self, dataset_id: str, response: dict) -> list[RemoteFile]:
         rval: list[RemoteFile] = []
         for entry in response:
             dataFile = entry.get("dataFile")
-            # Use persistentId if available, otherwise fall back to database id
-            # The database id is prefixed with 'id:' to distinguish from DOI-based persistent IDs
-            file_persistent_id = dataFile.get("persistentId")
-            if file_persistent_id:
-                file_identifier = file_persistent_id
-            else:
-                # Fallback to database id when persistentId is not available
-                # (e.g., when FilePIDsEnabled is false on the Dataverse instance)
-                file_identifier = f"id:{dataFile.get('id')}"
-            uri = self.to_plugin_uri(dataset_id, file_identifier)
+            uri = self.to_plugin_uri(dataset_id, self.file_identifier(dataFile))
             # an ingested tabular file downloads as the converted .tab; its checksum is of the original (?format=original)
             hashes = None if dataFile.get("originalFileFormat") else self._get_file_hashes(dataFile)
             rval.append(
@@ -582,7 +624,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         auth_required: bool = False,
     ) -> dict:
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(request_url, params=params, headers=headers)
+        response = self._request("GET", request_url, params=params, headers=headers)
         self._ensure_response_has_expected_status_code(response, 200)
         return response.json()
 
@@ -590,19 +632,18 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration], auth_required: bool = False
     ):
         token = self.plugin.get_authorization_token(context)
-        headers = {"X-Dataverse-Key": f"{token}"} if token else {}
+        headers = {API_KEY_HEADER: f"{token}"} if token else {}
         if auth_required and token is None:
             self._raise_auth_required()
         return headers
 
-    def _ensure_response_has_expected_status_code(self, response, expected_status_code: int):
+    def _ensure_response_has_expected_status_code(self, response, expected_status_code: int, action: str | None = None):
         if response.status_code != expected_status_code:
             error_message = self._get_response_error_message(response)
             if response.status_code == 403:
                 self._raise_auth_required(error_message)
-            raise MessageException(
-                f"Request to {response.url} failed with status code {response.status_code}: {error_message}"
-            )
+            failure = f"Request to {response.url} failed with status code {response.status_code}: {error_message}"
+            raise MessageException(f"Could not {action}. {failure}" if action else failure)
 
     def _raise_auth_required(self, message: str | None = None):
         raise AuthenticationRequired(

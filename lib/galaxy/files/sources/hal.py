@@ -25,6 +25,7 @@ from galaxy.exceptions import (
     MessageException,
     ObjectNotFound,
 )
+from galaxy.files.checked_http import checked_session
 from galaxy.files.models import (
     AnyRemoteEntry,
     BaseFileSourceConfiguration,
@@ -37,10 +38,8 @@ from galaxy.files.sources import (
     BaseFilesSource,
     DEFAULT_PAGE_LIMIT,
 )
-from galaxy.files.uris import validate_non_local
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
-    requests,
     stream_to_path,
 )
 from galaxy.util.config_templates import TemplateExpansion
@@ -292,7 +291,8 @@ class HALFilesSource(BaseFilesSource[HALFileSourceTemplateConfiguration, HALFile
         """Validate every redirect before making the next request, including metadata-supplied URLs."""
         allowlist = self._file_sources_config.fetch_url_allowlist or []
         try:
-            with requests.Session() as session:
+            # The session checks each URL it requests and connects only to addresses that were checked.
+            with checked_session(allowlist) as session:
                 for _ in range(6):
                     parsed = urlsplit(url)
                     if (
@@ -302,7 +302,6 @@ class HALFilesSource(BaseFilesSource[HALFileSourceTemplateConfiguration, HALFile
                         or parsed.password
                     ):
                         raise MessageException("Invalid HAL HTTP URL.")
-                    validate_non_local(url, allowlist)
                     headers = {"User-Agent": "Galaxy HAL file source"}
                     if method == "HEAD":
                         headers["Accept-Encoding"] = "identity"

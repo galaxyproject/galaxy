@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { faInfoCircle } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge, BListGroup, BListGroupItem } from "bootstrap-vue";
+import { BListGroup, BListGroupItem } from "bootstrap-vue";
 import { computed, onMounted, ref, watch } from "vue";
 
 import { GalaxyApi } from "@/api";
@@ -12,6 +12,7 @@ import { getIneligibleReasonDescription } from "@/utils/storageOperations";
 import { bytesToString } from "@/utils/utils";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import StorageQuotaImpactBar from "@/components/History/StorageOperations/StorageQuotaImpactBar.vue";
 import Popper from "@/components/Popper/Popper.vue";
 
@@ -223,12 +224,10 @@ function getObjectStoreLabel(storeId: string) {
 
         <!-- Eligibility summary -->
         <div class="d-flex align-items-center flex-wrap mb-3">
-            <BBadge variant="success" class="mr-2 mb-1 px-2 py-1">
-                {{ preview.eligibility.eligible_count }} eligible
-            </BBadge>
-            <BBadge :variant="hasIneligible ? 'danger' : 'secondary'" class="mr-3 mb-1 px-2 py-1">
+            <GBadge variant="success" class="mr-2 mb-1"> {{ preview.eligibility.eligible_count }} eligible </GBadge>
+            <GBadge :variant="hasIneligible ? 'danger' : 'secondary'" class="count-badge mr-3 mb-1">
                 {{ preview.eligibility.ineligible_count }} ineligible
-            </BBadge>
+            </GBadge>
             <span class="text-muted small mb-1">Estimated transfer: {{ transferEstimate }}</span>
         </div>
 
@@ -274,7 +273,7 @@ function getObjectStoreLabel(storeId: string) {
                     v-for="reason in ineligibleReasonBreakdown"
                     :key="reason.code"
                     class="px-0 py-2 d-flex align-items-start border-0">
-                    <BBadge variant="danger" class="mr-2 mt-1 flex-shrink-0">{{ reason.count }}</BBadge>
+                    <GBadge variant="danger" class="count-badge mr-2 mt-1 flex-shrink-0">{{ reason.count }}</GBadge>
                     <div>
                         <div class="font-weight-bold small">
                             {{ getIneligibleReasonDescription(reason.code).label }}
@@ -300,3 +299,11 @@ function getObjectStoreLabel(storeId: string) {
         </GAlert>
     </div>
 </template>
+
+<style scoped lang="scss">
+// Centers the status icon and the count on one line
+.g-badge.count-badge {
+    display: inline-flex;
+    align-items: center;
+}
+</style>

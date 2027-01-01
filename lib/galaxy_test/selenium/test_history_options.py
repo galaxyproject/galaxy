@@ -6,10 +6,9 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestHistoryOptions(SeleniumTestCase, UsesUploadActivity):
+class TestHistoryOptions(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test

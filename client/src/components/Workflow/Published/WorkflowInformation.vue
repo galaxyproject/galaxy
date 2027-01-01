@@ -64,7 +64,7 @@ function hasDoi() {
             <Heading v-localize h2 size="lg" class="mb-0">About This Workflow</Heading>
             <span class="ml-2">
                 <span data-description="workflow name"> {{ workflowInfo.name }} </span> - Version
-                {{ workflowInfo.version }}
+                {{ workflowInfo.version + 1 }}
             </span>
         </hgroup>
 

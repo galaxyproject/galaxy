@@ -8,7 +8,6 @@ from selenium.webdriver.common.by import By
 
 from galaxy.model.unittest_utils.store_fixtures import one_hda_model_store_dict
 from galaxy.selenium.navigates_galaxy import retry_call_during_transitions
-from galaxy.util.unittest_utils import skip_if_github_down
 from galaxy_test.base import rules_test_data
 from galaxy_test.base.populators import (
     flakey,
@@ -16,19 +15,19 @@ from galaxy_test.base.populators import (
 )
 from .framework import (
     managed_history,
+    playwright_only,
     retry_assertion_during_transitions,
     selenium_test,
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 APPLY_RULES_TUTORIAL_DATA_BASE_URL = (
     "https://raw.githubusercontent.com/jmchilton/galaxy/apply_rules_tutorials/test-data/rules"
 )
 
 
-class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivity):
+class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions):
     @selenium_test
     def test_run_tool_verify_contents_by_peek(self):
         self._run_environment_test_tool()
@@ -612,6 +611,52 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
 
         assert_pinned_value_selected()
 
+    @playwright_only("Selenium's drag_and_drop does not dispatch dragenter, which form data drops require")
+    @selenium_test
+    def test_batch_input_labels_dropped_collection_elements(self):
+        """Every hidden collection element dragged into a batch input gets the
+        server's label, not only the first one."""
+        history_id = self.current_history_id()
+        collection_hids = []
+        forward_labels = []
+        for content in ("first\n", "second\n"):
+            response = self.dataset_collection_populator.create_pair_in_history(
+                history_id, contents=[("forward", content), ("reverse", "reverse\n")], wait=True
+            )
+            hdca = self.dataset_collection_populator.wait_for_fetched_collection(response)
+            collection_hids.append(hdca["hid"])
+            forward = self.dataset_populator.get_history_dataset_details(
+                history_id, content_id=hdca["elements"][0]["object"]["id"]
+            )
+            forward_labels.append(f"{forward['hid']}: (hidden) {forward['name']}")
+
+        self.home()
+        self.tool_open("cat1")
+        self.components.tool_form.parameter_data_input_multiple(parameter="input1").wait_for_and_click()
+        drop_target = self.components.tool_form.parameter_data_drop_target(parameter="input1")
+        selected_tags = self.components.tool_form.parameter_data_selected_tag(parameter="input1")
+
+        @retry_assertion_during_transitions
+        def drop_forward_element(collection_view, expected_tags: int):
+            # The panel replaces its items once the collection has loaded, and a drop of a replaced item
+            # carries nothing: take the item anew on each try, and drop again only if the tag is missing.
+            if len(selected_tags.all()) < expected_tags:
+                self.drag_and_drop(collection_view.list_items.wait_for_visible(), drop_target.wait_for_visible())
+            assert len(selected_tags.all()) == expected_tags
+
+        for dropped, collection_hid in enumerate(collection_hids, start=1):
+            collection_view = self.history_panel_expand_collection(collection_hid)
+            drop_forward_element(collection_view, dropped)
+            collection_view.back_to_history.wait_for_and_click()
+
+        @retry_assertion_during_transitions
+        def assert_server_labels():
+            tags = self.components.tool_form.parameter_data_selected_tag(parameter="input1").all()
+            assert [tag.text for tag in tags] == forward_labels
+
+        assert_server_labels()
+        self.screenshot("tool_form_batch_dropped_collection_elements")
+
     @selenium_test
     def test_bibtex_rendering(self):
         self.home()
@@ -652,6 +697,34 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         assert "EuroScienceGateway" in grant_text
         assert "101057388" in grant_text
 
+    @selenium_test
+    def test_tool_help_markdown_relative_images(self):
+        self._assert_tool_help_images_load("help_images_markdown", 4)
+        self.screenshot("tool_form_help_markdown_relative_images")
+
+    @selenium_test
+    def test_tool_help_rst_relative_images(self):
+        self._assert_tool_help_images_load("help_images_rst", 4)
+        self.screenshot("tool_form_help_rst_relative_images")
+
+    def _assert_tool_help_images_load(self, tool_id, image_count):
+        self.home()
+        self.tool_open(tool_id)
+        help_image = self.components.tool_form.help_image
+        help_image.wait_for_present()
+
+        @retry_assertion_during_transitions
+        def assert_images_loaded():
+            images = help_image.all()
+            assert len(images) == image_count
+            for image in images:
+                loaded = self.execute_script("return arguments[0].complete && arguments[0].naturalWidth > 0;", image)
+                assert loaded, image.get_attribute("src")
+            return images
+
+        images = assert_images_loaded()
+        self.scroll_into_view(images[0])
+
     def _check_dataset_details_for_inttest_value(self, hid, expected_value="42"):
         tds = self._get_dataset_tool_parameters(hid)
         assert tds
@@ -681,7 +754,7 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         self.tool_form_execute()
 
 
-class TestLoggedInToolForm(SeleniumTestCase, UsesUploadActivity):
+class TestLoggedInToolForm(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test
@@ -868,7 +941,6 @@ class TestLoggedInToolForm(SeleniumTestCase, UsesUploadActivity):
 
     @selenium_test
     @managed_history
-    @skip_if_github_down
     @pytest.mark.gtn_screenshot
     @pytest.mark.local
     def test_run_apply_rules_tutorial(self):

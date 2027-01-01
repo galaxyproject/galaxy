@@ -34,7 +34,7 @@
                     <template v-slot:cell(name)="{ item, toggleDetails }">
                         <GLink class="font-weight-bold" @click.prevent="toggleDetails">
                             <div v-if="!isLatest(item)">
-                                <BBadge variant="danger" class="mb-2"> Newer version available! </BBadge>
+                                <GBadge class="mb-2" variant="danger"> Newer version available! </GBadge>
                             </div>
 
                             <div class="name">{{ item.name }}</div>
@@ -61,7 +61,6 @@
 <script>
 import { faAngleDoubleDown, faAngleDoubleUp } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 
 import { getAppRoot } from "@/onload/loadConfig";
 
@@ -70,15 +69,16 @@ import { Services } from "../services";
 import RepositoryDetails from "./Details.vue";
 import Monitor from "./Monitor.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GLink from "@/components/BaseComponents/GLink.vue";
 import GTable from "@/components/Common/GTable.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
 export default {
     components: {
-        GAlert,
-        BBadge,
         FontAwesomeIcon,
+        GAlert,
+        GBadge,
         GLink,
         GTable,
         LoadingSpan,

@@ -15,6 +15,7 @@ import { useUploadOptionBindings } from "@/composables/upload/uploadOptionBindin
 import { useUploadReadyState } from "@/composables/upload/uploadReadyState";
 import { useUploadTableSorting } from "@/composables/upload/uploadTableSorting";
 import { useUploadStaging } from "@/composables/upload/useUploadStaging";
+import localize from "@/utils/localization";
 import { buildPreparedUpload } from "@/utils/upload";
 import { mapToPasteUrlUpload } from "@/utils/upload/itemMappers";
 import { extractNameFromUrl, isValidUrl, validateUrl } from "@/utils/url";
@@ -219,7 +220,8 @@ const tableFields = computed<TableField[]>(() => [
     },
     {
         key: "actions",
-        label: "",
+        label: localize("Actions"),
+        hideLabel: true,
         sortable: false,
         width: "50px",
         align: "center",
@@ -364,8 +366,11 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                         <UploadTableOptionsHeader v-bind="headerOptionProps" v-on="headerOptionEvents" />
                     </template>
 
-                    <template v-slot:cell(options)="{ item }">
-                        <UploadTableOptionsCell v-bind="getRowOptionProps(item)" v-on="getRowOptionEvents(item)" />
+                    <template v-slot:cell(options)="{ item, index }">
+                        <UploadTableOptionsCell
+                            :data-test-id="`upload-row-${index + 1}-options`"
+                            v-bind="getRowOptionProps(item)"
+                            v-on="getRowOptionEvents(item)" />
                     </template>
 
                     <!-- Actions column -->

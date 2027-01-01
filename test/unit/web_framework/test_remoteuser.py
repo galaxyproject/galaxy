@@ -27,6 +27,7 @@ def _status_for(path_info: str) -> str:
         "/user/api_key",
         "/user/credentials",
         "/user/external_ids",
+        "/user/extra_preferences",
         "/user/notifications",
         "/user/notifications/preferences",
         "/user/permissions",

@@ -16,6 +16,7 @@ from galaxy.exceptions import (
     MessageException,
     RequestParameterInvalidException,
 )
+from galaxy.files.checked_http import checked_request
 from galaxy.files.models import (
     AnyRemoteEntry,
     BaseFileSourceConfiguration,
@@ -38,6 +39,10 @@ AccessTokenField = Field(
 )
 
 DriveMode = Literal["appfolder", "full"]
+
+
+class PathNotFoundInOneDrive(RequestParameterInvalidException):
+    """OneDrive answered that the path does not exist. An address that could not be checked is not this error."""
 
 
 class OneDriveFileSourceTemplateConfiguration(BaseFileSourceTemplateConfiguration):
@@ -101,7 +106,15 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
         **kwargs,
     ) -> requests.Response:
         try:
-            response = requests.request(method, url, headers=self._headers(context.config), timeout=timeout, **kwargs)
+            # drive_api_base is part of the configuration, so the address is checked like that of any other server.
+            response = checked_request(
+                method,
+                url,
+                self._file_sources_config.fetch_url_allowlist,
+                headers=self._headers(context.config),
+                timeout=timeout,
+                **kwargs,
+            )
         except requests.exceptions.RequestException as exc:
             raise MessageException(f"Error connecting to OneDrive. Reason: {exc}") from exc
 
@@ -110,7 +123,7 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
                 "Permission denied while accessing OneDrive. Check the Microsoft app registration, granted scopes, and the stored user authorization."
             )
         if response.status_code == 404:
-            raise RequestParameterInvalidException(f"Path not found in OneDrive: {url}")
+            raise PathNotFoundInOneDrive(f"Path not found in OneDrive: {url}")
         if not response.ok:
             try:
                 payload = response.json()
@@ -159,6 +172,13 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
         items = response.json().get("value", [])
         entries = [self._entry_from_item(item, path) for item in items]
         return entries, len(entries)
+
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[OneDriveFilesSourceConfiguration]) -> bool:
+        try:
+            self._request("GET", self._item_url(context.config, path), context)
+        except PathNotFoundInOneDrive:
+            return False
+        return True
 
     def _realize_to(
         self, source_path: str, native_path: str, context: FilesSourceRuntimeContext[OneDriveFilesSourceConfiguration]

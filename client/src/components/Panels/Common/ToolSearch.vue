@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { nextTick } from "vue";
-import { onMounted, onUnmounted, type PropType, watch } from "vue";
+import { onMounted, onUnmounted, type PropType, ref, watch } from "vue";
 
 import { FAVORITES_KEYS, MIN_TOOL_QUERY_LENGTH, searchTools } from "@/components/Panels/utilities";
 import { type Tool, type ToolPanelItem, type ToolSection, useToolStore } from "@/stores/toolStore";
@@ -53,6 +53,8 @@ const emit = defineEmits<{
     ): void;
     (e: "onQuery", query: string): void;
 }>();
+
+const delayedInput = ref<InstanceType<typeof DelayedInput> | null>(null);
 
 const { currentFavorites } = storeToRefs(useUserStore());
 const toolStore = useToolStore();
@@ -273,11 +275,16 @@ function post(message: object) {
         });
     }
 }
+
+defineExpose({
+    focusInput: () => delayedInput.value?.focusInput(),
+});
 </script>
 
 <template>
     <div v-if="searchWorker || !props.useWorker">
         <DelayedInput
+            ref="delayedInput"
             class="mb-3"
             :model-value="props.query"
             :delay="200"

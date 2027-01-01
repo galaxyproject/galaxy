@@ -28,7 +28,6 @@ const isSelected = computed(() => props.currentPanelView === props.panelView.id)
 
 <template>
     <GDropdownItem
-        class="ml-1"
         :title="props.panelView.description"
         :data-panel-id="panelView.id"
         :active="isSelected"

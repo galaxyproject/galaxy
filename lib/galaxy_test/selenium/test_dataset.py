@@ -4,13 +4,12 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 TEST_ANNOTATION = "my cool annotation"
 TEST_INFO = "my cool info"
 
 
-class TestDataset(UsesUploadActivity, SeleniumTestCase):
+class TestDataset(SeleniumTestCase):
     ensure_registered = True
 
     def _upload_single_file(self, test_path, ext=None):
@@ -19,7 +18,7 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
         item = uploader.stage_local_file(test_path)
         if ext is not None:
             item.set_extension(ext)
-        uploader._start_and_wait_for_uploaded_hids()
+        uploader.start_and_wait_for_uploaded_hids()
         after_latest_history_item = self.latest_history_entry()
         assert after_latest_history_item
         if before_latest_history_item is not None:
@@ -27,11 +26,16 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
         return after_latest_history_item
 
     def _click_and_assert_success_alert(self, button):
-        """Click an Edit Dataset Attributes ``button`` and assert its alert reports success."""
+        """Click a dataset edit view ``button`` and assert its alert reports success."""
         button.wait_for_and_click()
+        self._assert_success_alert()
+
+    def _assert_success_alert(self) -> str:
+        """Assert the dataset edit view alert reports success and return its text."""
         alert = self.components.edit_dataset_attributes.alert
-        alert.wait_for_visible()
-        assert alert.has_class("alert-success")
+        text = alert.wait_for_text()
+        assert alert.has_class("alert-success"), text
+        return text
 
     @selenium_test
     @managed_history
@@ -70,6 +74,18 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
 
         self.scroll_into_view(rows[-1])
         dataset_display.tabular_row(index=initial_rows + 1).wait_for_present()
+
+    @selenium_test
+    @managed_history
+    def test_history_dataset_copy_link(self):
+        hda = self.dataset_populator.new_dataset(self.current_history_id(), content="a\n", wait=True)
+        self.home()
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_click_item_title(hid=1, wait=True)
+        download_path = f"api/datasets/{hda['id']}/download?to_ext=txt"
+        download_button = self.history_panel_item_component(hid=1).download_button
+        assert download_button.wait_for_visible().get_attribute("href").endswith(f"/{download_path}")
+        assert self.history_panel_item_copy_link(1) == self.build_url(download_path)
 
     @selenium_test
     @managed_history
@@ -129,6 +145,32 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
 
     @selenium_test
     @managed_history
+    def test_history_dataset_hide_and_unhide_from_edit_view(self):
+        history_id = self.current_history_id()
+        hda = self.dataset_populator.new_dataset(history_id, content="1\n", wait=True)
+        hid = hda["hid"]
+        self.home()
+        self.history_panel_wait_for_hid_ok(hid)
+        self.history_panel_item_edit(hid=hid)
+        edit_form = self.components.edit_dataset_attributes
+        assert edit_form.visible_switch.wait_for_visible().is_selected()
+        self.screenshot("dataset_edit_visible")
+
+        edit_form.visible_switch.wait_for_and_click()
+        self._click_and_assert_success_alert(edit_form.save_button)
+        self.history_panel_wait_for_hid_hidden(hid)
+        assert not edit_form.visible_switch.wait_for_visible().is_selected()
+        assert not self.dataset_populator.get_history_dataset_details(history_id, hid=hid)["visible"]
+        self.screenshot("dataset_edit_hidden")
+
+        edit_form.visible_switch.wait_for_and_click()
+        self._click_and_assert_success_alert(edit_form.save_button)
+        self.history_panel_wait_for_hid_visible(hid)
+        assert edit_form.visible_switch.wait_for_visible().is_selected()
+        assert self.dataset_populator.get_history_dataset_details(history_id, hid=hid)["visible"]
+
+    @selenium_test
+    @managed_history
     def test_history_dataset_auto_detect_datatype(self):
         expected_datatype = "txt"
         provided_datatype = "tabular"
@@ -152,6 +194,44 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
         datatypes_tab.wait_for_and_click()
 
         assert datatype_component.wait_for_text() == expected_datatype
+
+    @selenium_test
+    @managed_history
+    def test_history_dataset_change_datatype(self):
+        history_id = self.current_history_id()
+        self.dataset_populator.new_dataset(history_id, content="chr1\t100\t200\tr1\t0\t+\n", file_type="txt", wait=True)
+        self.home()
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_item_edit(hid=1)
+        edit_dataset_attributes = self.components.edit_dataset_attributes
+        # bed must be picked exactly; typing it also lists bedgraph, bigbed, ...
+        self.edit_dataset_datatype("bed")
+        assert self._assert_success_alert() == "Changed the type to bed."
+        self.history_panel_wait_for_hid_ok(1)
+        assert self.dataset_populator.get_history_dataset_details(history_id, hid=1)["extension"] == "bed"
+        self.screenshot("dataset_edit_change_datatype")
+
+        # reopen and check the Datatypes tab shows the new type
+        self.home()
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_item_edit(hid=1)
+        edit_dataset_attributes.datatypes_tab.wait_for_and_click()
+        assert edit_dataset_attributes.datatype_dropdown.wait_for_text() == "bed"
+
+    @selenium_test
+    @managed_history
+    def test_history_dataset_convert_datatype(self):
+        history_id = self.current_history_id()
+        self.dataset_populator.new_dataset(history_id, content="a\tb\n1\t2\n", file_type="tsv", wait=True)
+        self.home()
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_item_edit(hid=1)
+        self.edit_dataset_convert("csv")
+        self._assert_success_alert()
+        self.history_panel_wait_for_hid_ok(2)
+        assert self.dataset_populator.get_history_dataset_details(history_id, hid=2)["extension"] == "csv"
+        assert self.dataset_populator.get_history_dataset_content(history_id, hid=2).splitlines() == ["a,b", "1,2"]
+        self.screenshot("dataset_edit_convert_datatype")
 
     @selenium_test
     @managed_history

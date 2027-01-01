@@ -44,6 +44,7 @@ class AgentService:
             toolbox=toolbox,
             get_agent=self.registry.get_agent,
             get_capability_blurb=self.registry.get_capability_blurb,
+            container_allowlist=trans.app.dynamic_tool_manager.container_allowlist,
         )
 
     async def execute_agent(

@@ -5,11 +5,13 @@ import { watch } from "vue";
 import { useRouter } from "vue-router";
 
 import type { FilterFileSourcesOptions, RemoteEntry } from "@/api/remoteFiles";
-import type { TableField } from "@/components/Common/GTable.types";
 import type { SelectionItem } from "@/components/SelectionDialog/selectionTypes";
 import type { RemoteFileBrowserMode } from "@/composables/useRemoteFileBrowser";
 import { useRemoteFileBrowser } from "@/composables/useRemoteFileBrowser";
+import localize from "@/utils/localization";
 import { USER_FILE_PREFIX } from "@/utils/url";
+
+import { remoteFileBrowserFields } from "./browserFields";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
@@ -86,33 +88,7 @@ const {
 // Notify parent whenever selection count changes (used by modal to update OK button state)
 watch(selectionCount, (count) => emit("selection-change", count));
 
-const browserFields: TableField[] = [
-    {
-        key: "select",
-        label: "",
-        width: "40px",
-        align: "center",
-    },
-    {
-        key: "user",
-        label: "",
-        sortable: false,
-        width: "35px",
-        align: "center",
-    },
-    {
-        key: "name",
-        label: "Name",
-        sortable: false,
-        align: "center",
-    },
-    {
-        key: "details",
-        label: "Details",
-        sortable: false,
-        align: "left",
-    },
-];
+const browserFields = remoteFileBrowserFields();
 
 function onDirectoryClick(item: SelectionItem) {
     if (props.mode === "directory" || props.mode === "any") {
@@ -234,6 +210,7 @@ defineExpose({
                         :model-value="allSelectableSelected"
                         @change="toggleSelectAll"
                         @click.stop />
+                    <span v-else class="sr-only">{{ localize("Select") }}</span>
                 </template>
 
                 <!-- Per-row selection checkbox -->

@@ -9,6 +9,7 @@ from galaxy.exceptions import (
     MessageException,
     ObjectNotFound,
 )
+from galaxy.files.checked_http import checked_session
 from galaxy.files.models import (
     AnyRemoteEntry,
     Entry,
@@ -25,10 +26,8 @@ from galaxy.files.sources._rdm import (
     RDMFilesSource,
     RDMRepositoryInteractor,
 )
-from galaxy.files.uris import validate_non_local
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
-    requests,
     stream_to_open_named_file,
 )
 
@@ -137,6 +136,10 @@ class CKANRDMFilesSource(RDMFilesSource):
         dataset_id, resource_name = self.parse_path(source_path)
         self.repository.download_file_from_container(dataset_id, resource_name, native_path, context)
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]) -> bool:
+        # Uploads always add a new resource, so nothing is ever overwritten.
+        return False
+
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ):
@@ -228,7 +231,8 @@ class CKANRepositoryInteractor(RDMRepositoryInteractor):
         """Uploads a file as a new resource of an existing CKAN dataset."""
         headers = self._get_request_headers(context, auth_required=True)
         with open(file_path, "rb") as file:
-            response = requests.post(
+            response = self._request(
+                "POST",
                 f"{self.api_base_url}/resource_create",
                 data={"package_id": container_id, "name": filename},  # target dataset and display name
                 files={"upload": (filename, file)},  # filename for the download and the file content
@@ -255,19 +259,21 @@ class CKANRepositoryInteractor(RDMRepositoryInteractor):
                 f"The resource '{file_identifier}' is linked with an unsupported url scheme, "
                 "only http and https can be downloaded"
             )
-        # the url is taken from the CKAN metadata, so it has to be validated before Galaxy requests it
-        validate_non_local(download_url, self._allowlist)
         # CKAN resources can also be hosted on other servers, the token must not leak to them
         is_hosted_by_ckan = self._is_same_origin(download_url)
         headers = self._get_request_headers(context) if is_hosted_by_ckan else {}
-        with requests.get(
-            download_url,
-            headers=headers,
-            stream=True,
-            timeout=DEFAULT_SOCKET_TIMEOUT,
-        ) as response:
+        # the url is taken from the CKAN metadata: the session checks it, and each redirect hop, against the
+        # allowlist before it requests it, and connects only to checked addresses
+        with (
+            checked_session(self._allowlist) as session,
+            session.get(
+                download_url,
+                headers=headers,
+                stream=True,
+                timeout=DEFAULT_SOCKET_TIMEOUT,
+            ) as response,
+        ):
             self._ensure_download_response_is_ok(response, is_hosted_by_ckan)
-            validate_non_local(response.url, self._allowlist)  # the request could have been redirected
             response.raw.decode_content = True  # without this gzipped responses stay compressed
             target_file = open(file_path, "wb")  # the file descriptor is closed by stream_to_open_named_file
             stream_to_open_named_file(response.raw, target_file.fileno(), file_path)
@@ -358,7 +364,8 @@ class CKANRepositoryInteractor(RDMRepositoryInteractor):
     ) -> Any:
         """Calls an action of the CKAN Action API and returns the result of the payload."""
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(
+        response = self._request(
+            "GET",
             f"{self.api_base_url}/{action}",
             params=params,
             headers=headers,

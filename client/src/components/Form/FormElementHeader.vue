@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { faCheck, faExclamation, faExclamationCircle } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { computed } from "vue";
 
 import type { FormParameterTypes } from "./parameterTypes";
+
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 
 const props = defineProps<{
     type?: FormParameterTypes;
@@ -40,14 +41,14 @@ const badgeData = computed(() => {
 <template>
     <div class="d-flex align-items-center flex-gapx-1">
         <slot name="badges" />
-        <BBadge
+        <GBadge
             v-if="badgeData.message && props.type !== 'boolean'"
             v-g-tooltip.hover
             class="flex-gapx-1 form-element-header-badge"
             :class="populatedClass"
             :title="badgeData.message">
             <FontAwesomeIcon v-if="badgeData?.icon" :icon="badgeData.icon" :class="badgeData.class" fixed-width />
-        </BBadge>
+        </GBadge>
         <slot name="form-element" />
         <slot name="action-items" />
     </div>

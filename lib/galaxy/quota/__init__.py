@@ -328,10 +328,11 @@ ON CONFLICT
             with conn.begin():
                 if not for_sqlite:
                     # Lock the user rows in id order before the label rows, as a recalculation and a job finish
-                    # do, so they can't deadlock
+                    # do, so they can't deadlock. FOR UPDATE would also wait for the foreign key checks of a
+                    # job's transaction, which lock the user rows in no particular order.
                     lock_statement = f"""
 {with_quota_affected_users}
-SELECT id FROM galaxy_user WHERE id IN (SELECT user_id FROM quota_affected_users) ORDER BY id FOR UPDATE
+SELECT id FROM galaxy_user WHERE id IN (SELECT user_id FROM quota_affected_users) ORDER BY id FOR NO KEY UPDATE
 """
                     owner_ids = conn.execute(text(lock_statement), bind).scalars().all()
                 conn.execute(text(from_statement), bind)

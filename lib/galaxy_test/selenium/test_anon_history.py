@@ -3,10 +3,9 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestAnonymousHistories(SeleniumTestCase, UsesUploadActivity):
+class TestAnonymousHistories(SeleniumTestCase):
     @selenium_test
     def test_anon_history_landing(self):
         self.home()

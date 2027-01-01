@@ -48,6 +48,51 @@ class TestToolPanelSearchPlaywright(SeleniumTestCase):
 
         tool_panel.tool_link(tool_id="__FILTER_FAILED_DATASETS__").wait_for_visible()
 
+    @selenium_test
+    def test_show_full_section_from_search_results(self):
+        self.home()
+        self.open_toolbox()
+        search = self.components.tools.search
+        tool_panel = self.components.tool_panel
+        section_tool = tool_panel.tool_link(tool_id="Filter1")
+        # In another section or in none, depending on the tool configuration.
+        other_tool = tool_panel.tool_link(tool_id="__FILTER_FAILED_DATASETS__")
+        search.wait_for_and_send_keys("id:filter")
+        tool_panel.toggle_sections_button.wait_for_and_click()
+        section_tool.wait_for_visible()
+        other_tool.wait_for_visible()
+
+        section_name = tool_panel.section_name(section_id="filter").wait_for_text()
+        tool_panel.show_full_section(section_id="filter").wait_for_and_click()
+        self._wait_on(lambda: search.wait_for_value() == f"section:{section_name}", "the search to be for the section")
+        other_tool.wait_for_absent_or_hidden()
+        section_tool.wait_for_visible()
+        self.screenshot("tool_panel_search_full_section")
+
+    @selenium_test
+    def test_recent_tools_label_toggles_and_clears(self):
+        self.login()
+        self.home()
+        self.run_environment_test_tool()
+        self.history_panel_wait_for_hid_visible(1)
+        self.home()
+        self.open_toolbox()
+        self.swap_to_tool_panel("my_panel")
+
+        tool_panel = self.components.tool_panel
+        label = tool_panel.recent_tools_label
+        tool_link = tool_panel.tool_link(tool_id="environment_variables")
+        tool_link.wait_for_visible()
+        self.screenshot("tool_panel_recent_tools")
+        # The whole label toggles, not only its text.
+        label.wait_for_and_click()
+        tool_link.wait_for_absent_or_hidden()
+        label.wait_for_and_click()
+        tool_link.wait_for_visible()
+
+        tool_panel.clear_recent_tools.wait_for_and_click()
+        label.wait_for_absent_or_hidden()
+
     @playwright_only("Validates mixed-type top-level favorite reordering with Playwright backend.")
     @selenium_test
     @skip_without_tool("cat1")

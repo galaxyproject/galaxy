@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import { type ComponentSize, prefix } from "../componentVariants";
 
@@ -31,14 +31,34 @@ const stateClass = computed(() => {
 
 const inputElement = ref<HTMLInputElement | null>(null);
 
+// Last value emitted since modelValue changed; a change event can arrive before the parent passes it back
+let emittedValue: string | null | undefined;
+
+watch(
+    () => props.modelValue,
+    () => {
+        emittedValue = undefined;
+    },
+);
+
 const inputValue = computed({
     get() {
         return props.modelValue;
     },
     set(value) {
-        emit("update:modelValue", value ?? null);
+        emittedValue = value ?? null;
+        emit("update:modelValue", emittedValue);
     },
 });
+
+// v-model listens to input only. A value set without an input event, like WebDriver's clear(), fires change alone.
+function onChange(event: Event) {
+    const value = (event.target as HTMLInputElement).value;
+    const current = emittedValue !== undefined ? emittedValue : props.modelValue;
+    if (value !== (current ?? "")) {
+        inputValue.value = value;
+    }
+}
 
 defineExpose({
     focus() {
@@ -58,6 +78,7 @@ defineExpose({
         class="g-form-input"
         :class="[sizeClass, stateClass]"
         :aria-invalid="props.state === false ? 'true' : undefined"
+        @change="onChange"
         @keydown="(event: KeyboardEvent) => emit('keydown', event)"
         @blur="(event: FocusEvent) => emit('blur', event)" />
 </template>

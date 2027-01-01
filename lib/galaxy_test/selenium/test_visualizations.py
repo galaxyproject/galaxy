@@ -7,14 +7,13 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 HG18_DBKEY_TEXT = "Human Mar. 2006 (NCBI36/hg18) (hg18)"
 HG18_TITLE = "Human (hg18)"
 HG38_TITLE = "Human (GRCh38/hg38)"
 
 
-class TestVisualizationsAnonymous(SeleniumTestCase, UsesUploadActivity):
+class TestVisualizationsAnonymous(SeleniumTestCase):
     @skip_without_datatype("png")
     @skip_without_visualization_plugin("annotate_image")
     @selenium_test
@@ -59,7 +58,7 @@ class TestVisualizationsAnonymous(SeleniumTestCase, UsesUploadActivity):
             self.screenshot("visualization_plugin_charts_h5web_landing")
 
 
-class TestVisualizations(SeleniumTestCase, UsesUploadActivity):
+class TestVisualizations(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test
@@ -105,7 +104,8 @@ class TestVisualizations(SeleniumTestCase, UsesUploadActivity):
             self.screenshot("visualization_plugin_igv_default_genome")
 
         dataset_component = self.history_panel_ensure_showing_item_details(hid)
-        dataset_component.dbkey.wait_for_and_click()
+        with self.accept_alert():
+            dataset_component.dbkey.wait_for_and_click()
         self.edit_dataset_dbkey(HG18_DBKEY_TEXT)
         self.show_dataset_visualization(hid, visualization_id="igv")
 

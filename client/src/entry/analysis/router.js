@@ -40,7 +40,6 @@ import CreateUserFileSource from "@/components/FileSources/Templates/CreateUserF
 import FormGeneric from "@/components/Form/FormGeneric.vue";
 import GalaxyAI from "@/components/GalaxyAI.vue";
 import GalaxyWizard from "@/components/GalaxyWizard.vue";
-import GridInvocation from "@/components/Grid/GridInvocation.vue";
 import GridPage from "@/components/Grid/GridPage.vue";
 import GridVisualization from "@/components/Grid/GridVisualization.vue";
 import HelpTerm from "@/components/Help/HelpTerm.vue";
@@ -89,6 +88,7 @@ import TourList from "@/components/Tour/TourList.vue";
 import CredentialsManagement from "@/components/User/Credentials/CredentialsManagement.vue";
 import CustomBuilds from "@/components/User/CustomBuilds.vue";
 import HistoryStorageOverview from "@/components/User/DiskUsage/Visualizations/HistoryStorageOverview.vue";
+import UserExtraPreferences from "@/components/User/ExtraPreferences/UserExtraPreferences.vue";
 import NotificationsPreferences from "@/components/User/Notifications/NotificationsPreferences.vue";
 import UserDatasetPermissions from "@/components/User/UserDatasetPermissions.vue";
 import UserOidcProfile from "@/components/User/UserOidcProfile.vue";
@@ -101,6 +101,7 @@ import VisualizationDisplay from "@/components/Visualizations/VisualizationDispl
 import VisualizationPublished from "@/components/Visualizations/VisualizationPublished.vue";
 import HistoryInvocations from "@/components/Workflow/HistoryInvocations.vue";
 import TrsSearch from "@/components/Workflow/Import/TrsSearch.vue";
+import InvocationList from "@/components/Workflow/Invocation/InvocationList.vue";
 import InvocationReport from "@/components/Workflow/InvocationReport.vue";
 import CuratedWorkflowList from "@/components/Workflow/List/CuratedWorkflowList.vue";
 import WorkflowList from "@/components/Workflow/List/WorkflowList.vue";
@@ -687,6 +688,14 @@ export function getRouter(Galaxy) {
                         redirect: redirectAnon(),
                     },
                     {
+                        path: "user/extra_preferences",
+                        component: UserExtraPreferences,
+                        props: (route) => ({
+                            id: route.query.id,
+                        }),
+                        redirect: redirectAnon(),
+                    },
+                    {
                         path: "user/oidc-profile",
                         component: UserOidcProfile,
                         redirect:
@@ -820,7 +829,7 @@ export function getRouter(Galaxy) {
                     },
                     {
                         path: "workflows/invocations",
-                        component: GridInvocation,
+                        component: InvocationList,
                         redirect: redirectAnon(),
                     },
                     {

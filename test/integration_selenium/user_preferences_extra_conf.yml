@@ -1,0 +1,12 @@
+preferences:
+    selenium_section:
+        description: Selenium extra configurations
+        inputs:
+            - name: endpoint
+              label: Endpoint
+              type: text
+              required: False
+            - name: token
+              label: Token
+              type: secret
+              required: False

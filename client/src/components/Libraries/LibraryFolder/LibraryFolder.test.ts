@@ -5,13 +5,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import LibraryFolder from "./LibraryFolder.vue";
 
+const LONG_MESSAGE = "Paired reads from the second sequencing run of the pilot";
+
 const { totalRows } = vi.hoisted(() => ({ totalRows: { value: 1 } }));
 
 vi.mock("./services", () => ({
     Services: class {
         getFolderContents() {
             return Promise.resolve({
-                folder_contents: [{ id: "dataset_id", type: "file", name: "reads.fastq", deleted: false }],
+                folder_contents: [
+                    { id: "dataset_id", type: "file", name: "reads.fastq", deleted: false, message: LONG_MESSAGE },
+                ],
                 metadata: { can_add_library_item: true, total_rows: totalRows.value, full_path: [] },
             });
         }
@@ -58,6 +62,16 @@ describe("LibraryFolder", () => {
         await flushPromises();
 
         expect(rowCheckboxNames(wrapper)).toEqual(["Select for bulk actions", "Select reads.fastq"]);
+    });
+
+    it("expands a long message without selecting its row", async () => {
+        const wrapper = await mountLibraryFolder();
+        expect(wrapper.text()).not.toContain(LONG_MESSAGE);
+
+        await wrapper.get("tbody button.more-text-btn").trigger("click");
+
+        expect(wrapper.text()).toContain(LONG_MESSAGE);
+        expect(wrapper.get<HTMLInputElement>("tbody input[type='checkbox']").element.checked).toBe(false);
     });
 
     it("links each dataset row to its dataset route", async () => {

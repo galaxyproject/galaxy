@@ -5,7 +5,11 @@ OAuth 2.0 and OpenID Connect Authentication and Authorization Controller.
 import datetime
 import json
 import logging
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import (
+    Any,
+    TYPE_CHECKING,
+)
 from urllib.parse import quote
 
 import jwt
@@ -15,6 +19,7 @@ from galaxy import (
     web,
 )
 from galaxy.authnz.flow_state import InvalidFlow
+from galaxy.authnz.psa_authnz import SESSION_LOGIN_COOKIE_NAME
 from galaxy.util import (
     asbool,
     is_safe_local_redirect,
@@ -61,6 +66,23 @@ def login_destination(trans) -> str:
     return url_for(login_next) if is_safe_local_redirect(login_next) else login_next
 
 
+def remember_login(trans, provider: str, user) -> None:
+    """Record the provider and login a session was started with, so logout can end the same one."""
+    trans.set_cookie(value=provider, name=PROVIDER_COOKIE_NAME)
+    # social-core sets social_user on the user it logs in. A user created after confirmation has
+    # only one login and needs no id, but the cookie of an earlier session has to be cleared.
+    login = getattr(user, "social_user", None)
+    login_id = trans.app.security.encode_id(login.id) if login else ""
+    trans.set_cookie(value=login_id, name=SESSION_LOGIN_COOKIE_NAME)
+
+
+def json_response(trans, status: int, data: dict[str, Any]) -> str:
+    trans.response.status = status
+    trans.response.set_content_type("application/json")
+    trans.response.headers["Cache-Control"] = "no-store"
+    return json.dumps(data)
+
+
 class OIDC(BaseUIController):
     @web.json
     @web.expose
@@ -82,16 +104,17 @@ class OIDC(BaseUIController):
 
         # Process PSA tokens (unified authentication system)
         for authnz in trans.user.social_auth:
+            # Name the provider as the configuration does, not by its PSA backend name
+            # (e.g. "google", not "google-openidconnect").
+            provider = trans.app.authnz_manager.unify_provider_name(authnz.provider) or authnz.provider
             token_info = {
                 "id": trans.app.security.encode_id(authnz.id),
-                "provider": authnz.provider,
+                "provider": provider,
                 "email": authnz.uid,
             }
 
             # Add provider label if available
-            provider_label = trans.app.authnz_manager.oidc_backends_config.get(authnz.provider, {}).get(
-                "label", authnz.provider
-            )
+            provider_label = trans.app.authnz_manager.oidc_backends_config.get(provider, {}).get("label", provider)
             token_info["provider_label"] = provider_label
 
             # Try to extract expiration from id_token if available
@@ -192,8 +215,7 @@ class OIDC(BaseUIController):
                 "contact the Galaxy instance admin."
             )
         trans.handle_user_login(user)
-        # Record which idp provider was logged into, so we can logout of it later
-        trans.set_cookie(value=provider, name=PROVIDER_COOKIE_NAME)
+        remember_login(trans, provider, user)
         # Clear the login next cookie back to default.
         trans.set_cookie(value="/", name=LOGIN_NEXT_COOKIE_NAME)
         return trans.response.send_redirect(redirect_url)
@@ -207,11 +229,7 @@ class OIDC(BaseUIController):
         return self._complete_user_confirmation(trans, provider, kwargs, cancel=True)
 
     def _complete_user_confirmation(self, trans, provider, kwargs, cancel=False):
-        def respond(status, data):
-            trans.response.status = status
-            trans.response.set_content_type("application/json")
-            trans.response.headers["Cache-Control"] = "no-store"
-            return json.dumps(data)
+        respond = partial(json_response, trans)
 
         # Enforce these at the action, including the generic controller/action route.
         if trans.request.method != "POST":
@@ -237,24 +255,36 @@ class OIDC(BaseUIController):
         except exceptions.AuthenticationFailed:
             return respond(400, {"err_msg": str(InvalidFlow())})
         trans.handle_user_login(user)
-        trans.set_cookie(value=provider, name=PROVIDER_COOKIE_NAME)
+        remember_login(trans, provider, user)
         trans.set_cookie(value="/", name=LOGIN_NEXT_COOKIE_NAME)
         return respond(200, {"redirect_uri": redirect_url or url_for("/")})
 
     @web.expose
-    @web.require_login("authenticate against the selected identity provider")
-    def disconnect(self, trans: "GalaxyWebTransaction", provider, email=None, **kwargs):
-        if trans.user is None:
-            # Only logged in users are allowed here.
-            return
-        success, message, redirect_url = trans.app.authnz_manager.disconnect(
-            provider, trans, email, disconnect_redirect_url=url_for("/")
-        )
-        if success is False:
-            return trans.show_error_message(message)
-        if redirect_url is None:
-            redirect_url = url_for("/")
-        return trans.response.send_redirect(redirect_url)
+    def disconnect(self, trans: "GalaxyWebTransaction", provider, id=None, **kwargs):
+        """
+        DELETE /authnz/{provider}/disconnect/{id}
+            unlinks one of the user's logins, identified by its id in ``GET /authnz``.
+        """
+        respond = partial(json_response, trans)
+
+        # Enforce these at the action, including the generic controller/action route.
+        if trans.request.method != "DELETE":
+            trans.response.headers["Allow"] = "DELETE"
+            return respond(405, {"err_msg": "Disconnecting a login requires DELETE."})
+        if not trans.app.config.enable_oidc:
+            return respond(400, {"err_msg": "Third-party logins are not enabled on this Galaxy instance."})
+        if not trans.user:
+            return respond(403, {"err_msg": "You must be logged in to disconnect a login."})
+        if message := trans.check_csrf_token(kwargs):
+            return respond(403, {"err_msg": message})
+        if not id:
+            return respond(400, {"err_msg": "The id of the login to disconnect is required."})
+        try:
+            login_id = trans.app.security.decode_id(id, object_name="login")
+            trans.app.authnz_manager.disconnect(provider, trans, login_id)
+        except exceptions.MessageException as e:
+            return respond(e.status_code, {"err_msg": str(e)})
+        return respond(200, {})
 
     @web.json
     @web.expose

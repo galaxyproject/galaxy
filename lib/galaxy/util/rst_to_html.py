@@ -28,7 +28,16 @@ class FakeStream:
 
 @functools.cache
 def get_publisher(error=False):
+    class HTMLTranslator(docutils.writers.html4css1.HTMLTranslator):
+        # html4css1 writes SVG images as <object>, which the client's HTML sanitizer drops.
+        object_image_types = {
+            ext: media_type
+            for ext, media_type in docutils.writers.html4css1.HTMLTranslator.object_image_types.items()
+            if ext != ".svg"
+        }
+
     docutils_writer = docutils.writers.html4css1.Writer()
+    docutils_writer.translator_class = HTMLTranslator
     docutils_template_path = os.path.join(os.path.dirname(__file__), "docutils_template.txt")
     no_report_level = docutils.utils.Reporter.SEVERE_LEVEL + 1
     settings_overrides = {

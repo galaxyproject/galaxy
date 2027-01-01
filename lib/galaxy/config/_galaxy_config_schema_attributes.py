@@ -111,6 +111,9 @@ class GalaxyAppConfigurationAttributes:
     tool_search_index_dir: str
     tool_tag_mappings_file: str | None
     biotools_content_directory: str | None
+    tool_patch_paths: list[Any]
+    tool_patch_reproducibility: str
+    tool_patch_dependency_changes: bool
     biotools_use_api: bool
     biotools_service_cache_type: str
     biotools_service_cache_data_dir: str
@@ -143,6 +146,7 @@ class GalaxyAppConfigurationAttributes:
     smtp_username: str | None
     smtp_password: str | None
     smtp_ssl: bool
+    smtp_verify_certificate: bool
     mailing_join_addr: str | None
     mailing_join_subject: str
     mailing_join_body: str
@@ -335,6 +339,8 @@ class GalaxyAppConfigurationAttributes:
     expose_user_email: bool
     fetch_url_allowlist: str | None
     fetch_url_max_parallel_downloads: int
+    http_download_max_attempts: int
+    http_download_max_retry_after: int
     enable_beta_gdpr: bool
     edam_panel_views: str
     edam_toolbox_ontology_path: str

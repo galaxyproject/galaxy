@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from galaxy.managers.datasets import DatasetManager
     from galaxy.managers.jobs import JobManager
     from galaxy.managers.workflows import WorkflowsManager
+    from galaxy.tool_util.deps.image_references import ContainerAllowlist
     from galaxy.tools import ToolBox
     from galaxy.tools.cache import ToolCache
 
@@ -431,6 +432,8 @@ class GalaxyAgentDependencies:
     tool_cache: Optional["ToolCache"] = None
     toolbox: Optional["ToolBox"] = None
     model_factory: Callable[[], Any] | None = None
+    # Which images a user-defined tool may name. Without one that check cannot run.
+    container_allowlist: Optional["ContainerAllowlist"] = None
 
 
 class BaseGalaxyAgent(ABC):

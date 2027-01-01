@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { faTimes } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BFormInput, BInputGroup, BInputGroupAppend } from "bootstrap-vue";
-import { computed } from "vue";
+import { watchDebounced } from "@vueuse/core";
+import { BInputGroup, BInputGroupAppend } from "bootstrap-vue";
+import { computed, ref, watch } from "vue";
 
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 
 interface Props {
@@ -19,27 +21,35 @@ const emit = defineEmits<{
     (e: "update:modelValue", value: string): void;
 }>();
 
-const filter = computed({
-    get: () => {
-        return props.modelValue;
-    },
-    set: (newValue: string) => {
-        emit("update:modelValue", newValue);
-    },
-});
+const text = ref(props.modelValue);
+
+watch(
+    () => props.modelValue,
+    (value) => (text.value = value),
+);
+
+function applyFilter() {
+    if (text.value !== props.modelValue) {
+        emit("update:modelValue", text.value);
+    }
+}
+
+// Typing waits 500ms before filtering; a change (Enter or blur) filters at once
+watchDebounced(text, applyFilter, { debounce: 500 });
 
 const placeholder = computed(() => `search ${props.title.toLowerCase()}`);
 
 function reset() {
-    filter.value = "";
+    text.value = "";
+    applyFilter();
 }
 </script>
 
 <template>
     <BInputGroup class="w-100">
-        <BFormInput v-model="filter" :placeholder="placeholder" :aria-label="placeholder" debounce="500" />
+        <GFormInput v-model="text" :placeholder="placeholder" :aria-label="placeholder" @change="applyFilter" />
         <BInputGroupAppend>
-            <GButton aria-label="Clear search" :disabled="!filter" @click="reset"
+            <GButton aria-label="Clear search" :disabled="!text" @click="reset"
                 ><FontAwesomeIcon :icon="faTimes"
             /></GButton>
         </BInputGroupAppend>

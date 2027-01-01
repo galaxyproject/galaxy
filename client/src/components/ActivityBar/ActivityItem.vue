@@ -3,7 +3,7 @@ import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { faExclamation, faQuestion } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import type { Placement } from "@popperjs/core";
-import { BNavItem } from "bootstrap-vue";
+import { BLink } from "bootstrap-vue";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 
@@ -82,44 +82,44 @@ const meta = computed(() => store.metaForId(props.id));
 <template>
     <Popper :placement="tooltipPlacement" class="activity-item-popper">
         <template v-slot:reference>
-            <BNavItem
-                class="activity-item"
-                :class="{ 'nav-item-active': isActive }"
-                :link-attrs="{ id: `activity-${id}` }"
-                :link-classes="`variant-${props.variant}`"
-                :aria-label="localize(title)"
-                :disabled="meta?.disabled"
-                @click="onClick">
-                <span v-if="progressStatus" class="progress">
-                    <div
-                        class="progress-bar notransition"
-                        :class="{
-                            'bg-danger': progressStatus === 'danger',
-                            'bg-success': progressStatus === 'success',
-                        }"
-                        :style="{
-                            width: `${Math.round(progressPercentage)}%`,
-                        }" />
-                </span>
-                <div class="nav-icon">
-                    <span
-                        v-if="typeof indicator === 'number' && indicator > 0"
-                        class="nav-indicator"
-                        :class="`${indicatorVariant}-indicator`"
-                        data-description="activity indicator">
-                        {{ Math.min(indicator, 99) }}
+            <div class="nav-item activity-item" :class="{ 'nav-item-active': isActive }">
+                <BLink
+                    :id="`activity-${id}`"
+                    class="nav-link"
+                    :class="`variant-${props.variant}`"
+                    :disabled="meta?.disabled"
+                    @click="onClick">
+                    <span v-if="progressStatus" class="progress">
+                        <div
+                            class="progress-bar notransition"
+                            :class="{
+                                'bg-danger': progressStatus === 'danger',
+                                'bg-success': progressStatus === 'success',
+                            }"
+                            :style="{
+                                width: `${Math.round(progressPercentage)}%`,
+                            }" />
                     </span>
-                    <span
-                        v-else-if="indicator === true"
-                        class="nav-indicator"
-                        :class="`${indicatorVariant}-indicator`"
-                        data-description="activity indicator">
-                        <FontAwesomeIcon :icon="faExclamation" />
-                    </span>
-                    <FontAwesomeIcon :icon="icon" />
-                </div>
-                <TextShort v-if="title" :text="localize(title)" class="nav-title" />
-            </BNavItem>
+                    <div class="nav-icon">
+                        <span
+                            v-if="typeof indicator === 'number' && indicator > 0"
+                            class="nav-indicator"
+                            :class="`${indicatorVariant}-indicator`"
+                            data-description="activity indicator">
+                            {{ Math.min(indicator, 99) }}
+                        </span>
+                        <span
+                            v-else-if="indicator === true"
+                            class="nav-indicator"
+                            :class="`${indicatorVariant}-indicator`"
+                            data-description="activity indicator">
+                            <FontAwesomeIcon :icon="faExclamation" />
+                        </span>
+                        <FontAwesomeIcon :icon="icon" />
+                    </div>
+                    <TextShort v-if="title" :text="localize(title)" class="nav-title" />
+                </BLink>
+            </div>
         </template>
         <div class="text-center px-2 py-1">
             <small v-if="tooltip">{{ localize(tooltip) }}</small>
@@ -155,16 +155,15 @@ const meta = computed(() => store.metaForId(props.id));
     padding: 0.5rem;
     margin: 0.125rem 0;
 
-    &:deep(.variant-danger) {
+    .variant-danger {
         color: $brand-danger;
     }
 
-    &:deep(.variant-disabled) {
+    .variant-disabled {
         color: $text-light;
     }
 
-    // BNavItem renders the link itself, so it doesn't carry this component's scope id
-    &:deep(.nav-link) {
+    .nav-link {
         padding: 0;
     }
 }

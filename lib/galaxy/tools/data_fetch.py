@@ -18,6 +18,7 @@ from itertools import chain
 from typing import (
     Any,
 )
+from urllib.parse import urlparse
 
 import bdbag.bdbag_api
 
@@ -32,6 +33,10 @@ from galaxy.files.models import (
     FilesSourceOptions,
     PartialFilesSourceProperties,
     RealizedSourceMetadata,
+)
+from galaxy.files.sources.http import (
+    HTTPFilesSource,
+    RateLimitedError,
 )
 from galaxy.files.uris import (
     ensure_file_sources,
@@ -747,10 +752,8 @@ def _has_src_to_path(
         if not is_dataset:
             # Actual target dataset will validate and put results in dict
             # that gets passed back to Galaxy.
-            for hash_function in HASH_NAMES:
-                hash_value = item.get(hash_function)
-                if hash_value:
-                    _handle_hash_validation(hash_function, hash_value, path)
+            for hash_dict in item.get("hashes") or []:
+                _handle_hash_validation(hash_dict["hash_function"], hash_dict["hash_value"], path)
         if name is None:
             name = source_metadata.get("name") or _url_name(url)
     elif src == "pasted":
@@ -769,10 +772,16 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
     """Download ``item``'s URL into the working directory and log how long it took."""
     url = item["url"]
     headers = item.get("headers")
-    file_source_options: FilesSourceOptions | None = None
+    host = urlparse(url).hostname
+    extra_props: dict[str, Any] = {}
     if headers:
-        extra_props = PartialFilesSourceProperties(**{"http_headers": headers})
-        file_source_options = FilesSourceOptions(extra_props=extra_props)
+        extra_props["http_headers"] = headers
+    if host in upload_config.hosts_refusing_downloads and _downloads_over_http(upload_config, url):
+        # Waiting again for each of its URLs would hold the job for minutes per URL.
+        extra_props["retry_rate_limited"] = False
+    file_source_options: FilesSourceOptions | None = None
+    if extra_props:
+        file_source_options = FilesSourceOptions(extra_props=PartialFilesSourceProperties(**extra_props))
 
     # Populated by file sources that can report a better name than the URI offers -
     # a DRS URI's last path segment is typically an opaque identifier.
@@ -788,6 +797,8 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
             metadata_out=source_metadata,
         )
     except Exception as e:
+        if isinstance(e, RateLimitedError):
+            upload_config.hosts_refusing_downloads.add(host)
         # The http file source quotes the URL, userinfo included, when it has unencoded characters.
         # Other errors can quote part of the userinfo, e.g. urllib's "nonnumeric port: 'secret@host'".
         reason = mask_userinfo_fragments(str(e).replace(url, shown_url), url)
@@ -799,6 +810,12 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
     name = item.get("name") or source_metadata.get("name") or _url_name(url)
     log.info("Downloaded %s: %s in %.1f s (%s)", _log_name(name, url), nice_size(size), seconds, rate)
     return path, source_metadata
+
+
+def _downloads_over_http(upload_config: "UploadConfig", url: str) -> bool:
+    """Whether the http file source handles ``url``: other file sources reject its options."""
+    file_source, _ = ensure_file_sources(upload_config.file_sources).get_file_source_path(url)
+    return isinstance(file_source, HTTPFilesSource)
 
 
 def _log_name(name: str, url: str | None) -> str:
@@ -921,6 +938,8 @@ class UploadConfig:
             1, min(int(request.get("max_parallel_downloads") or 1), MAX_PARALLEL_DOWNLOADS)
         )
         self.link_data_only, self.link_data_only_explicit = _link_data_only(request)
+        # Hosts that refused all attempts at a URL; their other URLs are tried once. Shared by the download threads.
+        self.hosts_refusing_downloads: set[str | None] = set()
         self.file_sources_dict = file_sources_dict
         self._file_sources = None
 

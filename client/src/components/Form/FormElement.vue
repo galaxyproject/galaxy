@@ -379,13 +379,14 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
                     v-if="props.type === 'boolean' && props.workflowRun"
                     :class="{ 'd-flex align-items-start flex-gapx-1': Boolean(nonMdHelp) }">
                     <FormBoolean :id="props.id" v-model="currentValue" class="mr-2" :no-label="Boolean(nonMdHelp)" />
-                    <span v-if="Boolean(nonMdHelp)" v-sanitize-html="nonMdHelp" class="text-muted" />
+                    <span v-if="Boolean(nonMdHelp)" v-sanitize-html="nonMdHelp" class="boolean-help text-muted" />
                 </div>
                 <FormBoolean v-else-if="props.type === 'boolean'" :id="props.id" v-model="currentValue" />
                 <FormHidden v-else-if="isHiddenType" :id="props.id" :value="currentValue" :info="attrs['info']" />
                 <FormValueList
                     v-else-if="valueListType"
                     :id="props.id"
+                    :aria-labelledby="props.title ? titleId : undefined"
                     :model-value="currentValue"
                     :max="attrs.max"
                     :min="attrs.min"
@@ -435,6 +436,7 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
                     :color="attrs.color"
                     :multiple="attrs.multiple"
                     :cls="attrs.cls"
+                    :autocomplete="attrs.autocomplete"
                     :datalist="attrs.datalist"
                     :type="props.type" />
                 <FormSelectOrText
@@ -498,7 +500,7 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
                     :multiple="attrs.multiple" />
                 <FormColor v-else-if="props.type === 'color'" :id="props.id" v-model="currentValue" />
                 <FormDirectory v-else-if="props.type === 'directory_uri'" v-model="currentValue" />
-                <FormUpload v-else-if="props.type === 'upload'" v-model="currentValue" />
+                <FormUpload v-else-if="props.type === 'upload'" :id="props.id" v-model="currentValue" />
                 <FormRulesEdit
                     v-else-if="props.type == 'rules'"
                     :id="props.id"
@@ -574,6 +576,11 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
         .ui-form-info {
             order: -1;
         }
+    }
+
+    // Centers the first line of help on the switch, whose row is 24px tall
+    .boolean-help {
+        margin-top: calc((24px - 1lh) / 2);
     }
 }
 </style>

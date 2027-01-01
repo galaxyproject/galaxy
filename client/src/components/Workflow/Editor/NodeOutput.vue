@@ -467,6 +467,11 @@ const removeTagsAction = computed(() => {
     flex-direction: row;
     margin-left: -0.2rem;
 
+    .callout-terminal {
+        // Keeps the row one text line tall, so that the terminal stays level with the label
+        margin-block: -2px;
+    }
+
     .readonly-button {
         cursor: default !important;
 

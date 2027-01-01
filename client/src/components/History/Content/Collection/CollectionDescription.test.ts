@@ -210,8 +210,13 @@ describe("CollectionDescription", () => {
 
     it("counts purged elements separately from deleted ones", async () => {
         await setElementCounts({ ok: 4 }, 3, 1);
-        expect(wrapper.find(".deleted-elements").text()).toBe("2 deleted");
+        expect(wrapper.find(".deleted-elements").text()).toContain("2 deleted");
         expect(wrapper.find(".purged-elements").text()).toBe("1 purged");
+    });
+
+    it("draws only its own trash icon on the deleted count", async () => {
+        await setElementCounts({ ok: 4 }, 3, 1);
+        expect(wrapper.find(".deleted-elements").findAll("svg")).toHaveLength(1);
     });
 
     it("shows only the purged count when all elements are purged", async () => {

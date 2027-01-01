@@ -23,7 +23,7 @@ describe("History DatasetDetails", () => {
             propsData: { id: "abc", itemUrls: {} },
         });
 
-        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(PEEK, "peek");
         expect(wrapper.find("pre.dataset-peek .sanitized td").text()).toBe("chr1");
     });
 

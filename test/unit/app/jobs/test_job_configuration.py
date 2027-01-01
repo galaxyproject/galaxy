@@ -12,6 +12,7 @@ from galaxy.jobs import (
     DestinationTagRegistry,
     JobConfiguration,
 )
+from galaxy.jobs.job_destination import JobDestination
 from galaxy.jobs.runners import (
     BaseJobRunner,
     local,
@@ -231,6 +232,14 @@ class TestSimpleJobConfXmlParser(BaseJobConfXmlParserTestCase):
         local_dest = self.job_config.destinations["local"][0]
         assert local_dest.id == "local"
         assert local_dest.runner == "local"
+
+    def test_resubmit_rules_of_configured_destination_are_not_persisted(self):
+        # The job config is read back on recovery instead.
+        destination = JobDestination(
+            id="local", runner="local", params={"a": "1"}, resubmit=[{"condition": "any_failure"}]
+        )
+
+        assert self.job_config.destination_params_to_persist(destination) == {"a": "1"}
 
     def test_default_limits(self):
         limits = self.job_config.limits

@@ -116,7 +116,7 @@ describe("ToolCard", () => {
         });
 
         const badge = wrapper.find("[data-description='newer tool version']");
-        expect(badge.text()).toBe("Newer version available");
+        expect(badge.text()).toContain("Newer version available");
 
         await badge.trigger("click");
         await flushPromises();
@@ -138,6 +138,22 @@ describe("ToolCard", () => {
             expect(toggle.attributes("aria-expanded")).toBe("true");
             await toggle.trigger("keydown", { key: "Escape" });
         }
+    });
+
+    it("renders header buttons inside the tool button group", async () => {
+        const slotted = mount(ToolCard, {
+            propsData: wrapper.props(),
+            slots: {
+                "header-buttons": '<button class="slotted-header-button" />',
+            },
+            localVue,
+            router,
+            pinia: createPinia(),
+        });
+        await flushPromises();
+        const group = slotted.get(".tool-card-buttons");
+        expect(group.find(".slotted-header-button").exists()).toBe(true);
+        expect(group.find(".tool-dropdown").exists()).toBe(true);
     });
 
     it("does not show newer version badge for the latest lineage version", async () => {

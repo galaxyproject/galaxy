@@ -7,6 +7,7 @@ import { useRouter } from "vue-router";
 import { browseRemoteFiles, fetchFileSources, type RemoteEntry } from "@/api/remoteFiles";
 import type { BreadcrumbItem } from "@/components/Common";
 import type { TableField } from "@/components/Common/GTable.types";
+import { remoteFileBrowserFields } from "@/components/FileBrowser/browserFields";
 import { Model } from "@/components/FilesDialog/model";
 import { entryToSelectionItem, fileSourcePluginToItem, selectionToArray } from "@/components/FilesDialog/utilities";
 import { urlUploadOptionVisibility } from "@/components/Panels/Upload/shared/uploadOptionVisibility";
@@ -23,6 +24,7 @@ import { useUploadReadyState } from "@/composables/upload/uploadReadyState";
 import { useUploadTableSorting } from "@/composables/upload/uploadTableSorting";
 import { useUploadStaging } from "@/composables/upload/useUploadStaging";
 import { useUrlTracker } from "@/composables/urlTracker";
+import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
 import { buildPreparedUpload } from "@/utils/upload";
 import { mapToRemoteFileUpload } from "@/utils/upload/itemMappers";
@@ -456,33 +458,7 @@ function createNewFileSource() {
 }
 
 // Browser table fields
-const browserFields: TableField[] = [
-    {
-        key: "select",
-        label: "",
-        width: "40px",
-        align: "center",
-    },
-    {
-        key: "user",
-        label: "",
-        sortable: false,
-        width: "35px",
-        align: "center",
-    },
-    {
-        key: "name",
-        label: "Name",
-        sortable: false,
-        align: "center",
-    },
-    {
-        key: "details",
-        label: "Details",
-        sortable: false,
-        align: "left",
-    },
-];
+const browserFields = remoteFileBrowserFields();
 
 // File list table fields
 const tableFields = computed<TableField[]>(() => [
@@ -532,7 +508,8 @@ const tableFields = computed<TableField[]>(() => [
     },
     {
         key: "actions",
-        label: "",
+        label: localize("Actions"),
+        hideLabel: true,
         sortable: false,
         width: "50px",
         align: "center",
@@ -676,6 +653,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                             :model-value="allFilesSelected"
                             @change="toggleSelectAll"
                             @click.stop />
+                        <span v-else class="sr-only">{{ localize("Select") }}</span>
                     </template>
 
                     <!-- Select column (only for files) -->
@@ -796,8 +774,9 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                     table-class="table-sm file-table"
                     v-on="tableSortEvents">
                     <!-- Name column -->
-                    <template v-slot:cell(name)="{ item }">
+                    <template v-slot:cell(name)="{ item, index }">
                         <UploadTableNameCell
+                            :data-test-id="`upload-row-${index + 1}-name`"
                             :model-value="item.name"
                             :state="isNameValid(item.name)"
                             @update:model-value="item.name = $event"
@@ -827,8 +806,9 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                             @update:model-value="bulk.setAllExtensions" />
                     </template>
 
-                    <template v-slot:cell(extension)="{ item }">
+                    <template v-slot:cell(extension)="{ item, index }">
                         <UploadTableExtensionCell
+                            :data-test-id="`upload-row-${index + 1}-extension`"
                             :model-value="item.extension"
                             :extensions="effectiveExtensions"
                             :warning="bulk.getExtensionWarning(item.extension)"
@@ -846,8 +826,9 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                             @update:model-value="bulk.setAllDbKeys" />
                     </template>
 
-                    <template v-slot:cell(dbKey)="{ item }">
+                    <template v-slot:cell(dbKey)="{ item, index }">
                         <UploadTableDbKeyCell
+                            :data-test-id="`upload-row-${index + 1}-dbkey`"
                             :model-value="item.dbkey"
                             :db-keys="listDbKeys"
                             :disabled="!configurationsReady"
@@ -859,15 +840,19 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                         <UploadTableOptionsHeader v-bind="headerOptionProps" v-on="headerOptionEvents" />
                     </template>
 
-                    <template v-slot:cell(options)="{ item }">
-                        <UploadTableOptionsCell v-bind="getRowOptionProps(item)" v-on="getRowOptionEvents(item)" />
+                    <template v-slot:cell(options)="{ item, index }">
+                        <UploadTableOptionsCell
+                            :data-test-id="`upload-row-${index + 1}-options`"
+                            v-bind="getRowOptionProps(item)"
+                            v-on="getRowOptionEvents(item)" />
                     </template>
 
                     <!-- Actions column -->
-                    <template v-slot:cell(actions)="{ item }">
+                    <template v-slot:cell(actions)="{ item, index }">
                         <GButton
                             v-g-tooltip.hover
                             class="remove-btn"
+                            :data-test-id="`upload-row-${index + 1}-remove`"
                             outline
                             transparent
                             title="Remove file from list"

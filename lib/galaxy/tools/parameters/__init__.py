@@ -25,16 +25,20 @@ from .basic import (
     DataCollectionToolParameter,
     DataToolParameter,
     DirectoryUriToolParameter,
+    ParameterValueError,
     SelectToolParameter,
     TextToolParameter,
     ToolParameter,
 )
 from .grouping import (
     Conditional,
+    DroppedCaseValuesT,
     Group,
     Repeat,
     Section,
     UploadDataset,
+    value_from_basic,
+    value_to_basic,
 )
 from .workflow_utils import (
     is_runtime_value,
@@ -414,6 +418,7 @@ def params_to_strings(
     app,
     nested=False,
     use_security=False,
+    dropped_case_values: DroppedCaseValuesT | None = None,
 ) -> ToolStateDumpedToJsonT | ToolStateDumpedToJsonInternalT | ToolStateDumpedToStringsT:
     """
     Convert a dictionary of parameter values to a dictionary of strings
@@ -429,12 +434,18 @@ def params_to_strings(
     rval = {}
     for key, value in param_values.items():
         if key in params:
-            value = params[key].value_to_basic(value, app, use_security=use_security)
+            value = value_to_basic(params[key], value, app, use_security, dropped_case_values)
         rval[key] = value if nested or value is None else str(dumps(value, sort_keys=True))
     return rval
 
 
-def params_from_strings(params: dict[str, Group | ToolParameter], param_values, app, ignore_errors=False) -> dict:
+def params_from_strings(
+    params: dict[str, Group | ToolParameter],
+    param_values,
+    app,
+    ignore_errors=False,
+    dropped_case_values: DroppedCaseValuesT | None = None,
+) -> dict:
     """
     Convert a dictionary of strings as produced by `params_to_strings`
     back into parameter values (decode the json representation and then
@@ -454,8 +465,15 @@ def params_from_strings(params: dict[str, Group | ToolParameter], param_values, 
             # This would resolve a lot of back and forth in the various to/from methods.
             value = safe_loads(value)
         if param:
-            # if ignore_error is true we return the value unmodified
-            value = param.value_from_basic(value, app, ignore_errors)
+            try:
+                # if ignore_error is true we return the value unmodified
+                value = value_from_basic(param, value, app, ignore_errors, dropped_case_values)
+            except ParameterValueError:
+                if not ignore_errors:
+                    raise
+                # A runtime value for a hidden parameter, e.g. in the state of an old workflow step. It can't be
+                # set at runtime, so leave it out and let check_and_update_param_values fill in the default.
+                continue
         rval[key] = value
     return rval
 

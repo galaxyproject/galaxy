@@ -155,6 +155,8 @@ function onChange(event: Event) {
 .g-checkbox {
     display: inline-flex;
     align-items: center;
+    // The input is smaller, so stacked rows need this to keep target centers 24px apart (WCAG 2.5.8)
+    min-height: 24px;
     margin: 0;
     cursor: pointer;
     user-select: none;
