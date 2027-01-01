@@ -423,7 +423,8 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions):
         drop_target = self.components.tool_form.parameter_data_drop_target(parameter="input1")
         for collection_hid in collection_hids:
             collection_view = self.history_panel_expand_collection(collection_hid)
-            forward_element = collection_view.list_items.wait_for_visible()
+            # Until the elements are fetched the panel lists placeholders, and dragging one adds nothing.
+            forward_element = collection_view.loaded_list_items.wait_for_visible()
             self.drag_and_drop(forward_element, drop_target.wait_for_visible())
             collection_view.back_to_history.wait_for_and_click()
 

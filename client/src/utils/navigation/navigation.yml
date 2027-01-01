@@ -294,6 +294,8 @@ history_panel:
       tag_area_button: '.details .stateless-tags .toggle-button'
       tag_area_input: '.details .stateless-tags .headless-multiselect input'
       list_items: '.dataset-collection-panel .listing-layout .content-item'
+      # a "Loading..." placeholder stands in for each element until the collection's elements are fetched
+      loaded_list_items: '.dataset-collection-panel .listing-layout .content-item:not([data-state="placeholder"])'
       back_to_history: svg[data-description="back to history"]
 
   object_store_selection:
