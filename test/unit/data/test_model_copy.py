@@ -139,6 +139,42 @@ def test_history_collection_copy(list_size=NUM_DATASETS):
             assert annotation_str == f"annotation #{hdca.hid}", annotation_str
 
 
+def test_history_copy_keeps_null_collection_elements():
+    with _setup_mapping_and_user() as (test_config, object_store, model, old_history):
+        session = model.context
+        hda_path = test_config.write("moo", "test_null_element_original")
+        hda = _create_hda(model, object_store, old_history, hda_path, visible=False, include_metadata_file=False)
+
+        list_collection = model.DatasetCollection(collection_type="list")
+        first = model.DatasetCollectionElement(
+            collection=list_collection, element=hda, element_index=0, element_identifier="first"
+        )
+        missing = model.DatasetCollectionElement(
+            collection=list_collection,
+            element=model.DatasetCollectionElement.UNINITIALIZED_ELEMENT,
+            element_index=1,
+            element_identifier="missing",
+        )
+        session.add_all([first, missing])
+        hdca = model.HistoryDatasetCollectionAssociation(collection=list_collection)
+        hdca.user = old_history.user
+        session.add(hdca)
+        session.commit()
+        old_history.add_dataset_collection(hdca)
+        session.commit()
+        assert [e.element_object is None for e in hdca.collection.elements] == [False, True]
+
+        new_history = old_history.copy(target_user=old_history.user)
+        session.commit()
+
+        assert len(new_history.active_dataset_collections) == 1
+        copied = new_history.active_dataset_collections[0]
+        elements = sorted(copied.collection.elements, key=lambda e: e.element_index)
+        assert [e.element_identifier for e in elements] == ["first", "missing"]
+        assert isinstance(elements[0].element_object, model.HistoryDatasetAssociation)
+        assert elements[1].element_object is None
+
+
 def test_copy_from_gives_target_and_its_copies_their_own_metadata_files():
     with _setup_mapping_and_user() as (test_config, object_store, model, history):
         session = model.context

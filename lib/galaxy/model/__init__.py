@@ -9331,6 +9331,9 @@ class DatasetCollectionElement(Base, Dictifiable, Serializable):
                     # as an element of the containing collection.
                     element_destination.stage_addition(new_element_object)
                     element_object = new_element_object
+            elif element_object is None:
+                # Null elements (e.g. outputs a job filtered out) are copied as null elements.
+                element_object = DatasetCollectionElement.UNINITIALIZED_ELEMENT
             else:
                 raise NotImplementedError(f"Cannot copy a {type(element_object)} to a collection element.")
 
