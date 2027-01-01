@@ -5,6 +5,9 @@ from .framework import (
     SeleniumTestCase,
 )
 
+# names auto-pairing won't match
+UNMATCHED_FASTA_NAMES = ("thisdoesnotmatch.fasta", "becausethenamesarentalike.fasta")
+
 
 class TestCollectionBuilders(SeleniumTestCase):
     ensure_registered = True
@@ -70,7 +73,7 @@ class TestCollectionBuilders(SeleniumTestCase):
     @selenium_test
     @managed_history
     def test_build_list_keep_extensions(self):
-        self._upload_and_select_sample_fastas()
+        self._upload_and_select_pasted("sample1.fasta", "sample2.fasta")
         self.history_panel_build_list_auto()
         self.collection_builder_toggle_remove_extensions()
         self.collection_builder_set_name("list keeping extensions")
@@ -82,7 +85,7 @@ class TestCollectionBuilders(SeleniumTestCase):
     @selenium_test
     @managed_history
     def test_build_list_advanced_rename_element(self):
-        self._upload_and_select_sample_fastas()
+        self._upload_and_select_pasted("sample1.fasta", "sample2.fasta")
         self.history_panel_build_list_advanced_and_select_builder("list")
         self.collection_builder_rename_element(1, "first")
         self.collection_builder_set_name("list with a renamed element")
@@ -95,11 +98,8 @@ class TestCollectionBuilders(SeleniumTestCase):
     @selenium_test
     @managed_history
     def test_build_paired_list_auto_matched(self):
-        uploader = self.upload_context("paste-content")
-        uploader.stage_paste_content("forward content", {"name": "basename_1.fasta"})
-        uploader.stage_paste_content("reverse content", {"name": "basename_2.fasta"})
-        uploader.start()
-        self._wait_for_and_select([1, 2])
+        self._upload_and_select_pasted("basename_1.fasta", "basename_2.fasta")
+        self.upload_activity_close()  # so the screenshot shows the pair's names
         self.history_panel_build_list_of_pairs()
         list_wizard = self.components.collection_builders.list_wizard
         self.ag_grid_edit_cell(list_wizard, "identifier", 2, "renamed", clear=True)
@@ -124,11 +124,8 @@ class TestCollectionBuilders(SeleniumTestCase):
     @selenium_test
     @managed_history
     def test_build_paired_list_manual_matched(self):
-        uploader = self.upload_context("paste-content")
-        uploader.stage_paste_content("forward content", {"name": "thisdoesnotmatch.fasta"})
-        uploader.stage_paste_content("reverse content", {"name": "becausethenamesarentalike.fasta"})
-        uploader.start()
-        self._wait_for_and_select([1, 2])
+        self._upload_and_select_pasted(*UNMATCHED_FASTA_NAMES)
+        self.upload_activity_close()  # so the screenshot shows the pair's names
         self.history_panel_build_list_of_pairs()
         self.collection_builder_pair_rows(0, 1)
         row0 = self.components.collection_builders.list_wizard.row._(index=0)
@@ -149,13 +146,10 @@ class TestCollectionBuilders(SeleniumTestCase):
     @selenium_test
     @managed_history
     def test_build_paired_list_swapped(self):
-        forward_name = "thisdoesnotmatch.fasta"
-        reverse_name = "becausethenamesarentalike.fasta"
-        uploader = self.upload_context("paste-content")
-        uploader.stage_paste_content("forward content", {"name": forward_name})
-        uploader.stage_paste_content("reverse content", {"name": reverse_name})
-        uploader.start()
-        self._wait_for_and_select([1, 2])
+        forward_name, reverse_name = UNMATCHED_FASTA_NAMES
+        self._upload_and_select_pasted(forward_name, reverse_name)
+        # The builder's grid fits its columns once, when it opens: with a side panel open a pair's names are clipped.
+        self.upload_activity_close()
         self.history_panel_build_list_of_pairs()
         self.collection_builder_pair_rows(0, 1)
         row0 = self.components.collection_builders.list_wizard.row._(index=0)
@@ -186,12 +180,7 @@ class TestCollectionBuilders(SeleniumTestCase):
     @selenium_test
     @managed_history
     def test_build_paired_unpaired_list(self):
-        uploader = self.upload_context("paste-content")
-        uploader.stage_paste_content("forward content", {"name": "commonprefix_1.fasta"})
-        uploader.stage_paste_content("reverse content", {"name": "commonprefix_2.fasta"})
-        uploader.stage_paste_content("unmatched", {"name": "unmatched.fasta"})
-        uploader.start()
-        self._wait_for_and_select([1, 2, 3])
+        self._upload_and_select_pasted("commonprefix_1.fasta", "commonprefix_2.fasta", "unmatched.fasta")
         self.history_panel_build_list_of_paired_or_unpaireds()
 
         self.collection_builder_set_name("mix of paired and unpaired data")
@@ -222,11 +211,7 @@ class TestCollectionBuilders(SeleniumTestCase):
     @selenium_test
     @managed_history
     def test_build_paired_list_show_original(self):
-        uploader = self.upload_context("paste-content")
-        uploader.stage_paste_content("forward content", {"name": "thisdoesnotmatch.fasta"})
-        uploader.stage_paste_content("reverse content", {"name": "becausethenamesarentalike.fasta"})
-        uploader.start()
-        self._wait_for_and_select([1, 2])
+        self._upload_and_select_pasted(*UNMATCHED_FASTA_NAMES)
         self.history_panel_build_list_of_pairs()
 
         self.collection_builder_pair_rows(0, 1)
@@ -267,7 +252,11 @@ class TestCollectionBuilders(SeleniumTestCase):
     @retry_assertion_during_transitions
     def _assert_pair_in_row(self, row, forward_name: str, reverse_name: str):
         """Assert the builder row shows a pair with these forward and reverse datasets."""
-        names = [row.forward_name.wait_for_text(), row.reverse_name.wait_for_text()]
+        names = []
+        for which, name in (("forward", row.forward_name), ("reverse", row.reverse_name)):
+            # Checked before the visible wait, which under Selenium times out on a clipped name without saying why.
+            self.assert_not_fully_clipped(name.wait_for_present(), f"the pair's {which} dataset name")
+            names.append(name.wait_for_visible().text)
         assert names == [forward_name, reverse_name], names
 
     def _assert_selection_cleared(self):
@@ -281,13 +270,13 @@ class TestCollectionBuilders(SeleniumTestCase):
     def _wait_for_and_select(self, hids):
         self.history_panel_wait_for_and_select(hids)
 
-    def _upload_and_select_sample_fastas(self):
-        """Paste ``sample1.fasta`` and ``sample2.fasta`` (hids 1, 2) and select both."""
+    def _upload_and_select_pasted(self, *names: str) -> None:
+        """Paste one small file per name (hids 1, 2, ...) and select them all."""
         uploader = self.upload_context("paste-content")
-        uploader.stage_paste_content("content 1", {"name": "sample1.fasta"})
-        uploader.stage_paste_content("content 2", {"name": "sample2.fasta"})
+        for name in names:
+            uploader.stage_paste_content(f"content of {name}", {"name": name})
         uploader.start()
-        self._wait_for_and_select([1, 2])
+        self._wait_for_and_select(list(range(1, len(names) + 1)))
 
     def _collection_identifiers(self, hid):
         """Sorted element identifiers of collection ``hid``, via the API."""

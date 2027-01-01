@@ -1146,6 +1146,13 @@ class UsesUploadActivity(NavigatesGalaxy):
         self.sleep_for(self.wait_types.UX_RENDER)
         self.screenshot(label)
 
+    def upload_activity_close(self) -> None:
+        """Close the Upload panel, which must be open: it stays beside the center panel after an upload."""
+        upload_activity = self.components.upload_activity
+        upload_activity.panel.wait_for_visible()
+        upload_activity.activity.wait_for_and_click()
+        upload_activity.panel.wait_for_absent_or_hidden()
+
     def assert_label_within_its_column(self, label: WebElementProtocol, what: str) -> None:
         """Assert browser row ``label`` doesn't run past the right edge of its table cell."""
         overflow = self.execute_script(
