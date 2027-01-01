@@ -71,6 +71,7 @@ from .clipboard import (
     ClipboardCapture,
     RecordedClipboard,
 )
+from .clipping import is_fully_clipped
 from .has_driver import (
     exception_indicates_click_intercepted,
     exception_indicates_not_clickable,
@@ -3999,6 +4000,15 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         See details above for more information about this.
         """
         super().assert_absent_or_hidden_after_transitions(selector_template, **kwds)
+
+    def assert_not_fully_clipped(self, element: WebElementProtocol, what: str) -> None:
+        """Assert ``element`` isn't clipped out of view by an ancestor with ``overflow: hidden`` or ``clip``.
+
+        Selenium already counts an element that ``overflow: hidden`` clips away as not displayed; Playwright
+        counts it as visible.
+        Assumes the element is laid out in normal flow: a positioned element can escape such an ancestor.
+        """
+        assert not is_fully_clipped(self.execute_script, element), f"{what} is clipped out of view"
 
     def assert_tooltip_text(self, element, expected: str | HasText, sleep: int = 0, click_away: bool = True):
         if hasattr(expected, "text"):

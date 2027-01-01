@@ -2112,6 +2112,7 @@ another_galaxy_picker:
 upload_activity:
   selectors:
     activity: '#activity-upload'
+    panel: '.activity-panel[data-description="upload panel"]'
     method_card: '[data-method-id="${method_id}"]'
     galaxy_picker_server: '[data-description="galaxy picker server"]'
     galaxy_picker_url: '[data-description="galaxy picker url"]'
