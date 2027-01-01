@@ -5,12 +5,18 @@ More information on Pulsar can be found at https://pulsar.readthedocs.io/ .
 
 import copy
 import errno
+import json
 import logging
 import os
 import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Iterator
+from contextlib import (
+    contextmanager,
+    nullcontext,
+)
 from dataclasses import dataclass
 from time import sleep
 from typing import (
@@ -87,7 +93,9 @@ from galaxy.util import (
     specs,
     string_as_bool_or_none,
     unicodify,
+    unlink,
 )
+from galaxy.util.renamed_temporary_file import RenamedTemporaryFile
 
 if TYPE_CHECKING:
     from pulsar.client.client import BaseJobClient
@@ -121,6 +129,13 @@ MISSING_EXIT_CODE_REMOTE_ERROR = (
     "Remote job server did not report an exit code for this job, "
     "the job script probably failed before or while running the tool."
 )
+
+# The statuses Pulsar sends as the last update for a job.
+FINAL_PULSAR_STATUSES = ("complete", "cancelled", "failed", "lost")
+# Holds the last status update for a job in its working directory, until the job is finished.
+FINAL_STATUS_FILE = "pulsar_final_status.json"
+# The states recover() resumes waiting for a status update from.
+AWAITING_STATUS_STATES = (model.Job.states.RUNNING, model.Job.states.QUEUED, model.Job.states.STOPPED)
 
 # The files a job script writes its metrics to, in the job's metadata directory.
 JOB_METRICS_FILE_PATTERN = f"{re.escape(INSTRUMENT_FILE_PREFIX)}_.*"
@@ -400,6 +415,11 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         # (e.g. a redelivered message) must not stage and fail them again.
         self._staged_failures: set[int] = set()
         self._staged_failures_lock = threading.Lock()
+        # Galaxy job ids and resubmission counts of the attempts whose final status this process is
+        # handling or has handled. At startup the same status can come from both the message queue
+        # and recover(). Any handler can receive the status of any attempt, so the job id is not enough.
+        self._final_statuses: set[tuple[int, int]] = set()
+        self._final_statuses_lock = threading.Lock()
 
     def _monitor(self):
         if self.use_mq:
@@ -586,6 +606,8 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
     def queue_job(self, job_wrapper: "MinimalJobWrapper") -> None:
         job_destination = job_wrapper.job_destination
         self._populate_parameter_defaults(job_destination)
+        if self.use_mq:
+            self._forget_final_status(job_wrapper)
 
         command_line, client, remote_job_config, compute_environment, remote_container, dependencies_description = (
             self.__prepare_job(job_wrapper, job_destination)
@@ -1290,6 +1312,13 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         job = job_wrapper.get_job()
         if not job.job_runner_external_id:
             return
+        if (
+            self.use_mq
+            and job.state == model.Job.states.STOPPED
+            and self._resume_from_final_status(self._job_state(job, job_wrapper))
+        ):
+            # Pulsar reported the job as over before the user's stop was handled.
+            return
         # if our local job has JobExternalOutputMetadata associated, then our primary job has to have already finished
         client = self.get_client(
             job.destination_params, job.job_runner_external_id, external_id=job.job_runner_external_id
@@ -1341,15 +1370,81 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         if state == model.Job.states.FINISHING:
             log.debug(f"(Pulsar/{job.id}) is in FINISHING state, re-running external metadata for recovery")
             self.work_queue.put((self._finish_staged_job, job_state))
-        elif state in [model.Job.states.RUNNING, model.Job.states.QUEUED, model.Job.states.STOPPED]:
-            log.debug(f"(Pulsar/{job.id}) is still in {state} state, adding to the Pulsar queue")
+        elif state in AWAITING_STATUS_STATES:
             job_state.old_state = state if state != model.Job.states.STOPPED else model.Job.states.RUNNING
             job_state.running = state != model.Job.states.QUEUED
+            if self._resume_from_final_status(job_state):
+                return
+            log.debug(f"(Pulsar/{job.id}) is still in {state} state, adding to the Pulsar queue")
             self.monitor_queue.put(job_state)
 
+    @contextmanager
+    def _final_status_claim(self, job: model.Job) -> Iterator[bool]:
+        """Yield whether the caller is the first in this process to handle the final status of the job's attempt.
+
+        The claim is released if handling the status fails, so that it can be handled again.
+        """
+        attempt = (job.id, job.resubmission_count)
+        with self._final_statuses_lock:
+            claimed = attempt not in self._final_statuses
+            self._final_statuses.add(attempt)
+        try:
+            yield claimed
+        except Exception:
+            if claimed:
+                with self._final_statuses_lock:
+                    self._final_statuses.discard(attempt)
+            raise
+
+    def _save_final_status(self, job_wrapper: "MinimalJobWrapper", full_status: dict[str, Any]) -> None:
+        """Save the last status update for a job, so that the job can be finished from it after a restart.
+
+        Pulsar does not send the update again once it is acknowledged, which happens when the
+        callback returns. The work the callback queued is lost if the handler stops before doing it.
+        """
+        try:
+            with RenamedTemporaryFile(os.path.join(job_wrapper.working_directory, FINAL_STATUS_FILE), mode="w") as f:
+                json.dump(full_status, f)
+        except OSError:
+            # Only needed if the handler stops before the job is finished, so go on and finish it.
+            log.exception("(%s) Failed to save the final status of Pulsar job", job_wrapper.job_id)
+
+    def _resume_from_final_status(self, job_state: AsynchronousJobState) -> bool:
+        """Handle the final status saved for a job, returning whether there is one."""
+        if not self.use_mq:
+            return False
+        job_wrapper = job_state.job_wrapper
+        try:
+            with open(os.path.join(job_wrapper.working_directory, FINAL_STATUS_FILE)) as f:
+                full_status: dict[str, Any] = json.load(f)
+        except FileNotFoundError:
+            return False
+        with self._final_status_claim(job_wrapper.get_job()) as claimed:
+            if claimed:
+                log.info("(%s) Resuming from saved Pulsar status '%s'", job_wrapper.job_id, full_status["status"])
+                # Finishing the job reads the status from the client manager.
+                self.client_manager.status_cache[full_status["job_id"]] = full_status
+                self._update_job_state_for_status(job_state, full_status["status"], full_status=full_status)
+        return True
+
+    def _forget_final_status(self, job_wrapper: "MinimalJobWrapper") -> None:
+        """Forget a final status received before the job is submitted, it is not about this submission."""
+        job = job_wrapper.get_job()
+        with self._final_statuses_lock:
+            self._final_statuses.discard((job.id, job.resubmission_count))
+        unlink(os.path.join(job_wrapper.working_directory, FINAL_STATUS_FILE), ignore_errors=True)
+
     def shutdown(self):
+        # A message queue client manager that is shut down returns messages to the broker, for
+        # another handler or the next start. One for pulsar-relay drops them, so it has to keep
+        # handling messages while the workers stop.
+        stop_consuming_first = not self.runner_params.get("relay_url")
+        if stop_consuming_first:
+            self.client_manager.shutdown()
         super().shutdown()
-        self.client_manager.shutdown()
+        if not stop_consuming_first:
+            self.client_manager.shutdown()
+        # The workers may still be using the embedded Pulsar app until they have stopped.
         if self.pulsar_app:
             self.pulsar_app.shutdown()
 
@@ -1644,15 +1739,27 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                     job.state,
                 )
                 return
-            if full_status["status"] in ("complete", "cancelled") and job.handler != self.app.config.server_name:
-                # Claim the job: startup recovery only picks up jobs whose handler is this
-                # server, and the terminal message arrived here rather than at the old owner.
-                # Commit now - the finish work runs on another thread with its own session.
-                job.handler = self.app.config.server_name
-                self.sa_session.commit()
-            job_wrapper = job_queue.persisted_job_wrapper(job)
-            job_state = self._job_state(job, job_wrapper)
-            self._update_job_state_for_status(job_state, full_status["status"], full_status=full_status)
+            is_final = full_status["status"] in FINAL_PULSAR_STATUSES and job.state not in (
+                model.Job.states.OK,
+                model.Job.states.ERROR,
+            )
+            # In other states, e.g. resubmitted, the job has no attempt that could be finished from the status.
+            resumable = is_final and job.state in (*AWAITING_STATUS_STATES, model.Job.states.STOPPING)
+            with self._final_status_claim(job) if resumable else nullcontext(True) as claimed:
+                if not claimed:
+                    log.debug("(%s) Ignoring repeated '%s' status update", job.id, full_status["status"])
+                    return
+                if is_final and job.handler != self.app.config.server_name:
+                    # Claim the job: startup recovery only picks up jobs whose handler is this
+                    # server, and the terminal message arrived here rather than at the old owner.
+                    # Commit now - the finish work runs on another thread with its own session.
+                    job.handler = self.app.config.server_name
+                    self.sa_session.commit()
+                job_wrapper = job_queue.persisted_job_wrapper(job)
+                if resumable:
+                    self._save_final_status(job_wrapper, full_status)
+                job_state = self._job_state(job, job_wrapper)
+                self._update_job_state_for_status(job_state, full_status["status"], full_status=full_status)
         except Exception:
             log.exception(f"Failed to update Pulsar job status for job_id ({galaxy_job_id}/{remote_job_id})")
             raise
