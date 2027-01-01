@@ -275,9 +275,9 @@ class LibraryActions:
         # we're copying files into Galaxy's file space.
         if link_data_only == "copy_files":
             if new_name.endswith(".gz"):
-                new_name = new_name.rstrip(".gz")
+                new_name = new_name.removesuffix(".gz")
             elif new_name.endswith(".zip"):
-                new_name = new_name.rstrip(".zip")
+                new_name = new_name.removesuffix(".zip")
         uploaded_dataset.name = new_name
         uploaded_dataset.path = path
         uploaded_dataset.type = type
