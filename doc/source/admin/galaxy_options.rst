@@ -5335,6 +5335,46 @@
 :Type: float
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``job_runner_watchdog_threshold``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    If a job runner worker thread has been working on a single item
+    (e.g. queueing or finishing a job) for more than this number of
+    seconds, log the job id, the method and the current stack of the
+    thread. Each item is reported once. This helps to find out where
+    worker threads hang. Running jobs with the local job runner is not
+    reported, since there the worker thread waits for the job to
+    finish. Set to 0 to disable this.
+:Default: ``1800``
+:Type: int
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``job_runner_watchdog_interval``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    How often, in seconds, to check for job runner worker threads that
+    exceed `job_runner_watchdog_threshold`. Set to 0 to disable the
+    check.
+:Default: ``60``
+:Type: int
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``job_runner_watchdog_log_level``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    The log level at which worker threads exceeding
+    `job_runner_watchdog_threshold` are reported. Messages below
+    `sentry_event_level` are not sent to Sentry as events.
+:Default: ``ERROR``
+:Type: str
+
+
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``workflow_monitor_sleep``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

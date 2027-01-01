@@ -4012,6 +4012,35 @@ mapping:
           decreased if extremely high job throughput is necessary, but doing so can increase CPU
           usage of handler processes. Float values are allowed.
 
+      job_runner_watchdog_threshold:
+        type: int
+        default: 1800
+        required: false
+        desc: |
+          If a job runner worker thread has been working on a single item (e.g. queueing or
+          finishing a job) for more than this number of seconds, log the job id, the method
+          and the current stack of the thread. Each item is reported once. This helps to
+          find out where worker threads hang. Running jobs with the local job runner is not
+          reported, since there the worker thread waits for the job to finish.
+          Set to 0 to disable this.
+
+      job_runner_watchdog_interval:
+        type: int
+        default: 60
+        required: false
+        desc: |
+          How often, in seconds, to check for job runner worker threads that exceed
+          `job_runner_watchdog_threshold`. Set to 0 to disable the check.
+
+      job_runner_watchdog_log_level:
+        type: str
+        default: ERROR
+        required: false
+        enum: ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+        desc: |
+          The log level at which worker threads exceeding `job_runner_watchdog_threshold` are
+          reported. Messages below `sentry_event_level` are not sent to Sentry as events.
+
       workflow_monitor_sleep:
         type: float
         default: 1.0

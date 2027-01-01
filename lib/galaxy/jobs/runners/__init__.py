@@ -5,6 +5,7 @@ Base classes for job runner plugins.
 import datetime
 import errno
 import json
+import logging
 import os
 import string
 import subprocess
@@ -13,6 +14,7 @@ import threading
 import time
 import traceback
 import uuid
+from dataclasses import dataclass
 from queue import (
     Empty,
     Queue,
@@ -129,6 +131,22 @@ def _tool_environment_sets_home(job_wrapper: "MinimalJobWrapper") -> bool:
     )
 
 
+@dataclass(eq=False)
+class WorkItem:
+    """What a worker thread is currently working on, as seen by the watchdog."""
+
+    method_name: str
+    started: float
+    job_id: str = UNKNOWN
+    reported: bool = False
+
+
+def _format_thread_stack(thread: threading.Thread) -> str | None:
+    """Format the current stack of ``thread``, or return None if it is not running."""
+    frame = sys._current_frames().get(thread.ident) if thread.ident is not None else None
+    return "".join(traceback.format_stack(frame)) if frame is not None else None
+
+
 class BaseJobRunner:
     runner_name = "BaseJobRunner"
     runs_job_script_in_container = False
@@ -138,6 +156,9 @@ class BaseJobRunner:
     #: Whether ``recover()`` knows how to resume a job left in the FINISHING state by an
     #: interrupted ``_handle_metadata_externally``.
     recovers_finishing_jobs = False
+    #: Whether ``queue_job`` only returns once the job is done. Its duration is then the
+    #: job's runtime, so the watchdog does not report it.
+    queue_job_waits_for_job = False
     DEFAULT_SPECS = dict(recheck_missing_job_retries=dict(map=int, valid=lambda x: int(x) >= 0, default=0))
 
     # Destination params that may be seeded from a runner-level ``default_<param>``
@@ -169,6 +190,8 @@ class BaseJobRunner:
                 )
         self.runner_state_handlers = build_state_handlers()
         self._should_stop = False
+        self._work_items: dict[int, WorkItem] = {}
+        self._watchdog_stop = threading.Event()
 
     def start(self):
         for start_method in self.start_methods:
@@ -178,12 +201,74 @@ class BaseJobRunner:
         """Start ``nworkers`` worker threads."""
         self.work_queue = Queue()
         self.work_threads = []
+        self._init_watchdog_thread()
         log.debug(f"Starting {self.nworkers} {self.runner_name} workers")
         for i in range(self.nworkers):
             worker = threading.Thread(name=f"{self.runner_name}.work_thread-{i}", target=self.run_next)
             worker.daemon = True
             worker.start()
             self.work_threads.append(worker)
+
+    def _init_watchdog_thread(self) -> None:
+        """Start the thread that reports work items running longer than the configured threshold."""
+        config = self.app.config
+        threshold = config.job_runner_watchdog_threshold
+        interval = config.job_runner_watchdog_interval
+        if threshold <= 0 or interval <= 0:
+            return
+        level = logging.getLevelNamesMapping().get(config.job_runner_watchdog_log_level.upper())
+        if level is None:
+            raise ConfigurationError(
+                f"Invalid job_runner_watchdog_log_level '{config.job_runner_watchdog_log_level}', "
+                "must be one of DEBUG, INFO, WARNING, ERROR or CRITICAL"
+            )
+        threading.Thread(
+            name=f"{self.runner_name}.watchdog_thread",
+            target=self._watch_work_items,
+            args=(threshold, interval, level),
+            daemon=True,
+        ).start()
+
+    def _watch_work_items(self, threshold: float, interval: float, level: int) -> None:
+        while not self._watchdog_stop.wait(interval):
+            try:
+                self._report_overdue_work_items(threshold, level)
+            except Exception:
+                log.exception("%s: Unhandled exception checking for overdue work items", self.runner_name)
+
+    def _report_overdue_work_items(self, threshold: float, level: int) -> None:
+        """Log each work item running longer than ``threshold`` seconds once, with its thread's stack."""
+        for thread in self.work_threads:
+            work_item = self._work_items.get(thread.ident)
+            if work_item is None or work_item.reported:
+                continue
+            if self.queue_job_waits_for_job and work_item.method_name == "queue_job":
+                continue
+            elapsed = time.monotonic() - work_item.started
+            if elapsed <= threshold:
+                continue
+            stack = _format_thread_stack(thread)
+            if stack is None or self._work_items.get(thread.ident) is not work_item:
+                # The item finished in the meantime, the stack is not the one of this item.
+                continue
+            work_item.reported = True
+            # Sentry groups events by the unformatted message: the runner and the method are part of
+            # it, everything that differs between events is an argument. Sentry also cuts off long
+            # messages, which would drop the innermost frames, so the stack is attached separately too.
+            log.log(
+                level,
+                f"{self.runner_name} job worker exceeded the watchdog threshold in {work_item.method_name}: "
+                "job %s has been running for %d seconds in thread %s (%d of %d workers busy, %d items queued). "
+                "Thread stack is:\n%s",
+                work_item.job_id,
+                elapsed,
+                thread.name,
+                len(self._work_items),
+                len(self.work_threads),
+                self.work_queue.qsize(),
+                stack,
+                extra={"thread_stack": stack},
+            )
 
     def _alive_worker_threads(self, cycle=False):
         # yield endlessly as long as there are alive threads if cycle is True
@@ -206,39 +291,50 @@ class BaseJobRunner:
                     continue
                 if method is STOP_SIGNAL:
                     return
-                # id and name are collected first so that the call of method() is the last exception.
-                try:
-                    if isinstance(arg, AsynchronousJobState):
-                        job_id = arg.job_wrapper.get_id_tag()
-                    else:
-                        # arg should be a JobWrapper/TaskWrapper
-                        job_id = arg.get_id_tag()
-                except Exception:
-                    job_id = UNKNOWN
                 try:
                     name = method.__name__
                 except Exception:
                     name = UNKNOWN
-
-                # Ensure a Job object belongs to a session
-                self._ensure_db_session(arg)
-
+                thread_id = threading.get_ident()
+                work_item = WorkItem(method_name=name, started=time.monotonic())
+                self._work_items[thread_id] = work_item
                 try:
-                    action_str = f"galaxy.jobs.runners.{self.__class__.__name__.lower()}.{name}"
-                    action_timer = self.app.execution_timer_factory.get_timer(
-                        f"internals.{action_str}", f"job runner action {action_str} for job ${{job_id}} executed"
-                    )
-                    method(arg)
-                    log.trace(action_timer.to_str(job_id=job_id))
-                except Exception:
-                    log.exception(f"({job_id}) Unhandled exception calling {name}")
-                    if not isinstance(arg, JobState):
-                        job_state = JobState(job_wrapper=arg, job_destination=JobDestination())
-                    else:
-                        job_state = arg
-                    if method != self.fail_job:
-                        # Prevent fail_job cycle in the work_queue
-                        self.work_queue.put((self.fail_job, job_state))
+                    self._run_work_item(method, arg, work_item)
+                finally:
+                    del self._work_items[thread_id]
+
+    def _run_work_item(self, method, arg, work_item: WorkItem) -> None:
+        name = work_item.method_name
+        # The id is collected first so that the call of method() is the last exception.
+        try:
+            if isinstance(arg, AsynchronousJobState):
+                job_id = arg.job_wrapper.get_id_tag()
+            else:
+                # arg should be a JobWrapper/TaskWrapper
+                job_id = arg.get_id_tag()
+        except Exception:
+            job_id = UNKNOWN
+        work_item.job_id = job_id
+
+        # Ensure a Job object belongs to a session
+        self._ensure_db_session(arg)
+
+        try:
+            action_str = f"galaxy.jobs.runners.{self.__class__.__name__.lower()}.{name}"
+            action_timer = self.app.execution_timer_factory.get_timer(
+                f"internals.{action_str}", f"job runner action {action_str} for job ${{job_id}} executed"
+            )
+            method(arg)
+            log.trace(action_timer.to_str(job_id=job_id))
+        except Exception:
+            log.exception(f"({job_id}) Unhandled exception calling {name}")
+            if not isinstance(arg, JobState):
+                job_state = JobState(job_wrapper=arg, job_destination=JobDestination())
+            else:
+                job_state = arg
+            if method != self.fail_job:
+                # Prevent fail_job cycle in the work_queue
+                self.work_queue.put((self.fail_job, job_state))
 
     def _ensure_db_session(self, arg: Union["JobWrapper", "JobState"]) -> None:
         """Ensure Job object belongs to current session."""
@@ -284,6 +380,7 @@ class BaseJobRunner:
         """Tell the worker threads to stop once their current work item is done."""
         log.info("%s: Sending stop signal to %s job worker threads", self.runner_name, len(self.work_threads))
         self._should_stop = True
+        self._watchdog_stop.set()
         for _ in range(len(self.work_threads)):
             self.work_queue.put((STOP_SIGNAL, None))
 
@@ -307,16 +404,14 @@ class BaseJobRunner:
                 return
 
             for thread in self._alive_worker_threads():
-                try:
-                    frame = sys._current_frames()[thread.ident]
-                except KeyError:
+                if (stack := _format_thread_stack(thread)) is None:
                     # thread is now stopped
                     continue
                 log.warning(
                     "Timed out waiting for job worker thread %s to terminate, shutdown will be unclean! Thread "
                     "stack is:\n%s",
                     thread.name,
-                    "".join(traceback.format_stack(frame)),
+                    stack,
                 )
 
     # Most runners should override the legacy URL handler methods and destination param method

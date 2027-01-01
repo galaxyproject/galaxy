@@ -47,6 +47,7 @@ class LocalJobRunner(BaseJobRunner):
     """
 
     runner_name = "LocalRunner"
+    queue_job_waits_for_job = True
 
     def __init__(self, app: "GalaxyManagerApplication", nworkers: int, **kwargs) -> None:
         """Start the job runner"""

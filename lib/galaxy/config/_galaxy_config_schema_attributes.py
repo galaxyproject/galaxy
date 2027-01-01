@@ -397,6 +397,9 @@ class GalaxyAppConfigurationAttributes:
     local_task_queue_workers: int
     job_handler_monitor_sleep: float
     job_runner_monitor_sleep: float
+    job_runner_watchdog_threshold: int
+    job_runner_watchdog_interval: int
+    job_runner_watchdog_log_level: str
     workflow_monitor_sleep: float
     workflow_completion_monitor_sleep: float
     calculate_dataset_hash: str
