@@ -347,6 +347,22 @@ class TestDefaultToolAction(TestCase, tools_support.UsesTools):
             return
         raise AssertionError("Tool execution succeeded for inactive user!")
 
+    @pytest.mark.parametrize("tool_id", ["test_tool", "toolshed.g2.bx.psu.edu/repos/devteam/test_repo/test_tool/0.9"])
+    def test_rerun_remap_without_toolbox(self, tool_id: str) -> None:
+        self.app.config.track_jobs_in_database = True
+        assert self.app.toolbox_or_none is None
+        failed_job, dependent_job = self.__add_failed_job(tool_id)
+        _, output = self._simple_execute(rerun_remap_job_id=failed_job.id)
+        assert dependent_job.input_datasets[0].dataset == output["out1"]
+        assert dependent_job.state == model.Job.states.NEW
+
+    def test_rerun_remap_of_other_tool_fails(self):
+        self.app.config.track_jobs_in_database = True
+        failed_job, dependent_job = self.__add_failed_job("other_tool")
+        with pytest.raises(RequestParameterInvalidException, match="does not match rerun tool id"):
+            self._simple_execute(rerun_remap_job_id=failed_job.id)
+        assert dependent_job.state == model.Job.states.PAUSED
+
     def test_unresolved_collection_input_not_ready(self):
         hdca_id = self.__add_list(extension="auto", state="running")
         with pytest.raises(ToolInputsNotReadyException):
@@ -478,7 +494,22 @@ class TestDefaultToolAction(TestCase, tools_support.UsesTools):
         )
         return input_datasets
 
-    def _simple_execute(self, contents=None, incoming=None):
+    def __add_failed_job(self, tool_id):
+        user = self.trans.user = model.User(email="rerun@example.org", password="password")
+        job = model.Job()
+        job.tool_id = tool_id
+        job.user = user
+        output = self.__add_dataset(state="error")
+        job.add_output_dataset("out1", output)
+        dependent_job = model.Job()
+        dependent_job.user = user
+        dependent_job.state = model.Job.states.PAUSED
+        dependent_job.add_input_dataset("param1", output)
+        self.app.model.session.add_all([user, job, dependent_job])
+        self.app.model.session.commit()
+        return job, dependent_job
+
+    def _simple_execute(self, contents=None, incoming=None, **kwd):
         if contents is None:
             contents = tools_support.SIMPLE_TOOL_CONTENTS
         if incoming is None:
@@ -489,6 +520,7 @@ class TestDefaultToolAction(TestCase, tools_support.UsesTools):
             trans=cast(ProvidesHistoryContext, self.trans),
             history=self.history,
             incoming=incoming,
+            **kwd,
         )
         return job, out_data
 
