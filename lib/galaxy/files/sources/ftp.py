@@ -6,6 +6,7 @@ from typing import (
 
 try:
     from fs.ftpfs import FTPFS
+    from fs.subfs import ClosingSubFS
 except ImportError:
     FTPFS = None  # type: ignore[misc,assignment]
 
@@ -70,7 +71,14 @@ class FtpFilesSource(PyFilesystem2FilesSource[FTPFileSourceTemplateConfiguration
             tls=config.tls,
             proxy=config.proxy,
         )
-        return fs.opendir(config.root) if config.root else fs
+        if not config.root:
+            return fs
+        try:
+            # A plain SubFS leaves the FTP connection open when it is closed.
+            return fs.opendir(config.root, factory=ClosingSubFS)
+        except Exception:
+            fs.close()
+            raise
 
     def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[FTPFileSourceConfiguration]) -> None:
         # an FTP client given an empty host connects to localhost
