@@ -251,12 +251,18 @@ def _find_workflow_tool(
         )
     # Availability comes from has_tool: for exact requests the cached
     # toolbox's get_tool can resolve a different version of the tool.
-    if toolbox.has_tool(
-        tool_id, tool_version=tool_version, tool_uuid=tool_uuid, exact=require_exact_tool_versions, user=user
-    ):
-        return toolbox.get_tool(
+    try:
+        if toolbox.has_tool(
             tool_id, tool_version=tool_version, tool_uuid=tool_uuid, exact=require_exact_tool_versions, user=user
-        )
+        ):
+            return toolbox.get_tool(
+                tool_id, tool_version=tool_version, tool_uuid=tool_uuid, exact=require_exact_tool_versions, user=user
+            )
+    except exceptions.ObjectNotFound:
+        # A lookup by uuid raises for a dynamic tool that is gone or deactivated;
+        # report it with the other missing tools.
+        if not tool_uuid:
+            raise
     return None
 
 
