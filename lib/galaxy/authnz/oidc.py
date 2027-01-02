@@ -35,6 +35,8 @@ class GalaxyOpenIdConnect(RefreshTokenClientAuthMixin, OpenIdConnectAuth):
     - Refresh token support
     """
 
+    EXTRA_DATA = [*OpenIdConnectAuth.EXTRA_DATA, "expires_in"]
+
     # Backend name - must be overridden in subclasses
     name = "oidc"
 
