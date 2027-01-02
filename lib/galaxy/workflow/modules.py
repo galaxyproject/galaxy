@@ -58,6 +58,7 @@ from galaxy.model import (
 )
 from galaxy.model.base import ensure_object_added_to_session
 from galaxy.model.dataset_collections.adapters import PromoteCollectionElementToCollectionAdapter
+from galaxy.model.dataset_collections.query import HistoryQuery
 from galaxy.model.dataset_collections.type_description import COLLECTION_TYPE_DESCRIPTION_FACTORY
 from galaxy.model.dataset_collections.types.sample_sheet_util import validate_column_definitions
 from galaxy.objectstore import ObjectStorePopulator
@@ -140,6 +141,7 @@ from galaxy.tools.parameters import (
 from galaxy.tools.parameters.basic import (
     BaseDataToolParameter,
     BooleanToolParameter,
+    ColorToolParameter,
     DataCollectionToolParameter,
     DataToolParameter,
     FloatToolParameter,
@@ -204,6 +206,7 @@ from galaxy.workflow.workflow_parameter_input_definitions import (
     split_numeric_bounds,
     validators_from_form,
     validators_to_form,
+    WORKFLOW_PARAMETER_VALUE_TYPE_CHECKS,
 )
 
 if TYPE_CHECKING:
@@ -1390,6 +1393,19 @@ class InputModule(WorkflowModule):
     def get_all_inputs(self, data_only=False, connectable_only=False) -> list[InputDescription]:
         return []
 
+    def validate_input_type(self, collection_type: str | None) -> None:
+        """Raise ``ParameterValueError`` if this step can't take a ``collection_type`` collection (None: a dataset)."""
+
+    def validate_input_content(self, content: model.DatasetInstance | HistoryDatasetCollectionAssociation) -> None:
+        """Raise ``ParameterValueError`` if ``content`` cannot be supplied to this input step."""
+        self.validate_input_type(
+            content.collection.collection_type if isinstance(content, HistoryDatasetCollectionAssociation) else None
+        )
+        if isinstance(content, model.HistoryDatasetAssociation) and (content.deleted or content.purged):
+            raise ParameterValueError("the selected dataset has been deleted", "input")
+        if isinstance(content, HistoryDatasetCollectionAssociation) and content.deleted:
+            raise ParameterValueError("the selected dataset collection has been deleted", "input")
+
     def execute(
         self,
         trans: "WorkRequestContext",
@@ -1541,8 +1557,6 @@ class InputDataModule(InputModule):
 class InputDataCollectionModule(InputModule):
     type = "data_collection_input"
     name = "Input dataset collection"
-    default_collection_type = "list"
-    collection_type = default_collection_type
 
     def get_inputs(self):
         # migrated to frontend
@@ -1584,6 +1598,18 @@ class InputDataCollectionModule(InputModule):
         input_param = DataCollectionToolParameter(None, collection_param_source, self.trans)
         return dict(input=input_param)
 
+    def validate_input_type(self, collection_type: str | None) -> None:
+        if collection_type is None:
+            raise ParameterValueError("a dataset collection is required but a dataset was supplied", "input")
+        input_param = self.get_runtime_inputs(None)["input"]
+        history_query = HistoryQuery.from_parameter(input_param, COLLECTION_TYPE_DESCRIPTION_FACTORY)
+        if not history_query.accepts_collection_type(collection_type):
+            raise ParameterValueError(
+                f"collection type '{collection_type}' cannot be used for an input of "
+                f"collection type '{','.join(input_param.collection_types or [])}'",
+                "input",
+            )
+
     def get_all_outputs(self, data_only=False):
         parameter_def = self._parse_state_into_dict()
         format_def = parameter_def.get("format")
@@ -1597,17 +1623,15 @@ class InputDataCollectionModule(InputModule):
                 name="output",
                 extensions=extensions,
                 collection=True,
-                collection_type=parameter_def.get("collection_type", self.default_collection_type),
+                collection_type=parameter_def["collection_type"],
                 optional=optional,
             )
         ]
 
     def _parse_state_into_dict(self):
         state_as_dict = super()._parse_state_into_dict()
-        if "collection_type" in (inputs := self.state.inputs):
-            collection_type = inputs["collection_type"]
-        else:
-            collection_type = self.default_collection_type
+        inputs = self.state.inputs
+        collection_type = inputs.get("collection_type")
         if "column_definitions" in inputs:
             column_definitions = inputs["column_definitions"]
         else:
@@ -2117,6 +2141,33 @@ class InputParameterModule(WorkflowModule):
         if isinstance(input, SelectToolParameter):
             input.default_to_first_option = False
         return dict(input=input)
+
+    def validate_input_value(self, trans: "ProvidesHistoryContext", input_param: ToolParameter, value: Any) -> Any:
+        """Check a value supplied for this step's runtime ``input_param`` and return the value to record.
+
+        Raises ``ParameterValueError`` on a wrong type, a value outside the restrictions or a failed validator.
+        """
+        parameter_def = self._parse_state_into_dict()
+        parameter_type = parameter_def["parameter_type"]
+        if value in ("", None) and input_param.optional:
+            return value
+        multiple = bool(parameter_def.get("multiple"))
+        values = value if multiple and isinstance(value, list) else [value]
+        is_value_type, type_message = WORKFLOW_PARAMETER_VALUE_TYPE_CHECKS[parameter_type]
+        for v in values:
+            if not is_value_type(v):
+                raise ParameterValueError(f"{type_message}, got {v!r}", input_param.name, v)
+        if multiple and isinstance(input_param, TextToolParameter):
+            input_param.validate(value, trans)
+            return input_param.to_python(value, trans.app)
+        try:
+            if isinstance(input_param, (ColorToolParameter, SelectToolParameter)):
+                # a restriction's label is recorded as its value
+                value = input_param.from_json(value, trans)
+            input_param.validate(value, trans)
+        except TypeError as e:
+            raise ParameterValueError(str(e), input_param.name, value) from None
+        return value
 
     def get_runtime_state(self):
         state = DefaultToolState()

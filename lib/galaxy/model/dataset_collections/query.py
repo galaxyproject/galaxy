@@ -55,11 +55,18 @@ class HistoryQuery:
         collection_types = param.collection_types
         return HistoryQuery.from_collection_types(collection_types, collection_type_descriptions)
 
+    def accepts_collection_type(self, collection_type: str) -> bool:
+        """Whether a collection of ``collection_type`` fits the input, directly or by mapping over it."""
+        return self._direct_match_type(collection_type) or bool(self._can_map_over_type(collection_type))
+
     def direct_match(self, hdca: HdcaLike) -> bool:
+        return self._direct_match_type(hdca.collection.collection_type)
+
+    def _direct_match_type(self, collection_type: str) -> bool:
         collection_type_descriptions = self.collection_type_descriptions
         if collection_type_descriptions is not None:
             for collection_type_description in collection_type_descriptions:
-                matches = collection_type_description.accepts(hdca.collection.collection_type)
+                matches = collection_type_description.accepts(collection_type)
                 if matches:
                     return True
             return False
@@ -67,18 +74,20 @@ class HistoryQuery:
         return True
 
     def can_map_over(self, hdca: HdcaLike):
+        return self._can_map_over_type(hdca.collection.collection_type)
+
+    def _can_map_over_type(self, collection_type: str):
         collection_type_descriptions = self.collection_type_descriptions
         if collection_type_descriptions is None:
             return False
 
-        hdca_collection_type = hdca.collection.collection_type
         for collection_type_description in collection_type_descriptions:
             if collection_type_description.collection_type.startswith("sample_sheet"):
                 # a split never yields a sample_sheet
                 continue
             # See note about the way this is sorted above.
             factory = collection_type_description.collection_type_description_factory
-            hdca_type = factory.for_collection_type(hdca_collection_type)
+            hdca_type = factory.for_collection_type(collection_type)
             if hdca_type.can_map_over(collection_type_description):
                 return collection_type_description
         return False

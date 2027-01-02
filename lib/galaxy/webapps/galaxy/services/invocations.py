@@ -71,6 +71,7 @@ from galaxy.webapps.galaxy.services.base import (
     ServiceBase,
 )
 from galaxy.work.context import SessionRequestContext
+from galaxy.workflow.workflow_parameter_input_definitions import recorded_value_to_request_value
 
 log = logging.getLogger(__name__)
 
@@ -372,6 +373,11 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
                 export_inputs[key] = {"src": "hdca", "id": trans.security.encode_id(value.id)}
             else:
                 export_inputs[key] = value
+        for step_parameter in invocation.input_step_parameters:
+            step = step_parameter.workflow_step
+            assert step
+            key = step.effective_label if step.effective_label is not None else str(step.order_index)
+            export_inputs[key] = recorded_value_to_request_value(step.tool_inputs or {}, step_parameter.parameter_value)
 
         param_types = WorkflowRequestInputParameter.types
         steps_by_id = invocation.workflow.steps_by_id

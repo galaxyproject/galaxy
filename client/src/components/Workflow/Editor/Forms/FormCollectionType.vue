@@ -62,7 +62,7 @@ const warning = computed(() => {
 });
 
 // Emits null, not undefined, for any collection type - an undefined value is dropped from the
-// saved tool state and the server falls back to "list".
+// saved tool state.
 function onInput(collectionType: string | null) {
     emit("onChange", collectionType ?? null);
 }

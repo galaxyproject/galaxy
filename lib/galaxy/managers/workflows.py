@@ -140,6 +140,7 @@ from galaxy.tools.parameters.workflow_utils import (
     RuntimeValue,
     workflow_building_modes,
 )
+from galaxy.util import listify
 from galaxy.util.hash_util import md5_hash_str
 from galaxy.util.json import (
     safe_dumps,
@@ -1971,6 +1972,22 @@ class WorkflowContentsManager(UsesAnnotations):
             return max_map_over
         return None
 
+    @staticmethod
+    def _maps_over_untyped_collection(step, steps) -> bool:
+        """Whether a single dataset input of ``step`` is connected to a collection of unknown type."""
+        dataset_inputs = {
+            i["name"] for i in step["inputs"] if i.get("input_type") == "dataset" and not i.get("multiple")
+        }
+        return any(
+            output["name"] == connection["output_name"]
+            and output.get("collection")
+            and not output.get("collection_type")
+            for input_name, connections in step["input_connections"].items()
+            if input_name in dataset_inputs
+            for connection in listify(connections)
+            for output in steps[connection["id"]]["outputs"]
+        )
+
     def _resolve_collection_type(self, steps):
         """
         Fill in collection type for step outputs.
@@ -1982,6 +1999,7 @@ class WorkflowContentsManager(UsesAnnotations):
             step = steps[order_index]
             if step["type"] == "tool" and not step.get("errors"):
                 map_over = self.get_step_map_over(step, steps)
+                maps_over_untyped_collection = self._maps_over_untyped_collection(step, steps)
                 for step_data_output in step["outputs"]:
                     if step_data_output.get("collection_type_source") and step_data_output["collection_type"] is None:
                         collection_type_source = step_data_output["collection_type_source"]
@@ -1996,6 +2014,9 @@ class WorkflowContentsManager(UsesAnnotations):
                         if step_data_output.get("collection_type"):
                             collection_type = f"{map_over}:{step_data_output['collection_type']}"
                         step_data_output["collection_type"] = collection_type
+                    elif maps_over_untyped_collection:
+                        step_data_output["collection"] = True
+                        step_data_output["collection_type"] = None
         return steps
 
     def _workflow_to_dict_export(

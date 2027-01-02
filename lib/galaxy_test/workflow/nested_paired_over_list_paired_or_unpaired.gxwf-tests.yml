@@ -1,0 +1,33 @@
+- doc: |
+    A list:list:paired mapped over a list:paired_or_unpaired tool input
+    produces a flat list.
+  job:
+    input1:
+      class: Collection
+      collection_type: list:list:paired
+      elements:
+        - identifier: outer1
+          class: Collection
+          collection_type: list:paired
+          elements:
+            - identifier: inner1
+              class: Collection
+              collection_type: paired
+              elements:
+                - identifier: forward
+                  class: File
+                  contents: "forward 1"
+                - identifier: reverse
+                  class: File
+                  contents: "reverse 1"
+  outputs:
+    wf_output:
+      class: Collection
+      collection_type: list
+      elements:
+        outer1:
+          asserts:
+            - that: has_text
+              text: "forward 1"
+            - that: has_text
+              text: "reverse 1"
