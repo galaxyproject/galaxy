@@ -15,7 +15,9 @@ from pydantic_ai.messages import (
 )
 from sqlalchemy import (
     and_,
+    delete,
     select,
+    update,
 )
 from sqlalchemy.exc import (
     MultipleResultsFound,
@@ -36,6 +38,8 @@ from galaxy.model import (
     Page,
 )
 from galaxy.util import unicodify
+
+MAX_PLUGIN_CHAT_SIZE = 16 * 1024 * 1024
 
 
 class ChatManager:
@@ -226,6 +230,67 @@ class ChatManager:
         trans.sa_session.add(chat_message)
         trans.sa_session.commit()
         return chat_message
+
+    def save_document_chat(
+        self,
+        trans: ProvidesUserContext,
+        agent_type: str,
+        turns: list[tuple[str, str]],
+        document: dict[str, Any],
+        exchange_id: int | None = None,
+    ) -> ChatExchange:
+        """Save a chat plugin's document and one message per turn, replacing a chat it saved."""
+        size = len(json.dumps([document, turns], separators=(",", ":")).encode())
+        if size > MAX_PLUGIN_CHAT_SIZE:
+            raise RequestParameterInvalidException(
+                f"This conversation is too large to save ({size} bytes, the limit is {MAX_PLUGIN_CHAT_SIZE})."
+            )
+        if exchange_id is None:
+            chat_exchange = ChatExchange(user=trans.user)
+            chat_exchange.document = document
+            trans.sa_session.add(chat_exchange)
+        else:
+            first = trans.sa_session.scalar(
+                select(ChatExchangeMessage.message)
+                .where(ChatExchangeMessage.chat_exchange_id == exchange_id)
+                .order_by(ChatExchangeMessage.id)
+                .limit(1)
+            )
+            if (
+                not self.has_document(trans, exchange_id)
+                or self.responder_agent_type(json.loads(first) if first else {}) != agent_type
+            ):
+                raise exceptions.ObjectNotFound("This chat was not saved by this chat plugin.")
+            trans.sa_session.execute(
+                update(ChatExchange)
+                .where(ChatExchange.id == exchange_id)
+                .values(document=document)
+                .execution_options(synchronize_session=False)
+            )
+            trans.sa_session.execute(
+                delete(ChatExchangeMessage).where(ChatExchangeMessage.chat_exchange_id == exchange_id)
+            )
+            chat_exchange = self.get_document_chat(trans, exchange_id)
+            trans.sa_session.expire(chat_exchange, ["messages"])
+        for query, response in turns:
+            content = json.dumps({"query": query, "response": response, "agent_type": agent_type})
+            chat_exchange.messages.append(ChatExchangeMessage(message=content))
+        trans.sa_session.commit()
+        return chat_exchange
+
+    def has_document(self, trans: ProvidesUserContext, exchange_id: int) -> bool:
+        """Whether the user's chat was saved by a chat plugin, without loading its document."""
+        stmt = select(ChatExchange.document.is_not(None)).where(
+            and_(ChatExchange.id == exchange_id, ChatExchange.user_id == trans.user.id)
+        )
+        return bool(trans.sa_session.scalar(stmt))
+
+    def get_document_chat(self, trans: ProvidesUserContext, exchange_id: int) -> ChatExchange:
+        """Return a chat for the chat plugin to restore."""
+        chat_exchange = self.get_exchange_by_id(trans, exchange_id)
+        if chat_exchange is None:
+            raise exceptions.ObjectNotFound("No accessible chat exchange found with the ID provided.")
+        return chat_exchange
 
     def get(self, trans: ProvidesUserContext, job_id: int) -> ChatExchange | None:
         """

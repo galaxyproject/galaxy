@@ -275,6 +275,7 @@ class ConfigSerializer(base.ModelSerializer):
             "enable_tool_installation_request_form": _use_config,
             "llm_api_configured": lambda item, key, **context: llm_api_configured(item),
             "llm_registry_type": lambda item, key, **context: _get_registry_type(item),
+            "ai_chat_plugin": _use_config,
             "install_tool_dependencies": _use_config,
             "install_repository_dependencies": _use_config,
             "install_resolver_dependencies": _use_config,

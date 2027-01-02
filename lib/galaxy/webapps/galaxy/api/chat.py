@@ -16,14 +16,17 @@ from fastapi import (
     Body,
     Path,
     Query,
+    Request,
 )
 from pydantic import Field
 
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
     ConfigurationError,
     MessageException,
     ObjectNotFound,
+    RequestParameterInvalidException,
 )
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
@@ -42,6 +45,9 @@ from galaxy.schema.agents import (
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.schema import (
     ChatExchangeBatchDeletePayload,
+    ChatExchangeDocumentResponse,
+    ChatExchangeSavePayload,
+    ChatExchangeSaveResponse,
     ChatHistoryItemResponse,
     ChatPayload,
     ChatResponse,
@@ -54,6 +60,7 @@ from galaxy.webapps.galaxy.api import (
     LongRequest,
     Router,
 )
+from galaxy.webapps.galaxy.fast_app import limiter
 from galaxy.work.context import SessionRequestContext
 
 # Import agent system
@@ -90,6 +97,10 @@ log = logging.getLogger(__name__)
 
 
 router = Router(tags=["chat"])
+
+PLUGIN_CHAT_SAVE_RATE_LIMIT = "30/minute"
+MAX_CHAT_HISTORY = 100
+CHAT_PREVIEW_LENGTH = 500
 
 DEFAULT_PROMPT = """
 Please only say that something went wrong when configuring the ai prompt in your response.
@@ -191,6 +202,8 @@ class ChatAPI:
         exchange_id = None
         if payload is not None and hasattr(payload, "exchange_id") and payload.exchange_id:
             exchange_id = payload.exchange_id
+            if await anyio.to_thread.run_sync(partial(self.chat_manager.has_document, trans, exchange_id)):
+                raise RequestParameterInvalidException("This chat was saved by a chat plugin and continues there.")
 
         page_id = None
         page_obj = None
@@ -317,7 +330,7 @@ class ChatAPI:
     @router.get("/api/chat/history", unstable=True)
     def get_chat_history(
         self,
-        limit: int = Query(default=50, description="Maximum number of chats to return"),
+        limit: int = Query(default=50, ge=1, le=MAX_CHAT_HISTORY, description="Maximum number of chats to return"),
         trans: ProvidesUserContext = DependsOnTrans,
         user: User = DependsOnUser,
     ) -> list[ChatHistoryItemResponse]:
@@ -329,7 +342,7 @@ class ChatAPI:
     def get_page_chat_history(
         self,
         page_id: DecodedDatabaseIdField,
-        limit: int = Query(default=50, description="Maximum number of chats to return"),
+        limit: int = Query(default=50, ge=1, le=MAX_CHAT_HISTORY, description="Maximum number of chats to return"),
         trans: ProvidesUserContext = DependsOnTrans,
         user: User = DependsOnUser,
     ) -> list[ChatHistoryItemResponse]:
@@ -476,6 +489,58 @@ class ChatAPI:
         """Get all messages for a specific chat exchange."""
         return self.chat_manager.get_exchange_messages(trans, exchange_id)
 
+    @router.post("/api/chat/exchange", unstable=True)
+    @limiter.limit(PLUGIN_CHAT_SAVE_RATE_LIMIT)
+    def create_document_exchange(
+        self,
+        request: Request,
+        payload: ChatExchangeSavePayload,
+        trans: ProvidesUserContext = DependsOnTrans,
+        user: User = DependsOnUser,
+    ) -> ChatExchangeSaveResponse:
+        """Save a chat plugin's conversation."""
+        self._check_chat_plugin()
+        exchange = self.chat_manager.save_document_chat(
+            trans, payload.agent_type, [(turn.query, turn.response) for turn in payload.messages], payload.document
+        )
+        return ChatExchangeSaveResponse(id=exchange.id)
+
+    @router.put("/api/chat/exchange/{exchange_id}", unstable=True)
+    @limiter.limit(PLUGIN_CHAT_SAVE_RATE_LIMIT)
+    def update_document_exchange(
+        self,
+        request: Request,
+        exchange_id: DecodedDatabaseIdField,
+        payload: ChatExchangeSavePayload,
+        trans: ProvidesUserContext = DependsOnTrans,
+        user: User = DependsOnUser,
+    ) -> ChatExchangeSaveResponse:
+        """Replace a chat plugin's conversation."""
+        self._check_chat_plugin()
+        exchange = self.chat_manager.save_document_chat(
+            trans,
+            payload.agent_type,
+            [(turn.query, turn.response) for turn in payload.messages],
+            payload.document,
+            exchange_id=exchange_id,
+        )
+        return ChatExchangeSaveResponse(id=exchange.id)
+
+    @router.get("/api/chat/exchange/{exchange_id}/document", unstable=True)
+    def get_exchange_document(
+        self,
+        exchange_id: DecodedDatabaseIdField,
+        trans: ProvidesUserContext = DependsOnTrans,
+        user: User = DependsOnUser,
+    ) -> ChatExchangeDocumentResponse:
+        """Get a chat's plugin document."""
+        exchange = self.chat_manager.get_document_chat(trans, exchange_id)
+        return ChatExchangeDocumentResponse(id=exchange.id, document=exchange.document)
+
+    def _check_chat_plugin(self) -> None:
+        if not self.config.ai_chat_plugin:
+            raise ConfigDoesNotAllowException("This Galaxy has no chat plugin to save chats for.")
+
     def _format_exchange_history(self, exchanges) -> list[ChatHistoryItemResponse]:
         """Convert a list of ChatExchange ORM objects into API response models."""
         history: list[ChatHistoryItemResponse] = []
@@ -490,8 +555,8 @@ class ChatAPI:
                 history.append(
                     ChatHistoryItemResponse(
                         id=exchange.id,
-                        query=data.get("query", ""),
-                        response=data.get("response", ""),
+                        query=data.get("query", "")[:CHAT_PREVIEW_LENGTH],
+                        response=data.get("response", "")[:CHAT_PREVIEW_LENGTH],
                         agent_type=self.chat_manager.responder_agent_type(data),
                         agent_response=agent_response,
                         timestamp=message.create_time.isoformat() if message.create_time else None,
