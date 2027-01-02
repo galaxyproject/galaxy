@@ -178,10 +178,12 @@ find_server() {
     if [ "$APP_WEBSERVER" = "gunicorn" ]; then
         run_server="gunicorn"
         export GUNICORN_CMD_ARGS
+        # Workers resolve galaxy/tool_shed from installed workspace packages
+        # (common_startup.sh syncs them before this runs).
         if [ "$server_app" = "tool_shed" ]; then
-            server_args="'${server_app}.webapp.fast_factory:factory()' --pythonpath lib -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
+            server_args="'${server_app}.webapp.fast_factory:factory()' -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
         else
-            server_args="'galaxy.webapps.${server_app}.fast_factory:factory()' --pythonpath lib -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
+            server_args="'galaxy.webapps.${server_app}.fast_factory:factory()' -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
         fi
         if [ "$add_pid_arg" -eq 1 ]; then
             server_args="$server_args --pid \"$PID_FILE\""
