@@ -8889,7 +8889,11 @@ steps:
         substitions = dict(input1='" ; echo "moo')
         run_workflow_response, history_id = self._run_validation_workflow_with_substitions(substitions)
 
-        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        self._assert_status_code_is(run_workflow_response, 200)
+        invocation = run_workflow_response.json()
+        self.workflow_populator.wait_for_invocation_and_jobs(
+            history_id=history_id, workflow_id=invocation["workflow_id"], invocation_id=invocation["id"]
+        )
         assert "__dq__ X echo __dq__moo\n" == self.dataset_populator.get_history_dataset_content(history_id, hid=1)
 
     @skip_without_tool("validation_repeat")
