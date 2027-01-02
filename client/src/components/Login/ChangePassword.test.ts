@@ -1,3 +1,4 @@
+import { createTestingPinia } from "@pinia/testing";
 import { mount, type Wrapper } from "@vue/test-utils";
 import axios from "axios";
 import MockAdapter from "axios-mock-adapter";
@@ -26,6 +27,7 @@ describe("ChangePassword", () => {
                 messageVariant: "message_variant",
             },
             localVue,
+            pinia: createTestingPinia(),
         });
     });
 

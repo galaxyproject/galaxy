@@ -7,6 +7,7 @@ import flushPromises from "flush-promises";
 
 import { useServerMock } from "@/api/client/__mocks__";
 import { HttpResponse } from "@/api/client/__mocks__/index";
+import { installPendingRequestsInterceptor } from "@/api/pendingRequests";
 
 import MountTarget from "./LoginForm.vue";
 
@@ -188,5 +189,33 @@ describe("LoginForm", () => {
         const postedURL = axiosMock.history.post?.[0]?.url;
         expect(postedURL).toBe("/user/login");
         await flushPromises();
+    });
+
+    it("aborts a history poll in flight before sending the login", async () => {
+        // A late response to the poll would replace the session cookie of the login
+        installPendingRequestsInterceptor();
+        const wrapper = await mountLoginForm();
+        let pollSignal: AbortSignal | undefined;
+        let pollAbortedAtLogin: boolean | undefined;
+        let loginSignal: unknown;
+        axiosMock.onGet("/history/current_history_json").reply((config) => {
+            pollSignal = config.signal as AbortSignal;
+            return new Promise(() => {});
+        });
+        axiosMock.onPost("/user/login").reply((config) => {
+            pollAbortedAtLogin = pollSignal?.aborted;
+            loginSignal = config.signal;
+            return [400, { err_msg: "Invalid password." }];
+        });
+
+        axios.get("/history/current_history_json");
+        await flushPromises();
+        expect(pollSignal?.aborted).toBe(false);
+
+        await wrapper.find("button[type='submit']").trigger("submit");
+        await flushPromises();
+
+        expect(pollAbortedAtLogin).toBe(true);
+        expect(loginSignal).toBeUndefined();
     });
 });
