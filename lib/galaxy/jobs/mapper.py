@@ -249,7 +249,12 @@ class JobRunnerMapper:
             if "://" in job_destination_rep:
                 job_destination = self.__convert_url_to_destination(job_destination_rep)
             else:
-                job_destination = self.job_config.get_destination(job_destination_rep)
+                # The rule only named a destination from the job config, which
+                # supplies its resubmit rules again on recovery.
+                return self.job_config.get_destination(job_destination_rep)
+        # The rule built this destination, so the job config cannot supply its
+        # resubmit rules again on recovery: it is kept with the job instead.
+        job_destination.generated = True
         return job_destination
 
     def __determine_job_destination(

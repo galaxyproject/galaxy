@@ -371,18 +371,23 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         # what's in the job config
         job_destination = JobDestination(runner=job.job_runner_name, from_job=job)
         # Destinations in the job config get their resubmit rules, env and tags
-        # from the config; others keep the resubmit rules stored with the job
-        try:
-            config_job_destination = self.app.job_config.get_destination(job.destination_id)
-            job_destination.resubmit = config_job_destination.resubmit
-            job_destination.env = config_job_destination.env
-            job_destination.tags = config_job_destination.tags
-        except KeyError:
-            log.debug(
-                "(%s) Recovered destination id (%s) does not exist in job config (but this may be normal in the case of a dynamically generated destination)",
-                job.id,
-                job.destination_id,
-            )
+        # from the config. A destination built by a dynamic rule keeps the
+        # resubmit rules stored with the job: its id may not be in the config, or
+        # may belong to a configured destination that is not the one it ran on.
+        # A job without a destination id has no configured destination to read.
+        if job.destination_id is not None:
+            try:
+                config_job_destination = self.app.job_config.get_destination(job.destination_id)
+                if not job_destination.generated:
+                    job_destination.resubmit = config_job_destination.resubmit
+                job_destination.env = config_job_destination.env
+                job_destination.tags = config_job_destination.tags
+            except KeyError:
+                log.debug(
+                    "(%s) Recovered destination id (%s) does not exist in job config (but this may be normal in the case of a dynamically generated destination)",
+                    job.id,
+                    job.destination_id,
+                )
         job_wrapper.job_runner_mapper.cached_job_destination = job_destination
         return job_wrapper
 

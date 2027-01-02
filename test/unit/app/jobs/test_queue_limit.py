@@ -69,6 +69,8 @@ def create_mock_destination():
     job_destination_mock.params = {}
     job_destination_mock.runner = "test_runner"
     job_destination_mock.tags = ["one", "two"]
+    job_destination_mock.resubmit = []
+    job_destination_mock.generated = False
     return job_destination_mock
 
 
@@ -219,5 +221,36 @@ def test_queued_job_stores_resubmit_rules_of_unconfigured_destination():
     assert job_wrapper.queue_with_limit(job, destination) is True
 
     recovered = JobDestination(runner=job.job_runner_name, from_job=job)
+    assert recovered.resubmit == resubmit
+    assert recovered.params == {"request_memory": "8G"}
+
+
+def test_queued_job_stores_resubmit_rules_of_generated_destination_sharing_configured_id():
+    app = create_mock_app()
+    job_wrapper = create_job_wrapper(app, user_id=1)
+    job = job_wrapper.get_job()
+    resubmit: list[ResubmitConfigDict] = [{"condition": "any_failure", "environment": "tpv_dispatcher"}]
+    # A dynamic rule can build a destination whose id is also a configured one, e.g. TPV's
+    # "one". Its rules are its own, not the configured destination's.
+    destination = JobDestination(id="one", runner="condor", resubmit=resubmit, generated=True)
+
+    assert job_wrapper.queue_with_limit(job, destination) is True
+
+    recovered = JobDestination(runner=job.job_runner_name, from_job=job)
+    assert recovered.resubmit == resubmit
+    assert recovered.generated
+
+
+def test_queued_job_stores_resubmit_rules_of_generated_destination_without_id():
+    app = create_mock_app()
+    job_wrapper = create_job_wrapper(app, user_id=1)
+    job = job_wrapper.get_job()
+    resubmit: list[ResubmitConfigDict] = [{"condition": "memory_limit_reached"}]
+    destination = JobDestination(runner="condor", params={"request_memory": "8G"}, resubmit=resubmit, generated=True)
+
+    assert job_wrapper.queue_with_limit(job, destination) is True
+
+    recovered = JobDestination(runner=job.job_runner_name, from_job=job)
+    assert recovered.id is None
     assert recovered.resubmit == resubmit
     assert recovered.params == {"request_memory": "8G"}
