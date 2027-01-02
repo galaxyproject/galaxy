@@ -606,16 +606,19 @@ export class InputParameterTerminal extends BaseInputTerminal {
 
 interface InputCollectionTerminalArgs extends InputTerminalArgs {
     collection_types: string[] | null;
+    accepts_null_elements?: boolean;
 }
 
 export class InputCollectionTerminal extends BaseInputTerminal {
     collection: boolean;
     collectionTypes: CollectionTypeDescriptor[];
+    acceptsNullElements: boolean;
 
     constructor(attr: InputCollectionTerminalArgs) {
         super(attr);
         this.multiple = false;
         this.collection = true;
+        this.acceptsNullElements = Boolean(attr.accepts_null_elements);
         this.collectionTypes = attr.collection_types
             ? attr.collection_types.map((collectionType) => new CollectionTypeDescription(collectionType))
             : [];
@@ -644,6 +647,17 @@ export class InputCollectionTerminal extends BaseInputTerminal {
     }
     _effectiveCollectionTypes() {
         return this.collectionTypes.map((t) => this.localMapOver.append(t));
+    }
+    _producesAcceptableDatatypeAndOptionalness(other: BaseOutputTerminal) {
+        // A mapped-over optional output is a collection that exists but may hold
+        // null elements from skipped jobs. Inputs that accept null elements (Filter
+        // null elements) can take that enclosing collection, but not the individual
+        // elements, which they receive when they map over every producer dimension.
+        const inputMapOver = this._effectiveMapOver(this._otherCollectionType(other));
+        if (this.acceptsNullElements && other.mapOver.rank > inputMapOver.rank) {
+            return this._producesAcceptableDatatype(other);
+        }
+        return super._producesAcceptableDatatypeAndOptionalness(other);
     }
     attachable(other: BaseOutputTerminal) {
         const otherCollectionType = this._otherCollectionType(other);
@@ -1040,6 +1054,7 @@ export function terminalFactory<T extends TerminalSourceAndInvalid>(
                 return new InputCollectionTerminal({
                     ...terminalArgs,
                     collection_types: terminalSource.collection_types,
+                    accepts_null_elements: terminalSource.accepts_null_elements,
                     input: {
                         ...inputArgs,
                     },
