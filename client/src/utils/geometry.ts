@@ -290,6 +290,12 @@ export function vecReduceFigures(a: Vector, significantFigures = 1): Vector {
     return [Math.round(a[0] * factor) / factor, Math.round(a[1] * factor) / factor];
 }
 
+export function rectFromPoints(a: Vector, b: Vector): Rectangle {
+    const [x, y] = vecMin(a, b);
+    const [width, height] = vecSubtract(vecMax(a, b), [x, y]);
+    return { x, y, width, height };
+}
+
 export function rectCenterPoint(rect: Rectangle): Vector {
     return [rect.x + rect.width / 2, rect.y + rect.height / 2];
 }

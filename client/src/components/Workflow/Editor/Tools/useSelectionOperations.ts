@@ -1,4 +1,4 @@
-import { computed, inject, type Ref, unref } from "vue";
+import { computed } from "vue";
 
 import { useWorkflowStores } from "@/composables/workflowStores";
 
@@ -6,7 +6,7 @@ import { DeleteSelectionAction, DuplicateSelectionAction } from "../Actions/work
 import { useMultiSelect } from "../composables/multiSelect";
 
 export function useSelectionOperations() {
-    const { undoRedoStore } = useWorkflowStores();
+    const { undoRedoStore, workflowId } = useWorkflowStores();
     const { anySelected, selectedCommentsCount, selectedStepsCount, deselectAll } = useMultiSelect();
 
     const selectedCountText = computed(() => {
@@ -30,14 +30,11 @@ export function useSelectionOperations() {
     });
 
     function deleteSelection() {
-        undoRedoStore.applyAction(new DeleteSelectionAction(id));
+        undoRedoStore.applyAction(new DeleteSelectionAction(workflowId));
     }
 
-    const workflowId = inject("workflowId") as Ref<string> | string;
-    const id = unref(workflowId);
-
     function duplicateSelection() {
-        undoRedoStore.applyAction(new DuplicateSelectionAction(id));
+        undoRedoStore.applyAction(new DuplicateSelectionAction(workflowId));
     }
 
     return {
