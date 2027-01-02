@@ -529,9 +529,9 @@ class SerializationOptions:
             # expect metadata tool to be rerun.
             strip_metadata_files = not for_edit
         self.strip_metadata_files = strip_metadata_files
-        # When True, serializers emit best-effort output for histories whose imports left
-        # unresolved references (orphan ImplicitCollectionJobsJobAssociation rows, null-id
-        # job param refs) instead of raising. Intended for background archival exports.
+        # When True, export what is there instead of raising: orphan
+        # ImplicitCollectionJobsJobAssociation rows left by an import are skipped, and datasets
+        # whose file is missing are exported as discarded. Intended for background archival exports.
         self.ignore_errors = ignore_errors
 
     def attach_identifier(self, id_encoder, obj, ret_val):
@@ -556,9 +556,10 @@ class SerializationOptions:
 
     def get_identifier_for_id(self, id_encoder, obj_id):
         if not obj_id:
-            if self.ignore_errors:
-                return obj_id
-            raise NotImplementedError()
+            # The import writes a null id into job parameters that reference a dataset or
+            # collection the archive did not contain, e.g. the inputs of the creating job of
+            # a dataset that was exported on its own. The reference stays unresolved.
+            return obj_id
         if self.for_edit:
             return obj_id
         return id_encoder.encode_id(obj_id, kind="model_export")

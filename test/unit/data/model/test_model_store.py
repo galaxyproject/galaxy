@@ -1446,31 +1446,39 @@ def test_import_export_history_with_implicit_collection_jobs():
     assert [icja.job for icja in imported_icj.jobs] == element_jobs
 
 
-def test_export_history_with_null_param_id(tmp_path):
-    """Job params shaped {"src": "hda"|"hdca"|"dce", "id": null} are persisted
-    by the import path at model/store/__init__.py:1860-1888 when a referenced
-    HDA/HDCA/DCE can't be resolved. Strict export raises in
-    get_identifier_for_id; ignore_errors passes the null through.
-
-    Reproducing the on-disk state directly: the only producer is the import
-    path itself, so deleting the referenced HDA wouldn't null the persisted
-    param JSON."""
+def test_reexport_dataset_imported_without_job_inputs(tmp_path):
+    """A dataset exported on its own takes its creating job along, but not the inputs of that job.
+    The import leaves the job parameters that reference them without an id, and the imported
+    dataset has to stay exportable."""
     app = _mock_app()
-    u, h, _d1, _d2, j = _setup_simple_cat_job(app)
-    j.parameters = [model.JobParameter(name="input1", value=json.dumps({"src": "hda", "id": None}))]
+    u, _h, d1, d2, j = _setup_simple_cat_job(app)
+    j.parameters = [model.JobParameter(name="input1", value=json.dumps({"values": [{"src": "hda", "id": d1.id}]}))]
     app.commit()
 
-    with pytest.raises(NotImplementedError):
-        with store.TarModelExportStore(str(tmp_path / "strict.tgz"), app=app, export_files="copy") as export_store:
-            export_store.export_history(h)
+    def export_and_import(dataset: model.HistoryDatasetAssociation, name: str) -> model.HistoryDatasetAssociation:
+        export_directory = str(tmp_path / name)
+        with store.DirectoryModelExportStore(export_directory, app=app, export_files="copy") as export_store:
+            export_store.add_dataset(dataset)
+        target_history = model.History(name=name, user=u)
+        app.add_and_commit(target_history)
+        _perform_import_from_directory(export_directory, app, u, target_history)
+        [imported_dataset] = target_history.datasets
+        return imported_dataset
 
-    tolerant_archive = str(tmp_path / "tolerant.tgz")
-    with store.TarModelExportStore(tolerant_archive, app=app, export_files="copy", ignore_errors=True) as export_store:
-        export_store.export_history(h)
+    unresolved_input = {"values": [{"src": "hda", "id": None}]}
 
-    imported_history = import_archive(tolerant_archive, app, u)
-    imported_job = imported_history.datasets[1].creating_job
-    assert json.loads(imported_job.raw_param_dict()["input1"]) == {"src": "hda", "id": None}
+    imported = export_and_import(d2, "first")
+    imported_job = imported.creating_job
+    assert imported_job
+    assert json.loads(imported_job.raw_param_dict()["input1"]) == unresolved_input
+
+    reimported = export_and_import(imported, "second")
+    reimported_job = reimported.creating_job
+    assert reimported_job
+    assert [assoc.dataset for assoc in reimported_job.output_datasets] == [reimported]
+    assert json.loads(reimported_job.raw_param_dict()["input1"]) == unresolved_input
+    with open(TEST_PATH_2) as expected, open(reimported.get_file_name()) as actual:
+        assert actual.read() == expected.read()
 
 
 def test_import_export_edit_datasets():
