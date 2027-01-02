@@ -76,7 +76,7 @@ function toggleCollapse() {
             <div class="detail-block-icon">
                 <FontAwesomeIcon :icon="props.headerIcon" />
             </div>
-            <div class="d-flex flex-gapx-1">
+            <div class="detail-block-header d-flex flex-gapx-1">
                 <Heading
                     class="flex-grow-1"
                     inline
@@ -91,7 +91,7 @@ function toggleCollapse() {
             </div>
 
             <div class="detail-block-spacer" />
-            <GCollapse :visible="collapseState !== 'closed'">
+            <GCollapse class="detail-block-content" :visible="collapseState !== 'closed'">
                 <slot name="custom-content">
                     <GCard>
                         <slot />
@@ -103,6 +103,8 @@ function toggleCollapse() {
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 // 2x2 grid: icon | heading (row 1), empty spacer | content (row 2)
 .detail-block {
     display: grid;
@@ -137,6 +139,49 @@ function toggleCollapse() {
         max-width: 70vw;
         text-align: left;
         white-space: normal !important;
+    }
+
+    // A phone has no width to spare for an icon column next to the content, nor for a title
+    // squeezed between a stripe and the indicators: the content spans the block, and the
+    // indicators go below the title when they do not fit next to it.
+    @include compact-viewport {
+        .detail-block-icon {
+            align-self: start;
+        }
+
+        .detail-block-spacer {
+            display: none;
+        }
+
+        .detail-block-content {
+            grid-column: 1 / -1;
+            min-width: 0;
+
+            :deep(.g-card) {
+                padding-left: 0 !important;
+                padding-right: 0 !important;
+            }
+        }
+
+        .detail-block-header {
+            flex-wrap: wrap;
+            align-items: center;
+            row-gap: 0.25rem;
+            min-width: 0;
+        }
+
+        :deep(.separator.heading) {
+            display: flex;
+            gap: 0.5rem;
+
+            > .stripe:first-child {
+                display: none;
+            }
+
+            > .stripe:last-child {
+                flex: 1 1 0;
+            }
+        }
     }
 }
 </style>

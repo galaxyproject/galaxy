@@ -31,6 +31,7 @@
                     hover
                     selectable
                     show-empty
+                    :stacked="isCompact ? 'sm' : false"
                     show-select-all
                     striped
                     :fields="fields"
@@ -294,6 +295,7 @@ import { useMarkdown } from "@/composables/markdown";
 import { usePersistentRef } from "@/composables/persistentRef";
 import { usePersistentToggle } from "@/composables/persistentToggle";
 import { Toast } from "@/composables/toast";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { sanitizeHtml } from "@/directives/sanitizeHtml";
 import { getAppRoot } from "@/onload/loadConfig";
 import { useUserStore } from "@/stores/userStore";
@@ -349,6 +351,11 @@ export default {
             default: 1,
             required: false,
         },
+    },
+    setup() {
+        // The table stacks in the phone layout only: a narrow center panel on a desktop keeps the columns.
+        const { isCompact } = useCompactViewport();
+        return { isCompact };
     },
     data() {
         return {

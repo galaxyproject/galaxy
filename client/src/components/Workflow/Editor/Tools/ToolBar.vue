@@ -450,6 +450,7 @@ function autoLayout() {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .workflow-editor-toolbar {
     position: absolute;
@@ -500,6 +501,21 @@ function autoLayout() {
         padding: 0.25rem;
         gap: 1rem;
         pointer-events: auto;
+
+        // The options of a tool are wider than a phone: they scroll sideways. The strip they scroll
+        // in is as wide as the canvas, and lets through what is not on an option.
+        @include compact-viewport {
+            flex: 1 1 0;
+            min-width: 0;
+            overflow-x: auto;
+            overflow-y: hidden;
+            pointer-events: none;
+
+            > * {
+                flex-shrink: 0;
+                pointer-events: auto;
+            }
+        }
 
         .option {
             display: flex;

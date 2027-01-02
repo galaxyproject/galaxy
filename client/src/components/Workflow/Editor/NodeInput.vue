@@ -28,7 +28,11 @@ import { getConnectionId } from "@/stores/workflowConnectionStore";
 import type { InputTerminalSource } from "@/stores/workflowStepStore";
 
 import { useRelativePosition } from "./composables/relativePosition";
+import { useRowTap } from "./composables/useRowTap";
 import { useTerminal } from "./composables/useTerminal";
+import type { TerminalDropData } from "./modules/terminalDrop";
+
+import ConnectionMenu from "./ConnectionMenu.vue";
 
 const props = defineProps({
     input: {
@@ -68,6 +72,11 @@ const props = defineProps({
         default: false,
     },
     blank: {
+        type: Boolean,
+        default: false,
+    },
+    /** A tap on the row opens the list of outputs to connect to. */
+    connectByTap: {
         type: Boolean,
         default: false,
     },
@@ -175,7 +184,14 @@ function onDrop(event: DragEvent) {
         return;
     }
 
-    const stepOut = JSON.parse(event.dataTransfer.getData("text/plain"));
+    connectDropped(JSON.parse(event.dataTransfer.getData("text/plain")));
+}
+
+function onTerminalDrop(event: Event) {
+    connectDropped((event as CustomEvent<TerminalDropData>).detail);
+}
+
+function connectDropped(stepOut: TerminalDropData) {
     const droppedTerminal = terminalFactory(
         stepOut.stepId,
         stepOut.output,
@@ -189,6 +205,19 @@ function onDrop(event: DragEvent) {
         terminal.value.connect(droppedTerminal);
     }
 }
+
+// An input that is not part of the step any more can only be disconnected, which its button does.
+const canConnectByTap = computed(() => props.connectByTap && !props.readonly && props.input.valid !== false);
+const showConnectionMenu = ref(false);
+const rowTap = useRowTap(
+    () => canConnectByTap.value,
+    () => (showConnectionMenu.value = true),
+);
+watch(canConnectByTap, (can) => {
+    if (!can) {
+        showConnectionMenu.value = false;
+    }
+});
 
 const draggedOver = ref(false);
 const draggedOverDebounced = useDebounce(draggedOver, 50);
@@ -212,8 +241,16 @@ watch(
 </script>
 
 <template>
-    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
-    <div class="node-input" :class="rowClass" @drop.prevent="onDrop" @dragover="nodeDragOver" @dragleave="nodeDragOut">
+    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
+    <div
+        class="node-input"
+        :class="rowClass"
+        @pointerdown="rowTap.onPointerDown"
+        @click="rowTap.onClick"
+        @drop.prevent="onDrop"
+        @terminaldrop="onTerminalDrop"
+        @dragover="nodeDragOver"
+        @dragleave="nodeDragOut">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
         <div
             :id="id"
@@ -249,6 +286,10 @@ watch(
             title="Input is required">
             *
         </span>
+        <ConnectionMenu
+            v-if="showConnectionMenu"
+            :terminal="terminal as InputTerminals"
+            @closeMenu="showConnectionMenu = false" />
     </div>
 </template>
 

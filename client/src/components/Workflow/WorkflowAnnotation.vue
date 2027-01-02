@@ -75,6 +75,8 @@ const workflowTags = computed(() => {
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 .annotation-left {
     flex: 1 1 0;
     min-width: 0;
@@ -145,6 +147,25 @@ const workflowTags = computed(() => {
 
     .annotation-right {
         max-width: 35%;
+    }
+
+    // Three columns do not fit a phone: the progress bars get a row of their own.
+    @include compact-viewport {
+        flex-wrap: wrap;
+        row-gap: 0.25rem;
+
+        // A basis of 0 would let all three columns share the first row.
+        .annotation-left,
+        .annotation-right {
+            flex-basis: 40%;
+            max-width: none;
+        }
+
+        .annotation-middle {
+            order: 1;
+            flex-basis: 100%;
+            max-width: none;
+        }
     }
 }
 </style>

@@ -171,6 +171,7 @@ const buttonElementRef = useResolveElement(buttonRef);
 
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
+@use "../styles/touch-target" as *;
 
 // Text on a filled button. The pale red shade is only 4.4:1 against red-600, white is 4.7:1
 @function fill-text-color($color) {
@@ -181,6 +182,8 @@ const buttonElementRef = useResolveElement(buttonRef);
 }
 
 .g-button {
+    @include touch-target;
+
     display: inline-flex;
     gap: var(--spacing-1);
     align-items: center;

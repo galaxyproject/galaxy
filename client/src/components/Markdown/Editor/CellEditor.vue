@@ -1,5 +1,5 @@
 <template>
-    <div class="h-100 px-4 mx-auto">
+    <div class="cell-editor h-100 px-4 mx-auto">
         <CellAdd class="p-1" @click="onAdd(0, $event)">
             <i class="pr-1">{{ cells.length === 0 ? "Insert a new cell" : "Insert Cell Above" }}</i>
         </CellAdd>
@@ -146,7 +146,16 @@ function scrollToCell(cellIndex: number) {
 }
 </script>
 
-<style>
+<style lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+@include compact-viewport {
+    .cell-editor {
+        padding-left: 0.25rem !important;
+        padding-right: 0.25rem !important;
+    }
+}
+
 .cell-dropdown {
     max-height: 20rem;
     max-width: 16rem;

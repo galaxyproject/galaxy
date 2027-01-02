@@ -313,6 +313,7 @@ defineExpose({
     fitWorkflow,
     setZoom,
     moveTo,
+    panBy,
     setTransform: d3SetTransform,
 });
 </script>

@@ -161,6 +161,26 @@ describe("Node", () => {
         }
     });
 
+    it("is activated by a tap, and not by a pinch that starts on it", async () => {
+        const { wrapper } = mountNode(mount);
+        await flushPromises();
+        const header = wrapper.find(".card-header").element;
+        const touch = (target: EventTarget, type: string, isPrimary: boolean) =>
+            target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: isPrimary ? 1 : 2, isPrimary }));
+        document.body.appendChild(wrapper.element);
+
+        touch(header, "pointerdown", true);
+        touch(document.body, "pointerdown", false);
+        touch(header, "pointerup", true);
+        touch(document.body, "pointerup", false);
+        expect(wrapper.emitted("onActivate")).toBeUndefined();
+
+        touch(header, "pointerdown", true);
+        touch(header, "pointerup", true);
+        expect(wrapper.emitted("onActivate")).toHaveLength(1);
+        wrapper.unmount();
+    });
+
     describe("double click", () => {
         async function clickNode(wrapper: ReturnType<typeof mount>) {
             const header = wrapper.find(".card-header");

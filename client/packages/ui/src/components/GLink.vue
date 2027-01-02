@@ -102,11 +102,22 @@ const linkElementRef = useResolveElement(linkRef);
 
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
+@use "../styles/touch-target" as *;
 
 .g-link {
     border: none !important;
     background: none !important;
     padding: 0;
+
+    // An <a> root is inline; a <button> root is a box of its own
+    &:is(a) {
+        @include touch-target-inline;
+    }
+
+    &:is(button) {
+        @include touch-target;
+    }
+
     color: var(--color-blue-600);
     display: inline;
     line-height: unset;

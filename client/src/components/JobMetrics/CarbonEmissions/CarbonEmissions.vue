@@ -305,7 +305,7 @@ function getEnergyNeededText(energyNeededInKiloWattHours: number) {
 
                 <BarChart v-if="barChartData && canShowMoreThanOneMetric" :data="barChartData" />
 
-                <table class="tabletip info_data_table mt-4">
+                <table class="tabletip info_data_table info_data_columns mt-4">
                     <caption>
                         * Carbon emission and energy usage ratios per component.
                     </caption>
@@ -384,7 +384,9 @@ function getEnergyNeededText(energyNeededInKiloWattHours: number) {
     </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 .usage-ratios {
     display: flex;
     flex-direction: column;
@@ -392,9 +394,20 @@ function getEnergyNeededText(energyNeededInKiloWattHours: number) {
     align-self: center;
 }
 
+// The column titles with their footnote marks are wider than a third of a phone.
+@include compact-viewport {
+    .usage-ratios table {
+        table-layout: auto;
+
+        th {
+            white-space: normal;
+        }
+    }
+}
+
 .carbon-emission-values {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(450px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(450px, 100%), 1fr));
     gap: 1rem;
 }
 

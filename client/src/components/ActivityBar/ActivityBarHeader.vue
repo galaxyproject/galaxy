@@ -30,7 +30,7 @@ function closeSidebar(event: KeyboardEvent | MouseEvent) {
 </script>
 
 <template>
-    <div>
+    <div class="activity-bar-header">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
         <div
             class="rounded activity-bar-header-badge"

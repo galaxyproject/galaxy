@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { faColumns, faExpand } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+
+import { useCompactViewport, useNarrowTouchViewport } from "@/composables/useCompactViewport";
 
 import GButton from "@/components/BaseComponents/GButton.vue";
 import FlexPanel from "@/components/Panels/FlexPanel.vue";
@@ -12,12 +14,17 @@ const props = defineProps<{
 
 const documentationWidth = ref(480);
 const documentationExpanded = ref(false);
+// A phone or an upright tablet has no room for both: there the documentation takes the place of the editor.
+const { isCompact } = useCompactViewport();
+const { isNarrowTouch } = useNarrowTouchViewport();
+const fitsSideBySide = computed(() => !isCompact.value && !isNarrowTouch.value);
+const documentationOnly = computed(() => !fitsSideBySide.value || documentationExpanded.value);
 const documentationMounted = ref(props.documentationVisible);
 const viewMode = computed(() => {
     if (!props.documentationVisible) {
         return "editor";
     }
-    return documentationExpanded.value ? "documentation" : "split";
+    return documentationOnly.value ? "documentation" : "split";
 });
 
 watch(
@@ -30,13 +37,26 @@ watch(
         }
     },
 );
+
+const editorPane = ref<HTMLElement | null>(null);
+const documentationContent = ref<HTMLElement | null>(null);
+
+// Hiding the editor drops its focus, for example when a help link in the editor opens the documentation.
+// This runs before the update, while the editor still has the focus.
+watch(viewMode, async (mode) => {
+    if (mode === "documentation" && editorPane.value?.contains(document.activeElement)) {
+        await nextTick();
+        documentationContent.value?.focus({ preventScroll: true });
+    }
+});
 </script>
 
 <template>
     <div class="custom-tool-editor-workspace">
         <div class="custom-tool-workspace-content" :data-view-mode="viewMode">
             <section
-                v-show="!documentationVisible || !documentationExpanded"
+                v-show="viewMode !== 'documentation'"
+                ref="editorPane"
                 class="custom-tool-editor-pane"
                 aria-label="Tool editor">
                 <slot name="editor" />
@@ -47,13 +67,13 @@ watch(
                 v-model:reactive-width="documentationWidth"
                 panel-id="custom-tool-documentation-panel"
                 class="custom-tool-documentation-panel"
-                :class="{ 'documentation-only': documentationExpanded }"
+                :class="{ 'documentation-only': documentationOnly }"
                 side="right"
                 :collapsible="false"
                 :min-width="320"
                 :max-width="800">
                 <div class="custom-tool-documentation-pane">
-                    <div class="custom-tool-documentation-controls">
+                    <div v-if="fitsSideBySide" class="custom-tool-documentation-controls">
                         <GButton
                             transparent
                             icon-only
@@ -67,7 +87,11 @@ watch(
                             <FontAwesomeIcon :icon="documentationExpanded ? faColumns : faExpand" />
                         </GButton>
                     </div>
-                    <section class="custom-tool-documentation-content" aria-label="Tool documentation">
+                    <section
+                        ref="documentationContent"
+                        class="custom-tool-documentation-content"
+                        aria-label="Tool documentation"
+                        tabindex="-1">
                         <slot name="documentation" />
                     </section>
                 </div>
@@ -118,6 +142,10 @@ watch(
     overflow-y: auto;
 }
 
+.custom-tool-documentation-content:focus {
+    outline: none;
+}
+
 .custom-tool-documentation-panel.documentation-only {
     border-left: 0;
     flex: 1;
@@ -126,27 +154,5 @@ watch(
 
 .custom-tool-documentation-panel.documentation-only :deep(.drag-handle) {
     display: none;
-}
-
-@media (max-width: 768px) {
-    .custom-tool-workspace-content[data-view-mode="split"] {
-        flex-direction: column;
-        overflow-y: auto;
-    }
-
-    .custom-tool-workspace-content[data-view-mode="split"] .custom-tool-editor-pane {
-        flex: 0 0 50vh;
-        min-height: 24rem;
-    }
-
-    .custom-tool-workspace-content[data-view-mode="split"] .custom-tool-documentation-panel.flex-panel {
-        flex: 0 0 auto;
-        min-height: 24rem;
-        width: 100% !important;
-    }
-
-    .custom-tool-workspace-content[data-view-mode="split"] .custom-tool-documentation-panel :deep(.drag-handle) {
-        display: none;
-    }
 }
 </style>

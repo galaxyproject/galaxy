@@ -3,6 +3,7 @@ import { BNav, BNavItem } from "bootstrap-vue";
 import { computed } from "vue";
 
 import { useConfig } from "@/composables/config";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useUserStore } from "@/stores/userStore";
 import localize from "@/utils/localization";
 
@@ -17,6 +18,8 @@ interface TabDefinition {
     id: string;
     to: string;
     label: string;
+    /** Shown on a compact viewport, where the list heading already says "Workflows". */
+    shortLabel: string;
     loginRequired: boolean;
 }
 
@@ -29,6 +32,8 @@ defineProps<Props>();
 const userStore = useUserStore();
 const { config, isConfigLoaded } = useConfig();
 
+const { isCompact } = useCompactViewport();
+
 const tabs = computed<TabDefinition[]>(() => {
     const definitions: TabDefinition[] = [];
 
@@ -39,6 +44,7 @@ const tabs = computed<TabDefinition[]>(() => {
             id: "curated",
             to: "/workflows/list_curated",
             label: "Curated workflows",
+            shortLabel: "Curated",
             loginRequired: false,
         });
     }
@@ -49,6 +55,7 @@ const tabs = computed<TabDefinition[]>(() => {
             id: "my",
             to: "/workflows/list",
             label: "My workflows",
+            shortLabel: "Mine",
             loginRequired: true,
         },
         {
@@ -56,6 +63,7 @@ const tabs = computed<TabDefinition[]>(() => {
             id: "shared-with-me",
             to: "/workflows/list_shared_with_me",
             label: "Workflows shared with me",
+            shortLabel: "Shared with me",
             loginRequired: true,
         },
         {
@@ -63,6 +71,7 @@ const tabs = computed<TabDefinition[]>(() => {
             id: "published",
             to: "/workflows/list_published",
             label: "Public workflows",
+            shortLabel: "Public",
             loginRequired: false,
         },
     );
@@ -80,7 +89,7 @@ const tabs = computed<TabDefinition[]>(() => {
             :active="active === tab.key"
             :disabled="tab.loginRequired && userStore.isAnonymous"
             :to="tab.to">
-            <span>{{ localize(tab.label) }}</span>
+            <span :aria-label="localize(tab.label)">{{ localize(isCompact ? tab.shortLabel : tab.label) }}</span>
             <LoginRequired
                 v-if="tab.loginRequired && userStore.isAnonymous"
                 :target="tab.id"

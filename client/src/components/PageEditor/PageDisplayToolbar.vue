@@ -88,9 +88,15 @@ function handleTitleChange(newTitle: string): Promise<void> {
         <div class="d-flex align-items-center flex-gapx-1 flex-shrink-0 actions-section">
             <ChangesIndicator ref="changesIndicator" class="pr-2" :has-changes="isDirty" object-namespace="page" />
 
-            <GButton color="blue" transparent size="small" data-description="page back button" @click="emit('back')">
+            <GButton
+                color="blue"
+                transparent
+                size="small"
+                data-description="page back button"
+                :title="props.labels.editorBackLabel"
+                @click="emit('back')">
                 <FontAwesomeIcon :icon="faArrowLeft" />
-                {{ props.labels.editorBackLabel }}
+                <span class="page-toolbar-label">{{ props.labels.editorBackLabel }}</span>
             </GButton>
 
             <slot name="extra-actions" />
@@ -102,9 +108,10 @@ function handleTitleChange(newTitle: string): Promise<void> {
                 :pressed="showRevisions"
                 data-description="page revisions button"
                 size="small"
+                title="Revisions"
                 @click="pageEditorStore.toggleRevisions">
                 <FontAwesomeIcon :icon="faHistory" />
-                Revisions
+                <span class="page-toolbar-label">Revisions</span>
                 <GBadge v-if="revisionCount > 0" variant="light" data-description="page revision count badge">
                     {{ revisionCount }}
                 </GBadge>
@@ -157,7 +164,33 @@ function handleTitleChange(newTitle: string): Promise<void> {
     </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// On a compact viewport the title gets a row, and the actions fit on one more without the labels
+// of the buttons that have a telling icon.
+@include compact-viewport {
+    .page-display-toolbar {
+        padding: 0.5rem;
+
+        :deep(.page-toolbar-label) {
+            display: none;
+        }
+
+        .title-section {
+            flex-basis: 100%;
+            min-width: 0;
+        }
+
+        .actions-section {
+            flex-shrink: 1 !important;
+            flex-wrap: wrap;
+            row-gap: 0.25rem;
+            margin-left: 0;
+        }
+    }
+}
+
 .page-display-toolbar {
     background: var(--color-grey-100);
     display: flex;

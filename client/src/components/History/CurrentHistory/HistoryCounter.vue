@@ -31,6 +31,7 @@ import localize from "@/utils/localization";
 
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import PausedJobsButton from "@/components/History/CurrentHistory/PausedJobsButton.vue";
 
 const props = withDefaults(
@@ -41,16 +42,23 @@ const props = withDefaults(
         filterText?: string;
         showControls?: boolean;
         hideReload?: boolean;
+        /** Whether the search field is behind a toggle, which then joins the filters here */
+        searchCollapsible?: boolean;
+        searchVisible?: boolean;
+        searchActive?: boolean;
     }>(),
     {
         isWatching: false,
         filterText: "",
         showControls: false,
         hideReload: false,
+        searchCollapsible: false,
+        searchVisible: false,
+        searchActive: false,
     },
 );
 
-const emit = defineEmits(["update:filter-text", "reloadContents"]);
+const emit = defineEmits(["update:filter-text", "reloadContents", "toggleSearch"]);
 
 const router = useRouter();
 const { pushToFrameOrPage } = useWindowAwareNavigation();
@@ -225,6 +233,15 @@ onMounted(() => {
 
         <GButtonGroup v-if="currentUser">
             <GButtonGroup>
+                <SearchToggle
+                    v-if="searchCollapsible"
+                    transparent
+                    color="blue"
+                    class="rounded-0"
+                    :pressed="searchVisible"
+                    :active="searchActive"
+                    @toggle="emit('toggleSearch')" />
+
                 <PausedJobsButton :history="history" :current-user="currentUser" @show-paused="onShowPaused" />
 
                 <GButton

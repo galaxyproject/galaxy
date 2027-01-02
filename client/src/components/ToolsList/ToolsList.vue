@@ -5,9 +5,11 @@ import { storeToRefs } from "pinia";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { type FilterSettings, type Tool, useToolStore } from "@/stores/toolStore";
 import { type ListViewMode, useUserStore } from "@/stores/userStore";
 import Filtering, { contains, type ValidFilter } from "@/utils/filtering";
+import localize from "@/utils/localization";
 
 import {
     buildToolTagClause,
@@ -51,6 +53,8 @@ const props = withDefaults(defineProps<Props>(), {
     help: "",
     search: "",
 });
+
+const { isCompact } = useCompactViewport();
 
 const router = useRouter();
 
@@ -496,7 +500,7 @@ function onToggleView(newView: ListViewMode) {
         <div class="mb-2">
             <div class="d-flex align-items-center justify-content-between flex-gapx-1">
                 <Heading h1 separator inline size="lg" class="flex-grow-1 m-0">
-                    <span v-localize>Discover Tools in this Galaxy</span>
+                    <span>{{ localize(isCompact ? "Discover Tools" : "Discover Tools in this Galaxy") }}</span>
                 </Heading>
 
                 <GButton
@@ -639,7 +643,7 @@ function onToggleView(newView: ListViewMode) {
                 <template v-slot:list-view-controls>
                     <!-- TODO: This div here and in ListHeader.vue needs to be a reusable component -->
                     <div class="d-flex flex-gapx-1 align-items-center">
-                        Display:
+                        <span class="tools-list-display-label">Display:</span>
                         <GButtonGroup>
                             <GButton
                                 id="view-grid"
@@ -702,6 +706,15 @@ function onToggleView(newView: ListViewMode) {
 </template>
 
 <style lang="scss" scoped>
+@import "@/style/scss/_breakpoints.scss";
+
+// The list loads more as its own window scrolls, so on a phone the rows above it are kept few.
+@include compact-viewport {
+    .tools-list-display-label {
+        display: none;
+    }
+}
+
 .tools-list {
     display: flex;
     flex-flow: column;

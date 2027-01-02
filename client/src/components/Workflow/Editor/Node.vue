@@ -81,7 +81,7 @@
                         v-if="popoverShow"
                         :step-id="id"
                         :datatypes-mapper="datatypesMapper"
-                        @onCreate="onCreate" />
+                        @on-create="onCreate" />
                 </div>
             </GPopover>
             <i :class="iconClass" />
@@ -137,7 +137,8 @@
                 :scale="scale"
                 :parent-node="elHtml ?? undefined"
                 :readonly="readonly"
-                @onChange="onChange" />
+                :connect-by-tap="connectByTap"
+                @on-change="onChange" />
             <div v-if="!isInvocation && showRule" class="rule" />
             <NodeInvocationText v-if="isInvocation || isPopulatedInput" :invocation-step="invocationStep" />
             <NodeOutput
@@ -157,9 +158,10 @@
                 :datatypes-mapper="datatypesMapper"
                 :parent-node="elHtml"
                 :readonly="readonly"
-                @onDragConnector="onDragConnector"
-                @stopDragging="onStopDragging"
-                @onChange="onChange" />
+                :connect-by-tap="connectByTap"
+                @on-drag-connector="onDragConnector"
+                @stop-dragging="onStopDragging"
+                @on-change="onChange" />
         </div>
     </DraggableWrapper>
 </template>
@@ -167,7 +169,7 @@
 <script setup lang="ts">
 import { faCodeBranch, faKey } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import type { UseElementBoundingReturn, UseScrollReturn, VueInstance } from "@vueuse/core";
+import { type UseElementBoundingReturn, useEventListener, type UseScrollReturn, type VueInstance } from "@vueuse/core";
 import type { PropType, Ref } from "vue";
 import { computed, reactive, ref } from "vue";
 
@@ -175,6 +177,7 @@ import { getGalaxyInstance } from "@/app";
 import { DatatypesMapperModel } from "@/components/Datatypes/model";
 import { useNodePosition } from "@/components/Workflow/Editor/composables/useNodePosition";
 import WorkflowIcons from "@/components/Workflow/icons";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import type { GraphStep } from "@/composables/useInvocationGraph";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import type { TerminalPosition, XYPosition } from "@/stores/workflowEditorStateStore";
@@ -270,6 +273,11 @@ const isEnabled = getGalaxyInstance().config.enable_tool_recommendations; // get
 
 const isActive = computed(() => props.id === props.activeNodeId);
 
+// On a phone a tap selects the step, and the rows of the selected step are what a finger connects
+// with: the terminals alone are too small to hit at the usual zoom.
+const { isCompact } = useCompactViewport();
+const connectByTap = computed(() => isCompact.value && isActive.value && !props.readonly && !props.isInvocation);
+
 const isPopulatedInput = computed(
     () =>
         props.populatedInputs &&
@@ -283,6 +291,7 @@ const classes = computed(() => {
         "node-on-scroll-to": scrolledTo.value,
         "node-highlight": props.highlight || isActive.value,
         "is-active": isActive.value,
+        "connect-by-tap": connectByTap.value,
         "node-multi-selected": stateStore.getStepMultiSelected(props.id),
         "node-not-in-focus": props.isOutOfFocus && !isActive.value,
     };
@@ -370,6 +379,17 @@ let lastPosition: XYPosition | null = null;
 
 const inspectorStore = useWorkflowNodeInspectorStore();
 
+// A pinch that starts on the step ends its drag, so the distance it moved does not tell it from a click.
+let pinched = false;
+useEventListener(
+    window,
+    "pointerdown",
+    (e: PointerEvent) => {
+        pinched = e.isPrimary === false;
+    },
+    { capture: true },
+);
+
 function onPointerDown() {
     mouseDownTime = Date.now();
 }
@@ -385,7 +405,7 @@ function onPointerUp(e: PointerEvent) {
     const mouseUpTime = Date.now();
     const clickTime = mouseUpTime - mouseDownTime;
 
-    if (clickTime <= singleClickTimeout && movementDistance <= mouseMovementThreshold) {
+    if (!pinched && clickTime <= singleClickTimeout && movementDistance <= mouseMovementThreshold) {
         makeActive();
     }
 
@@ -457,6 +477,7 @@ function toggleSelected() {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .workflow-node {
     --dblclick: prevent;
@@ -472,6 +493,29 @@ function toggleSelected() {
 
     &.node-not-in-focus {
         opacity: 0.7;
+    }
+
+    // The list of inputs to connect to hangs out of the step, over its neighbours.
+    &:has(#input-choices-menu) {
+        z-index: 1002;
+    }
+
+    @include compact-viewport {
+        // the bar of the selected step has these, at a size a finger can hit
+        :deep(.node-clone),
+        :deep(.node-destroy) {
+            display: none;
+        }
+
+        // the rows of the selected step open the list of what they can connect to
+        &.connect-by-tap {
+            :deep(.node-input),
+            :deep(.node-output) {
+                background-color: rgba($brand-primary, 0.12);
+                box-shadow: inset 0 0 0 1px $white;
+                cursor: pointer;
+            }
+        }
     }
 
     &.node-multi-selected {

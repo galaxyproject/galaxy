@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from "@vueuse/core";
 import type { ZoomTransform } from "d3-zoom";
 import { storeToRefs } from "pinia";
 import { computed, inject, type PropType, reactive, type Ref, ref } from "vue";
@@ -10,6 +11,7 @@ import { useWorkflowStores } from "@/composables/workflowStores";
 import { LazyMoveMultipleAction } from "./Actions/workflowActions";
 import { useMultiSelect } from "./composables/multiSelect";
 import { useDraggable } from "./composables/useDraggable";
+import { TERMINAL_DROP_EVENT } from "./modules/terminalDrop";
 
 const props = defineProps({
     rootOffset: {
@@ -186,6 +188,14 @@ const onEnd = (_position: Position, event: DragEvent) => {
         deselectAll();
     }
 
+    // A drag by touch or pen is not a native drag, so nothing is dropped: tell the element under
+    // the pointer what arrived.
+    if (dragging && props.dragData && event.type === "pointerup") {
+        document
+            .elementFromPoint(event.clientX, event.clientY)
+            ?.dispatchEvent(new CustomEvent(TERMINAL_DROP_EVENT, { bubbles: true, detail: props.dragData }));
+    }
+
     dragging = false;
 
     emit("mouseup", event);
@@ -197,6 +207,19 @@ const onEnd = (_position: Position, event: DragEvent) => {
 
 const maybeDraggable = computed(() => (props.disabled ? null : draggable.value));
 
+// A touch also sends touch events, which the canvas pans and zooms by. One finger moves the element
+// instead. A second finger makes it a pinch, which the canvas has to see to zoom by.
+useEventListener(
+    maybeDraggable,
+    "touchstart",
+    (event: TouchEvent) => {
+        if (props.stopPropagation && event.touches.length < 2) {
+            event.stopPropagation();
+        }
+    },
+    { passive: true },
+);
+
 useDraggable(maybeDraggable, {
     preventDefault: props.preventDefault,
     stopPropagation: props.stopPropagation,
@@ -207,7 +230,14 @@ useDraggable(maybeDraggable, {
 });
 </script>
 <template>
-    <div ref="draggable">
+    <div ref="draggable" :class="{ 'draggable-by-touch': !disabled }">
         <slot></slot>
     </div>
 </template>
+
+<style scoped>
+/* Without this the browser takes a touch for scrolling and cancels the drag. */
+.draggable-by-touch {
+    touch-action: none;
+}
+</style>

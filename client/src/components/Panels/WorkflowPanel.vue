@@ -7,11 +7,13 @@ import { computed, ref, watch } from "vue";
 import { loadWorkflows, type WorkflowSummary } from "@/api/workflows";
 import { useAnimationFrameScroll } from "@/composables/sensors/animationFrameScroll";
 import { useToast } from "@/composables/toast";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
 
 import ActivityPanel from "./ActivityPanel.vue";
 import FavoritesButton from "./Buttons/FavoritesButton.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import DelayedInput from "@/components/Common/DelayedInput.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import ScrollToTopButton from "@/components/ToolsList/ScrollToTopButton.vue";
 import WorkflowCardList from "@/components/Workflow/List/WorkflowCardList.vue";
 
@@ -34,6 +36,8 @@ const totalWorkflowsCount = ref(Infinity);
 const allLoaded = computed(() => totalWorkflowsCount.value <= workflows.value.length);
 
 const filterText = ref("");
+const searchInput = ref<InstanceType<typeof DelayedInput> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, searchInput);
 
 const workflows = ref<WorkflowSummary[]>([]);
 
@@ -163,10 +167,18 @@ function createNew(event: Event) {
                 @click="createNew">
                 <FontAwesomeIcon :icon="faPlus" />
             </GButton>
+            <SearchToggle
+                v-if="searchCollapsible"
+                transparent
+                :pressed="searchVisible"
+                :active="searchActive"
+                @toggle="toggleSearch" />
             <FavoritesButton v-model="showFavorites" tooltip="Show bookmarked" />
         </template>
 
         <DelayedInput
+            v-show="searchVisible"
+            ref="searchInput"
             v-model="filterText"
             placeholder="search workflows"
             :delay="800"
