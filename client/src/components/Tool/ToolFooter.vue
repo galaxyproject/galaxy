@@ -95,6 +95,9 @@ export default {
         id: {
             type: String,
         },
+        toolUuid: {
+            type: String,
+        },
         hasCitations: {
             type: Boolean,
             default: false,
@@ -160,7 +163,7 @@ export default {
     methods: {
         loadCitations() {
             if (this.hasCitations) {
-                getCitations("tools", this.id)
+                getCitations("tools", this.id, this.toolUuid)
                     .then((result) => {
                         this.citations = result.citations;
                     })

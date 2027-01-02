@@ -80,6 +80,24 @@ class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
             show_response = self.dataset_populator.show_unprivileged_tool(dynamic_tool["uuid"])
         assert show_response["representation"]["name"]
 
+    @skip_without_tool("bibtex")
+    def test_citations(self):
+        bibtex = "@misc{user_defined, title = {User-defined tool}}"
+        # The installed tool with the same id has other citations
+        representation = {
+            **TOOL_WITH_SHELL_COMMAND,
+            "id": "bibtex",
+            "citations": [{"type": "bibtex", "content": bibtex}],
+        }
+        with self.dataset_populator.user_tool_execute_permissions():
+            uuid = self.dataset_populator.create_unprivileged_tool(UserToolSource(**representation))["uuid"]
+            response = self._get("tools/bibtex/citations", data={"tool_uuid": uuid})
+            self._assert_status_code_is(response, 200)
+            assert response.json() == [{"format": "bibtex", "content": bibtex}]
+            with self._different_user():
+                response = self._get("tools/bibtex/citations", data={"tool_uuid": uuid})
+            self._assert_status_code_is(response, 404)
+
     def test_build(self):
         with (
             self.dataset_populator.test_history() as history_id,

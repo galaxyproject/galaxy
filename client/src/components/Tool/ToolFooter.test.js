@@ -3,6 +3,8 @@ import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getCitations } from "@/components/Citation/services";
+
 import ToolFooter from "./ToolFooter.vue";
 
 const localVue = getLocalVue(true);
@@ -78,5 +80,10 @@ describe("ToolFooter", () => {
         const referenceB = wrapper.find(".formatted-reference .csl-entry");
         expect(referenceB.attributes()["data-csl-entry-id"]).toBe("entry_b");
         expect(referenceB.text()).toContain("2222");
+    });
+
+    it("loads the citations of a user-defined tool by its uuid", async () => {
+        await wrapper.setProps({ id: "user_tool", toolUuid: "user-tool-uuid" });
+        expect(getCitations).toHaveBeenLastCalledWith("tools", "user_tool", "user-tool-uuid");
     });
 });
