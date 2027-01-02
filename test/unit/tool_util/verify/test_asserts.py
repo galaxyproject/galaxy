@@ -1335,6 +1335,65 @@ if h5py is not None:
         assert "Not a HDF5 file or H5 keys missing:\n\t['mygroup', 'mygroup/myfloat', 'myint']\n\t['absent']" in a
         assert len(a) == 1
 
+    def _anndata_indexed_h5():
+        """Minimal version of what ``AnnData.write_h5ad(..., compat="0.14")`` writes."""
+
+        def indexed_group(parent, name, encoding, names):
+            group = parent.create_group(name)
+            group.attrs["encoding-type"], group.attrs["encoding-version"] = encoding
+            group.create_dataset("keys" if encoding[0] == "dict" else "columns", data=names, dtype=h5py.string_dtype())
+            return group
+
+        output = io.BytesIO()
+        with h5py.File(output, "w") as h5fh:
+            obs = indexed_group(h5fh, "obs", ("dataframe", "0.3.0"), ["", "predicted_labels", "a/b"])
+            obs.create_dataset("column_0", data=[0])
+            obs.create_group("column_1").create_dataset("codes", data=[0])
+            obs.create_dataset("column_2", data=[0])
+            uns = indexed_group(h5fh, "uns", ("dict", "0.2.0"), ["liana_res", "nested"])
+            indexed_group(uns, "item_0", ("dataframe", "0.3.0"), ["pvalue"]).create_dataset("column_0", data=[0])
+            indexed_group(uns, "item_1", ("dict", "0.2.0"), ["deep"]).create_dataset("item_0", data=[0])
+            indexed_group(h5fh, "obsp", ("dict", "0.2.0"), [])
+        return output.getvalue()
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "obs/predicted_labels",
+            "obs/predicted_labels/codes",
+            "obs/a/b",
+            "uns/liana_res",
+            "uns/liana_res/pvalue",
+            "uns/nested/deep",
+            # the paths in the file still work
+            "obs/column_1",
+            "uns/item_1/item_0",
+            "obsp/keys",
+        ],
+    )
+    def test_has_h5_keys_anndata_indexed(key):
+        a = run_assertions(f'<assert_contents><has_h5_keys keys="{key}"/></assert_contents>', _anndata_indexed_h5())
+        assert len(a) == 0
+
+    @pytest.mark.parametrize("key", ["obs/absent", "uns/predicted_labels", "obsp/item_0"])
+    def test_has_h5_keys_anndata_indexed_failure(key):
+        a = run_assertions(f'<assert_contents><has_h5_keys keys="{key}"/></assert_contents>', _anndata_indexed_h5())
+        assert len(a) == 1
+        assert "H5 keys missing" in a[0]
+
+    @pytest.mark.parametrize("attribute", ["encoding-type", "encoding-version"])
+    @pytest.mark.parametrize("path", ["other", "group"])
+    def test_has_h5_keys_array_valued_encoding(path, attribute):
+        """Files that were not written by AnnData can use these attributes for other values."""
+        output = io.BytesIO()
+        with h5py.File(output, "w") as h5fh:
+            h5fh.create_dataset("signal", data=[0])
+            h5fh.create_dataset("other", data=[0])
+            h5fh.create_group("group")
+            h5fh[path].attrs[attribute] = ["one", "two"]
+        a = run_assertions('<assert_contents><has_h5_keys keys="signal"/></assert_contents>', output.getvalue())
+        assert len(a) == 0
+
     def test_has_h5_attribute():
         """test has_attribut"""
         a = run_assertions(H5_HAS_ATTRIBUTE, H5BYTES)
