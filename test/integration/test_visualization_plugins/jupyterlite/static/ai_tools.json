@@ -1,0 +1,18 @@
+[
+    {
+        "type": "function",
+        "function": {
+            "name": "get_histories",
+            "description": "Lists the user's histories.",
+            "parameters": {"type": "object", "properties": {"limit": {"type": "integer"}}}
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "finish",
+            "description": "Ends the task.",
+            "parameters": {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}
+        }
+    }
+]

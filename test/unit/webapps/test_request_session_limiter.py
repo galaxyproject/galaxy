@@ -601,7 +601,7 @@ async def test_proxy_gives_its_slot_up_while_it_waits_for_the_upstream(gx_app, t
 async def test_plugin_chat_gives_its_slot_up_while_it_waits_for_the_model(gx_app, thread_limit):
     app = gx_app(pool_size=3)  # a single slot
     app.visualizations_registry = SimpleNamespace(
-        get_plugin=lambda name: SimpleNamespace(config={"specs": {"ai_prompt": "Help with notebooks."}})
+        get_plugin=lambda name: SimpleNamespace(config={"specs": {"ai_prompt": "Help with notebooks."}}, ai_tools=dict)
     )
     completion = {
         "id": "completion",

@@ -3,9 +3,12 @@ Visualization plugins: instantiate/deserialize data and models
 from a query string and render a webpage based on those data.
 """
 
+import json
 import logging
 import os
 from typing import Any
+
+from galaxy.exceptions import ConfigurationError
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +24,34 @@ class VisualizationPlugin:
         self.config = config
         self.url_prefix = url_prefix
         self.static_path = os.path.join("/static/plugins/visualizations/", name, "static")
+        self._ai_tools = self._read_ai_tools()
         self._set_logo()
+
+    def ai_tools(self) -> dict[str, dict[str, Any]]:
+        """Returns the function tools, by name, the plugin registers."""
+        return self._ai_tools
+
+    def _read_ai_tools(self) -> dict[str, dict[str, Any]]:
+        """Reads the function tools, by name, from ``static/ai_tools.json`` if the plugin has one."""
+        path = os.path.join(self.path, "static", "ai_tools.json")
+        tools: dict[str, dict[str, Any]] = {}
+        if os.path.isfile(path):
+            try:
+                with open(path) as f:
+                    definitions = json.load(f)
+            except (OSError, ValueError) as e:
+                raise ConfigurationError(f"Failed to read tool definitions of plugin {self.name}: {e}") from e
+            if not isinstance(definitions, list):
+                raise ConfigurationError(f"Tool definitions of plugin {self.name} must be a list.")
+            for definition in definitions:
+                function = definition.get("function") if isinstance(definition, dict) else None
+                name = function.get("name") if isinstance(function, dict) else None
+                if not (isinstance(name, str) and definition.get("type") == "function") or name in tools:
+                    raise ConfigurationError(
+                        f"Tool definitions of plugin {self.name} must be function tools with unique names."
+                    )
+                tools[name] = definition
+        return tools
 
     def to_dict(self):
         return {

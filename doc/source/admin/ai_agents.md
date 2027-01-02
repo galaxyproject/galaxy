@@ -190,6 +190,22 @@ At runtime, each agent resolves its configuration through a four-level cascade. 
 
 This means you can set a cheap model as the global default and override only the agents that need a more capable (and more expensive) model.
 
+## Browser Plugin Inference
+
+Browser plugins can access Galaxy-managed inference through `/api/plugins/<plugin>/chat/completions`. Galaxy constructs inference requests using the system prompt registered in the plugin XML:
+
+```xml
+<specs>
+    <ai_prompt>The plugin's system prompt.</ai_prompt>
+</specs>
+```
+
+Plugins can optionally register tool definitions in `static/ai_tools.json` as a list of OpenAI-compatible function tools. Plugins without registered tools can use conversational inference.
+
+- Galaxy supplies the registered system prompt and tool definitions. Clients can select from registered tools but cannot provide arbitrary definitions.
+- Galaxy validates client-supplied conversation messages and tool calls before forwarding them to the inference provider.
+- Administrators control the model and inference parameters through `inference_services`, including the upper limit on output tokens.
+
 ## Available Agents
 
 Galaxy registers the following agent types:
