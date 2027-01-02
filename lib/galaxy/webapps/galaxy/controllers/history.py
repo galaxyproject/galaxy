@@ -340,6 +340,9 @@ class HistoryController(BaseUIController, SharableMixin, UsesAnnotations, UsesIt
     @web.do_not_cache
     def current_history_json(self, trans, since=None, **kwargs):
         """Return the current user's current history in a serialized, dictionary form."""
+        if trans.galaxy_session is None:
+            # The session was invalidated, e.g. by a login while this request was in flight
+            return
         history = trans.get_history(most_recent=True, create=True)
         if since and history.update_time <= isoparse(since):
             # Should ideally be a 204 response, but would require changing web.json

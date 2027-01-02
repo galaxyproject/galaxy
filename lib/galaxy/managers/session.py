@@ -1,6 +1,7 @@
 import logging
 
 from sqlalchemy import (
+    false,
     select,
     true,
 )
@@ -30,6 +31,15 @@ class GalaxySessionManager:
             .limit(1)
         )
         return self.sa_session.scalars(stmt).first()
+
+    def is_invalidated(self, session_key: str) -> bool:
+        """Return whether ``session_key`` names a session that existed but is no longer valid."""
+        stmt = (
+            select(self.model.GalaxySession.id)
+            .where(self.model.GalaxySession.session_key == session_key)
+            .where(self.model.GalaxySession.is_valid == false())
+        )
+        return self.sa_session.scalars(stmt).first() is not None
 
     def get_api_session(self, session_key: str):
         """Return the valid session for ``session_key``, or None if it belongs to a deleted user.
