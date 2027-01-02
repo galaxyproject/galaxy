@@ -29,6 +29,7 @@ can be found in ``client/README.md`` of the Galaxy codebase.
 |-----------|----------|-------------|-------------|
 | Unit (Python) | ``test/unit/`` | ``./run_tests.sh -unit`` | Isolated component tests |
 | Unit (Client) | ``client/src/`` | ``make client-test`` | ES6/Vue component tests |
+| Stories (Client) | ``client/src/`` | ``cd client && pnpm test:browser`` | Vue components in a real browser, with accessibility checks |
 | API | ``lib/galaxy_test/api/`` | ``./run_tests.sh -api`` | Backend tests via API |
 | Integration | ``test/integration/`` | ``./run_tests.sh -integration`` | Custom Galaxy config |
 | Framework | ``test/functional/tools/`` | ``./run_tests.sh -framework`` | Tool XML testing |
@@ -243,13 +244,14 @@ Detailed information on writing Galaxy client tests can be found in
 
 ### Continuous Integration
 
-The client tests are run against each pull request to Galaxy using
-GitHub actions. If any of these tests fail, the pull request will be marked
-red. This test suite is moderately prone to having tests fail that are
-unrelated to the pull request being tested; if this test suite fails on
-a pull request with changes that seem to be unrelated to the pull request -
-ping the Galaxy committers on the pull request and request a re-run. The
-GitHub actions workflow definition for these tests is located in
+The client tests, both the unit tests and the stories, are run against
+each pull request to Galaxy using GitHub actions. If any of these tests
+fail, the pull request will be marked red. This test suite is moderately
+prone to having tests fail that are unrelated to the pull request being
+tested; if this test suite fails on a pull request with changes that
+seem to be unrelated to the pull request - ping the Galaxy committers on
+the pull request and request a re-run. The GitHub actions workflow
+definition for these tests is located in
 ``.github/workflows/client-unit.yaml`` below Galaxy's root.
 
 {#framework}

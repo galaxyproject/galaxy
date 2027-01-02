@@ -45,3 +45,40 @@ jobs:
       - name: Run Vitest Unit Tests
         run: pnpm test
         working-directory: client
+  client-story-test:
+    if: >-
+      github.event_name != 'push'
+      || github.repository_owner != 'galaxyproject'
+      || github.ref_name == 'dev'
+      || startsWith(github.ref_name, 'release_')
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read Node.js version
+        id: node-version
+        run: echo "version=$(cat 'client/.node_version')" >> $GITHUB_OUTPUT
+      - name: Setup node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: ${{ steps.node-version.outputs.version }}
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: client/package.json
+      - run: pnpm install --frozen-lockfile
+        working-directory: client
+      - name: Pre-build icons
+        run: pnpm run icons
+        working-directory: client
+      - name: Install Playwright Chromium
+        # --with-deps runs apt-get, which can hang on a stalled mirror.
+        timeout-minutes: 20
+        run: pnpm exec playwright install --with-deps chromium
+        working-directory: client
+      - name: Run Storybook browser tests
+        run: pnpm test:browser
+        working-directory: client

@@ -9,10 +9,13 @@
 import flushPromises from "flush-promises";
 import { createPinia, setActivePinia } from "pinia";
 import { expect, vi } from "vitest";
-import { createMemoryHistory, createRouter } from "vue-router";
 
 import { localizationPlugin } from "@/components/plugins/localization";
 import _l from "@/utils/localization";
+
+import { createTestRouter } from "./router";
+
+export { createTestRouter } from "./router";
 
 function testLocalize(text) {
     if (text) {
@@ -179,31 +182,6 @@ export function dispatchEvent(wrapper, type, props = {}) {
 
 export function findViaNavigation(wrapper, component) {
     return wrapper.find(component.selector);
-}
-
-/**
- * Expect and mock out an API request to /api/configuration. In general, useConfig
- * and using tests/vitest/mockConfig is better since components since be talking to the API
- * directly in this way but some older components are not using the latest composables.
- */
-export function expectConfigurationRequest(http, config) {
-    return http.get("/api/configuration", ({ response }) => {
-        return response(200).json(config);
-    });
-}
-
-/**
- * Create a test router for Vue 3, with a catch-all route after `routes` so links
- * and navigation to paths the test doesn't define still resolve. Memory history
- * keeps it independent of window.location, which some tests point elsewhere.
- * Pass it as mount's `router` option, or in `global.plugins`.
- */
-export function createTestRouter(routes = []) {
-    const defaultRoutes = [{ path: "/:pathMatch(.*)*", name: "not-found", component: { template: "<div></div>" } }];
-    return createRouter({
-        history: createMemoryHistory(),
-        routes: [...routes, ...defaultRoutes],
-    });
 }
 
 /**

@@ -1,4 +1,4 @@
-import { expectConfigurationRequest, getLocalVue, injectTestRouter } from "@tests/vitest/helpers";
+import { getLocalVue, injectTestRouter } from "@tests/vitest/helpers";
 import { setupMockConfig } from "@tests/vitest/mockConfig";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
@@ -6,6 +6,7 @@ import { createPinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
+import { configurationHandler } from "@/api/client/__mocks__/http";
 import { useUserStore } from "@/stores/userStore";
 
 import ToolCard from "./ToolCard.vue";
@@ -40,7 +41,7 @@ describe("ToolCard", () => {
         // stup the API endpoint also. If you can drop this without request problems in log,
         // this hack can be removed.
         server.use(
-            expectConfigurationRequest(http, {}),
+            configurationHandler({}),
             http.untyped.get("/api/webhooks", () => {
                 return HttpResponse.json([]);
             }),
