@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * Collapsible content container with animated height transition.
+ * Opens and closes without the animation when the user prefers reduced motion.
  * Replaces bootstrap-vue's BCollapse for regular (non-navbar) usage.
  *
  * Uses height: 0 / overflow: hidden for the closed state so scrollHeight
@@ -11,6 +12,9 @@
  */
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+
+// Duration of the height transition in the style below
+const TRANSITION_MS = 350;
 
 // Module-level accordion registry: maps group name to the close callback of the currently open member
 const accordionRegistry = new Map<string, () => void>();
@@ -90,22 +94,93 @@ onMounted(() => {
     }
 });
 
+// Checked in script and not with a media query on the transition: without a transition there
+// is no transitionend, and only that event finishes opening and closing.
+function prefersReducedMotion() {
+    return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+let stopFollowingContent = () => {};
+
+function finishOpen(el: HTMLElement) {
+    stopFollowingContent();
+    el.style.height = "auto";
+    el.style.overflow = "visible";
+    isShown.value = true;
+    emit("shown");
+}
+
+function finishClose(el: HTMLElement) {
+    el.style.display = "none";
+    el.style.height = "";
+    el.style.overflow = "";
+    contentActive.value = false;
+    emit("hidden");
+}
+
 function onTransitionEnd(e: TransitionEvent) {
     const el = contentRef.value;
     if (!el || e.target !== el) {
         return;
     }
     if (isOpen.value) {
-        el.style.height = "auto";
-        el.style.overflow = "visible";
-        isShown.value = true;
-        emit("shown");
+        finishOpen(el);
     } else {
-        el.style.display = "none";
-        el.style.height = "";
-        el.style.overflow = "";
-        contentActive.value = false;
-        emit("hidden");
+        finishClose(el);
+    }
+}
+
+/** Aim the open transition at the height of the content. */
+function openToContent(el: HTMLElement) {
+    if (el.scrollHeight > el.clientHeight) {
+        el.style.height = el.scrollHeight + "px";
+    } else {
+        // Nothing is clipped: the content is empty, not rendered (hidden ancestor) or no higher than
+        // the collapse is by now. There is no height left to animate, so no transitionend.
+        finishOpen(el);
+    }
+}
+
+/**
+ * The open transition ends at a fixed pixel height. Content that changes size in the meantime (a
+ * loading placeholder that is replaced) would be clipped, or leave a gap that closes with a jump
+ * when the height becomes auto. So aim for the new height when the content changes. That restarts
+ * the transition, so only do it for the time of one transition: content that keeps changing must
+ * not keep the collapse from being shown.
+ */
+function followContent(el: HTMLElement) {
+    if (typeof ResizeObserver === "undefined") {
+        return;
+    }
+    const until = performance.now() + TRANSITION_MS;
+    const onChange = () => {
+        if (performance.now() < until) {
+            openToContent(el);
+        } else {
+            stopFollowingContent();
+        }
+    };
+    const resizeObserver = new ResizeObserver(onChange);
+    const observeChildren = () => Array.from(el.children).forEach((child) => resizeObserver.observe(child));
+    const childObserver = new MutationObserver(() => {
+        observeChildren();
+        onChange();
+    });
+    observeChildren();
+    childObserver.observe(el, { childList: true });
+    stopFollowingContent = () => {
+        resizeObserver.disconnect();
+        childObserver.disconnect();
+        stopFollowingContent = () => {};
+    };
+}
+
+let openFrame: number | undefined;
+
+function cancelOpenFrame() {
+    if (openFrame !== undefined) {
+        cancelAnimationFrame(openFrame);
+        openFrame = undefined;
     }
 }
 
@@ -126,19 +201,36 @@ watch(
                 }
                 accordionRegistry.set(props.accordion, closeSelf);
             }
+            el.style.display = "";
+            if (prefersReducedMotion()) {
+                finishOpen(el);
+                return;
+            }
             // Switch from display:none to height:0/overflow:hidden so
             // scrollHeight is readable, then animate to full height.
-            el.style.display = "";
             el.style.overflow = "hidden";
             el.style.height = "0px";
-            requestAnimationFrame(() => {
-                el.style.height = el.scrollHeight + "px";
+            cancelOpenFrame();
+            openFrame = requestAnimationFrame(() => {
+                openFrame = undefined;
+                openToContent(el);
+                if (!isShown.value) {
+                    followContent(el);
+                }
             });
         } else {
             emit("hide");
+            cancelOpenFrame();
+            stopFollowingContent();
             // Closing: start from current height, animate to 0
             el.style.overflow = "hidden";
-            el.style.height = el.offsetHeight + "px";
+            const height = el.offsetHeight;
+            // A height of 0 has nothing to animate, so no transitionend
+            if (height === 0 || prefersReducedMotion()) {
+                finishClose(el);
+                return;
+            }
+            el.style.height = height + "px";
             el.offsetHeight; // force reflow
             el.style.height = "0px";
         }
@@ -147,6 +239,8 @@ watch(
 );
 
 onBeforeUnmount(() => {
+    cancelOpenFrame();
+    stopFollowingContent();
     if (props.accordion && accordionRegistry.get(props.accordion) === closeSelf) {
         accordionRegistry.delete(props.accordion);
     }
@@ -167,6 +261,7 @@ onBeforeUnmount(() => {
 .g-collapse {
     height: 0;
     overflow: hidden;
+    /* TRANSITION_MS in the script */
     transition: height 0.35s ease;
 }
 </style>
