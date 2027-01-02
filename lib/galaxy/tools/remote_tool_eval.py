@@ -4,8 +4,9 @@ import shutil
 import tempfile
 import traceback
 from collections.abc import Callable
-from typing import (
-    NamedTuple,
+from dataclasses import (
+    dataclass,
+    field,
 )
 
 from galaxy.datatypes.registry import Registry
@@ -39,7 +40,8 @@ from galaxy.util.config_parsers import (
 )
 
 
-class ToolAppConfig(NamedTuple):
+@dataclass(frozen=True)
+class ToolAppConfig:
     name: str
     tool_data_path: str
     galaxy_data_manager_data_path: str
@@ -48,9 +50,9 @@ class ToolAppConfig(NamedTuple):
     builds_file_path: str
     root: str
     is_admin_user: Callable
-    admin_users: list = []
+    admin_users: list = field(default_factory=list)
     expose_dataset_path: bool = False
-    fetch_url_allowlist_ips: list[IpAllowedListEntryT] = []
+    fetch_url_allowlist_ips: list[IpAllowedListEntryT] = field(default_factory=list)
 
 
 class ToolApp(MinimalToolApp):
