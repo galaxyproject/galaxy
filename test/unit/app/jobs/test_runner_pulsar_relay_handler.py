@@ -54,6 +54,7 @@ def _deliver(
     runner = PulsarMQJobRunner(app, 1, galaxy_url="https://galaxy.example.org", **runner_params)
     updates: list[str] = []
     cast(Any, runner)._job_state = lambda job, job_wrapper: job_wrapper
+    cast(Any, runner)._save_final_status = lambda job_wrapper, full_status: None
     cast(Any, runner)._update_job_state_for_status = lambda job_state, status, full_status=None: updates.append(status)
     job_id = job.id
     deliver = runner._PulsarJobRunner__async_update  # type: ignore[attr-defined]
