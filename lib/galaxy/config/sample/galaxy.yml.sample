@@ -1024,6 +1024,14 @@ galaxy:
   # '/'. This is a comma-separated list.
   #admin_extensions_dir: config/plugins/admin
 
+  # YAML file Galaxy writes when an administrator overrides a setting
+  # from the Admin panel. It holds only the overridden values. Every
+  # Galaxy process must see the same file, so on a deployment with
+  # several hosts or containers it has to be on storage they share.
+  # The value of this option will be resolved with respect to
+  # <managed_config_dir>.
+  #admin_settings_file: admin_settings.yml
+
   # Webhooks directory: where to store webhooks - plugins to extend the
   # Galaxy UI. By default none will be loaded.  Set to
   # config/plugins/webhooks/demo to load Galaxy's demo webhooks.  To use

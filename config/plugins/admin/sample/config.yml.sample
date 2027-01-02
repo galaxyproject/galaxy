@@ -19,3 +19,12 @@ items:
     title: Galaxy Documentation
     url: https://docs.galaxyproject.org
     target: new_tab
+  # Shows a form for settings that a Galaxy component lets administrators
+  # override. The provider names the component's settings; this one is the
+  # GCP Batch job runner's, which lets the GPU type be chosen. Saved values are
+  # written to admin_settings_file and replace the value from the job
+  # configuration, whether it is set on the runner or on a job destination.
+  - id: gcp_batch
+    type: settings
+    title: GCP Batch
+    provider: galaxy.jobs.runners.util.gcp_batch.admin_settings:ADMIN_SETTINGS

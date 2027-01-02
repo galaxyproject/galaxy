@@ -1309,6 +1309,21 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~~~~~~
+``admin_settings_file``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    YAML file Galaxy writes when an administrator overrides a setting
+    from the Admin panel. It holds only the overridden values. Every
+    Galaxy process must see the same file, so on a deployment with
+    several hosts or containers it has to be on storage they share.
+    The value of this option will be resolved with respect to
+    <managed_config_dir>.
+:Default: ``admin_settings.yml``
+:Type: str
+
+
 ~~~~~~~~~~~~~~~~
 ``webhooks_dir``
 ~~~~~~~~~~~~~~~~

@@ -37,7 +37,7 @@ describe("adminExtensionsStore", () => {
         expect(store.loaded).toBe(true);
         expect(store.errorMessage).toBeNull();
         expect(store.extensions).toEqual(EXTENSIONS);
-        expect(store.getItem("anvil", "monitor")?.url).toBe("/monitor");
+        expect(store.getItem("anvil", "monitor")).toMatchObject({ url: "/monitor" });
         expect(store.getItem("anvil", "missing")).toBeUndefined();
         expect(store.getItem("missing", "monitor")).toBeUndefined();
     });
