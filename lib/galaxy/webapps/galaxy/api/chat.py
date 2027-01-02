@@ -24,8 +24,12 @@ from galaxy.exceptions import (
     ConfigurationError,
     MessageException,
     ObjectNotFound,
+    TooManyRequestsException,
 )
-from galaxy.managers.agents import AgentService
+from galaxy.managers.agents import (
+    AgentService,
+    provider_rate_limit,
+)
 from galaxy.managers.chat import ChatManager
 from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import (
@@ -304,6 +308,8 @@ class ChatAPI:
 
             result["processing_time"] = time.time() - start_time
 
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             log.error(f"Error getting AI response: {e}")
             result["response"] = "Sorry, there was an error processing your query. Please try again later."
@@ -434,6 +440,8 @@ class ChatAPI:
         try:
             response = await agent.generate_workflow_report(workflow)
         except ModelHTTPError as e:
+            if e.status_code == 429:
+                raise provider_rate_limit(e) from e
             body_msg = e.body.get("message", str(e)) if isinstance(e.body, dict) else str(e)
             raise MessageException(f"AI model error ({e.status_code}): {body_msg}")
         except UnexpectedModelBehavior as e:

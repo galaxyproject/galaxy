@@ -61,8 +61,10 @@ class FakeAIProvider:
         data = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
         self.server.add_route(self._path(prefix), body=data, content_type="text/event-stream", request_method="POST")
 
-    def respond_error(self, status: int, error: dict[str, Any], prefix: str = "/v1") -> None:
-        self._respond_json(prefix, {"error": error}, status=status)
+    def respond_error(
+        self, status: int, error: dict[str, Any], prefix: str = "/v1", headers: dict[str, str] | None = None
+    ) -> None:
+        self._respond_json(prefix, {"error": error}, status=status, headers=headers)
 
     @property
     def requests(self) -> list[RecordedRequest]:
@@ -75,8 +77,10 @@ class FakeAIProvider:
     def last_body(self) -> Any:
         return self.last_request().json()
 
-    def _respond_json(self, prefix: str, data: dict[str, Any], status: int = 200) -> None:
-        self.server.add_json_route(self._path(prefix), data, status=status, request_method="POST")
+    def _respond_json(
+        self, prefix: str, data: dict[str, Any], status: int = 200, headers: dict[str, str] | None = None
+    ) -> None:
+        self.server.add_json_route(self._path(prefix), data, status=status, request_method="POST", headers=headers)
 
     def _path(self, prefix: str) -> str:
         return f"{prefix}/chat/completions"

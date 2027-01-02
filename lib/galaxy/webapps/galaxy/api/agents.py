@@ -11,7 +11,10 @@ import anyio
 from fastapi import Body
 
 from galaxy.config import GalaxyAppConfiguration
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigurationError,
+    TooManyRequestsException,
+)
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
 from galaxy.managers.configuration import ensure_llm_api_configured
@@ -124,6 +127,8 @@ class AgentAPI:
                 processing_time=processing_time,
             )
 
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             log.exception(f"Error in agent query: {e}")
             raise ConfigurationError(f"Agent query failed: {str(e)}")
@@ -178,6 +183,8 @@ class AgentAPI:
 
             return response
 
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             log.exception(f"Error in error analysis: {e}")
             raise ConfigurationError(f"Error analysis failed: {str(e)}")
@@ -216,6 +223,8 @@ class AgentAPI:
 
             return response
 
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             log.exception(f"Error in custom tool creation: {e}")
             raise ConfigurationError(f"Custom tool creation failed: {str(e)}")
@@ -268,6 +277,8 @@ class AgentAPI:
                 user=user,
                 context={"history_id": history_id},
             )
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             log.exception(f"Error in history summary: {e}")
             raise ConfigurationError(f"History summary failed: {str(e)}")

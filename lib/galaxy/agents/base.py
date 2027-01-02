@@ -49,7 +49,10 @@ if TYPE_CHECKING:
     from galaxy.tools.cache import ToolCache
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import UnexpectedModelBehavior
+from pydantic_ai.exceptions import (
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+)
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -73,6 +76,7 @@ except ImportError:
     AnthropicProvider = None  # type: ignore[assignment,misc]
 
 try:
+    from google.genai.types import HttpRetryOptions
     from pydantic_ai.models.google import GoogleModel
     from pydantic_ai.providers.google import GoogleProvider
 
@@ -615,6 +619,9 @@ class BaseGalaxyAgent(ABC):
 
             except Exception as e:
                 last_exception = e
+                if isinstance(e, ModelHTTPError) and e.status_code < 500:
+                    # The OpenAI client already retries 408, 409 and 429; other client errors won't change.
+                    raise
                 error_msg = str(e).lower()
 
                 is_retryable = any(
@@ -964,7 +971,8 @@ class BaseGalaxyAgent(ABC):
             if not HAS_GOOGLE:
                 raise ImportError("Google support requires pydantic-ai[google] to be installed")
             model_name = model_spec[7:]
-            google_provider = GoogleProvider(api_key=api_key)
+            # google-genai retries nothing by default; match the OpenAI and Anthropic clients' 3 tries.
+            google_provider = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=3))
             return GoogleModel(model_name, provider=google_provider)
 
         if model_spec.startswith("openai:"):
