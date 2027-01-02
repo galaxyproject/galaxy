@@ -1943,7 +1943,7 @@ class TestToolsApi(ApiTestCase, TestsTools):
     @skip_without_tool("column_param")
     def test_column_legal_values_deferred_dataset(self, history_id):
         deferred = self.dataset_populator.create_deferred_hda(
-            history_id, "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/2.tabular", ext="tabular"
+            history_id, self.dataset_populator.base64_url_for_test_file("2.tabular"), ext="tabular"
         )
         input1 = dataset_to_param(deferred)
         response = self._run("column_param", history_id, {"input1": input1, "col": "1", "col_names": "B;id"})
@@ -3463,7 +3463,8 @@ class TestToolsApi(ApiTestCase, TestsTools):
 
     @skip_without_tool("gx_allow_uri_if_protocol")
     def test_allow_uri_if_protocol_on_deferred_input(self, history_id):
-        source_uri = "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/simple_line.txt"
+        # Galaxy must pass the URI to the tool without downloading it, so nothing needs to exist there
+        source_uri = "https://example.org/data/simple_line.txt"
         deferred_hda = self.dataset_populator.create_deferred_hda(history_id, source_uri, ext="txt")
 
         inputs = {"input1": dataset_to_param(deferred_hda)}
@@ -3512,9 +3513,10 @@ class TestToolsApi(ApiTestCase, TestsTools):
 
     @skip_without_tool("gx_allow_uri_if_protocol")
     def test_allow_uri_if_protocol_on_collection_with_deferred(self, history_id):
+        # Galaxy must pass the URIs to the tool without downloading them, so nothing needs to exist there
         source_uris = [
-            "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/simple_line.txt",
-            "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/simple_line_alternative.txt",
+            "https://example.org/data/simple_line.txt",
+            "https://example.org/data/simple_line_alternative.txt",
         ]
         elements = [
             {
