@@ -65,6 +65,19 @@ masthead:
     window_manager: '#enable-window-manager > .nav-link'
     workflow: '#workflow .nav-link'
 
+tutorial_mode:
+
+  selectors:
+    masthead_button: '#gtn a'
+    overlay: '#gtn-container'
+    screen: '#gtn-screen'
+    embed: '#gtn-embed'
+    click_to_run_unavailable: '#gtn-header a[href*="special_topics/gtn"]'
+    # Inside the embedded GTN page.
+    gtn_navbar: '#top-navbar'
+    proxied_gtn_body: 'body.galaxy-proxy-active'
+    tool_button: '[data-tool="${tool_id}"]'
+
 history_selector_modal:
   selectors:
     _: 'dialog.g-dialog[open]'

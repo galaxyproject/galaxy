@@ -92,6 +92,7 @@ RETRY_DURING_TRANSITIONS_ATTEMPTS_DEFAULT = 10
 
 GALAXY_MAIN_FRAME_ID = "galaxy_main"
 GALAXY_VISUALIZATION_FRAME_ID = "galaxy_visualization"
+GTN_EMBED_FRAME_ID = "gtn-embed"
 
 WaitType = collections.namedtuple("WaitType", ["name", "default_length"])
 EditorNodeReference = int | str  # order_index (int, from 0; changes on save) or label (str)
@@ -3917,9 +3918,15 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
                 raise NotImplementedError("Configuration templates of type {form_type} not yet implemented")
 
     def tutorial_mode_activate(self):
-        search_selector = "#gtn a"
-        self.wait_for_and_click_selector(search_selector)
-        self.wait_for_selector_visible("#gtn-screen")
+        tutorial_mode = self.components.tutorial_mode
+        tutorial_mode.masthead_button.wait_for_and_click()
+        tutorial_mode.screen.wait_for_visible()
+
+    @contextlib.contextmanager
+    def tutorial_mode_embed(self):
+        """Context manager to operate within the GTN page tutorial mode embeds."""
+        with self.in_frame(GTN_EMBED_FRAME_ID):
+            yield
 
     def shift_click(self, element: WebElementProtocol) -> None:
         """Shift-click an element. Works with both Selenium and Playwright."""
