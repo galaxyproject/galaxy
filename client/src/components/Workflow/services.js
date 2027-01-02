@@ -30,10 +30,13 @@ export class Services {
         }
     }
 
-    async createWorkflow(workflow) {
+    async createWorkflow(workflow, { resolveFrames = true } = {}) {
         const url = withPrefix("/api/workflows");
         try {
-            const { data } = await axios.post(url, { workflow: toSimple(workflow.id, workflow), from_tool_form: true });
+            const { data } = await axios.post(url, {
+                workflow: toSimple(workflow.id, workflow, { resolveFrames }),
+                from_tool_form: true,
+            });
             return data;
         } catch (e) {
             rethrowSimple(e);
