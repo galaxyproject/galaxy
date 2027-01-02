@@ -11,6 +11,7 @@
             class="markdown-textarea w-100 p-4"
             :class="dropHighlight && `page-dragover-${dropHighlight}`"
             @input="onUpdate"
+            @blur="onUpdate.flush()"
             @dragenter.prevent="onDragEnter"
             @dragover.prevent="onDragOver"
             @dragleave.prevent="onDragLeave"
@@ -20,7 +21,7 @@
 
 <script setup lang="ts">
 import { debounce } from "lodash";
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import { isHistoryItem } from "@/api";
 import type { DirectiveMode } from "@/components/Markdown/directives";
@@ -50,6 +51,11 @@ const FENCE = "```";
 watch(
     () => props.markdownText,
     (newValue) => {
+        if (newValue === content.value) {
+            // The parent hands back what this editor emitted: nothing to take over, and the
+            // focus may have moved on (to the Save button, say), so leave it where it is.
+            return;
+        }
         const textCursor = textArea.value?.selectionEnd || 0;
         content.value = newValue;
         nextTick(() => {
@@ -82,9 +88,15 @@ function insertMarkdown(markdown: string) {
     }
 }
 
-const onUpdate = debounce((e: Event) => {
+// Debounced, because consumers parse the text and fetch the objects it references on every
+// update. A consumer must not miss the last keystrokes when it saves, so the pending update
+// is flushed when the textarea loses focus (a click on a Save button takes the focus first)
+// and when the editor goes away.
+const onUpdate = debounce(() => {
     emit("update", content.value || "");
 }, 300);
+
+onBeforeUnmount(() => onUpdate.flush());
 
 // Drag-and-drop support (page mode only)
 const eventStore = useEventStore();
