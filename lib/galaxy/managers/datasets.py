@@ -20,6 +20,7 @@ from galaxy.datatypes import sniff
 from galaxy.exceptions import ObjectInvalid
 from galaxy.managers import (
     base,
+    cleanup_events,
     deletable,
     rbac_secured,
     secured,
@@ -30,6 +31,7 @@ from galaxy.managers.context import (
     ProvidesUserContext,
 )
 from galaxy.model import (
+    CleanupEvent,
     Dataset,
     DatasetHash,
     DatasetInstance,
@@ -41,7 +43,10 @@ from galaxy.model.db.role import (
     get_private_role_user_emails_dict,
     role_name_id_pairs,
 )
-from galaxy.objectstore import ObjectStoreAuth
+from galaxy.objectstore import (
+    is_user_object_store,
+    ObjectStoreAuth,
+)
 from galaxy.schema.tasks import (
     ComputeDatasetHashTaskRequest,
     PurgeDatasetsTaskRequest,
@@ -79,17 +84,21 @@ class DatasetManager(
     def copy(self, item, **kwargs):
         raise exceptions.NotImplemented("Datasets cannot be copied")
 
-    def purge(self, item, flush=True, user=None, **kwargs):
+    def purge(self, item, flush=True, user=None, *, cleanup_event_id: int | None = None, **kwargs):
         """
         Remove the object_store/file for this dataset from storage and mark
         as purged.
 
+        Pass the id of a cleanup event to purge on Galaxy's own behalf, not on a
+        user's request. This is allowed whatever ``allow_user_dataset_purge`` says,
+        is recorded against the event, and leaves files in user-defined object
+        stores alone (see ``removes_files``).
+
         :raises exceptions.ConfigDoesNotAllowException: if the instance doesn't allow
         """
-        self.error_unless_dataset_purge_allowed(item)
+        self.error_unless_dataset_purge_allowed(cleanup_event_id=cleanup_event_id)
 
-        # the following also marks dataset as purged and deleted
-        item.full_delete(user=user)
+        self._full_delete(item, user, cleanup_event_id)
         self.session().add(item)
         if flush:
             session = self.session()
@@ -102,23 +111,55 @@ class DatasetManager(
 
         Completely removes a set of object_store/files associated with the datasets from storage and marks them as purged.
         They might not be removed if there are still un-purged associations to the dataset.
+
+        A ``cleanup_event_id`` in the request has the same effect as in ``purge``.
         """
-        self.error_unless_dataset_purge_allowed()
+        cleanup_event_id = request.cleanup_event_id
+        self.error_unless_dataset_purge_allowed(cleanup_event_id=cleanup_event_id)
         for dataset_id in request.dataset_ids:
             dataset: Dataset | None = self.session().get(Dataset, dataset_id)
             if dataset is None:
                 continue
             try:
                 if dataset.user_can_purge:
-                    dataset.full_delete(user)
-                dataset.purge_metadata_files(user)
+                    self._full_delete(dataset, user, cleanup_event_id)
+                dataset.purge_metadata_files(user, remove_files=self.removes_files(dataset, cleanup_event_id))
             except Exception:
                 log.exception(f"Unable to purge dataset ({dataset.id})")
         self.session().commit()
 
+    def _full_delete(self, dataset: Dataset, user: model.User | None, cleanup_event_id: int | None) -> None:
+        """Mark the dataset deleted and purged, remove its files, and record it if Galaxy is the one purging."""
+        remove_files = self.removes_files(dataset, cleanup_event_id)
+        if not remove_files:
+            log.info(
+                "Purging dataset %s without removing its files, they are in the user-defined object store %s",
+                dataset.id,
+                dataset.object_store_id,
+            )
+        dataset.full_delete(user=user, remove_files=remove_files)
+        if cleanup_event_id is not None:
+            cleanup_events.record_datasets(self.session(), cleanup_event_id, [dataset.id])
+
+    def removes_files(self, dataset: Dataset, cleanup_event_id: int | None) -> bool:
+        """
+        Whether purging the dataset also removes its files.
+
+        The files in a user-defined object store are in the user's own storage, so
+        they are only removed when the user asks, never by Galaxy on its own behalf.
+        """
+        return cleanup_event_id is None or not is_user_object_store(dataset.object_store_id)
+
     # TODO: this may be more conv. somewhere else
     # TODO: how to allow admin bypass?
-    def error_unless_dataset_purge_allowed(self, msg=None):
+    def error_unless_dataset_purge_allowed(self, msg=None, *, cleanup_event_id: int | None = None):
+        """
+        Raise an error unless users may purge datasets, or Galaxy is purging for a recorded cleanup event.
+        """
+        if cleanup_event_id is not None:
+            if self.session().get(CleanupEvent, cleanup_event_id) is None:
+                raise exceptions.ObjectNotFound(f"Cleanup event {cleanup_event_id} not found.")
+            return
         if not self.app.config.allow_user_dataset_purge:
             msg = msg or "This instance does not allow user dataset purging"
             raise exceptions.ConfigDoesNotAllowException(msg)
@@ -397,13 +438,15 @@ class DatasetAssociationManager(
             self.stop_creating_job(item, flush=flush)
         return item
 
-    def purge(self, item: U, flush=True, **kwargs):
+    def purge(self, item: U, flush=True, *, cleanup_event_id: int | None = None, **kwargs):
         """
         Purge this DatasetInstance and the dataset underlying it.
+
+        See ``DatasetManager.purge`` for ``cleanup_event_id``.
         """
         # error here if disallowed - before jobs are stopped
         # TODO: this check may belong in the controller
-        self.dataset_manager.error_unless_dataset_purge_allowed()
+        self.dataset_manager.error_unless_dataset_purge_allowed(cleanup_event_id=cleanup_event_id)
 
         # We need to ignore a potential flush=False here if jobs are not tracked in the database,
         # so that job cleanup associated with stop_creating_job will see
@@ -417,7 +460,7 @@ class DatasetAssociationManager(
         # more importantly, purge underlying dataset as well
         assert item.dataset
         if item.dataset.user_can_purge:
-            self.dataset_manager.purge(item.dataset, flush=flush, **kwargs)
+            self.dataset_manager.purge(item.dataset, flush=flush, cleanup_event_id=cleanup_event_id, **kwargs)
         return item
 
     def by_user(self, user):

@@ -41,6 +41,7 @@ from galaxy.exceptions import (
     RequestParameterInvalidException,
 )
 from galaxy.managers import (
+    cleanup_events,
     deletable,
     hdas,
     history_contents,
@@ -317,12 +318,16 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
         return self.session().scalars(stmt).first()
 
     # .... purgable
-    def purge(self, item, flush=True, **kwargs):
+    def purge(self, item, flush=True, *, cleanup_event_id: int | None = None, **kwargs):
         """
         Purge this history and all HDAs, Collections, and Datasets inside this history.
+
+        Pass the id of a cleanup event to purge on Galaxy's own behalf, not on a user's
+        request. The history and its datasets are recorded against the event, see
+        ``DatasetManager.purge`` for the other effects.
         """
         self.error_unless_mutable(item)
-        self.hda_manager.dataset_manager.error_unless_dataset_purge_allowed()
+        self.hda_manager.dataset_manager.error_unless_dataset_purge_allowed(cleanup_event_id=cleanup_event_id)
         # First purge all the datasets
         if self.app.config.enable_celery_tasks:
             from galaxy.celery.tasks import purge_history_datasets
@@ -331,6 +336,7 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
             request = PurgeHistoryDatasetsTaskRequest(
                 history_id=item.id,
                 preserve_owner_update_time=preserve_owner_update_time,
+                cleanup_event_id=cleanup_event_id,
             )
             user = item.user
             result = purge_history_datasets.delay(request=request, task_user_id=user.id if user else None)
@@ -354,11 +360,13 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
             hdas = [hda for hda in self.session().scalars(stmt) if hda.id in hda_ids]
             # Then remove their files, and purge the outputs of jobs that haven't finished
             for hda in hdas:
-                self.hda_manager.purge(hda, flush=True, **kwargs)
+                self.hda_manager.purge(hda, flush=True, cleanup_event_id=cleanup_event_id, **kwargs)
             for hdca in item.dataset_collections:
                 if not hdca.deleted:
                     hdca.deleted = True
 
+        if cleanup_event_id is not None:
+            cleanup_events.record_histories(self.session(), cleanup_event_id, [item.id])
         # Now mark the history as purged
         super().purge(item, flush=flush, **kwargs)
         return result
