@@ -1,10 +1,14 @@
 import os
 
 import pytest
+from fs.ftpfs import FTPFS
 
+from galaxy.exceptions import MessageException
+from galaxy.files.sources import ftp
 from ._util import (
     assert_realizes_contains,
     configured_file_sources,
+    list_root,
     user_context_fixture,
 )
 from .conftest import FtpServerFixture
@@ -71,6 +75,55 @@ def test_file_source_ftp_generic(ftp_server: FtpServerFixture):
         "Served by the generic file source.",
         user_context=user_context,
     )
+
+
+@pytest.fixture
+def opened_ftp_connections(monkeypatch: pytest.MonkeyPatch) -> list[FTPFS]:
+    """Collect every FTPFS the file source opens.
+
+    The references keep the garbage collector from closing a connection the file source leaked.
+    """
+    opened: list[FTPFS] = []
+
+    class RecordingFTPFS(FTPFS):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            opened.append(self)
+
+    monkeypatch.setattr(ftp, "FTPFS", RecordingFTPFS)
+    return opened
+
+
+def _file_sources_with_root(ftp_server: FtpServerFixture, root: str):
+    return configured_file_sources(
+        [{"type": "ftp", "id": "test1", "host": ftp_server.host, "port": ftp_server.port, "root": root}]
+    )
+
+
+def test_file_source_ftp_root_closes_connection(ftp_server: FtpServerFixture, opened_ftp_connections: list[FTPFS]):
+    (ftp_server.root / "pub").mkdir()
+    (ftp_server.root / "pub" / "README").write_text("Served from the configured root.\n")
+    user_context = user_context_fixture()
+    file_sources = _file_sources_with_root(ftp_server, "/pub")
+
+    assert_realizes_contains(
+        file_sources, "gxfiles://test1/README", "Served from the configured root.", user_context=user_context
+    )
+    assert [connection.isclosed() for connection in opened_ftp_connections] == [True]
+
+    entries = list_root(file_sources, "gxfiles://test1", recursive=False, user_context=user_context)
+    assert [entry.name for entry in entries] == ["README"]
+    assert [connection.isclosed() for connection in opened_ftp_connections] == [True, True]
+
+
+def test_file_source_ftp_missing_root_closes_connection(
+    ftp_server: FtpServerFixture, opened_ftp_connections: list[FTPFS]
+):
+    file_sources = _file_sources_with_root(ftp_server, "/missing")
+
+    with pytest.raises(MessageException, match="Problem listing file source path"):
+        list_root(file_sources, "gxfiles://test1", recursive=False, user_context=user_context_fixture())
+    assert [connection.isclosed() for connection in opened_ftp_connections] == [True]
 
 
 def test_file_source_ftp_explicit_root():
