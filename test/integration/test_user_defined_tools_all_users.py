@@ -60,3 +60,14 @@ class TestUserDefinedToolsForAllUsers(integration_util.IntegrationTestCase, Test
                     inputs={"input": {"src": "hda", "id": dataset["id"]}},
                 )
                 assert response.status_code == 404, response.text
+
+    def test_user_without_role_can_validate(self):
+        with self._different_user("udt-no-role-validate@bx.psu.edu"):
+            result = self.dataset_populator.validate_unprivileged_tool(TOOL_WITH_SHELL_COMMAND)
+        assert result == {"stage": "rest", "problems": [], "not_run": []}
+
+    def test_anonymous_user_cannot_validate(self):
+        with self._different_user(anon=True):
+            response = self.dataset_populator.validate_unprivileged_tool_raw(TOOL_WITH_SHELL_COMMAND)
+        assert response.status_code == 403, response.text
+        assert response.json()["err_msg"] == "Action requires user authentication."

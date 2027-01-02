@@ -3,6 +3,7 @@ from typing import Any
 from uuid import uuid4
 
 import yaml
+from sqlalchemy import select
 
 from galaxy import (
     exceptions,
@@ -114,6 +115,29 @@ class TestDynamicToolManager(BaseToolBoxTestCase):
         self.app.config.allow_user_defined_tools_for_all_users = True
         with self.assertRaises(exceptions.InsufficientPermissionsException):
             self.dynamic_tool_manager.ensure_can_use_unprivileged_tool(None)
+
+    def test_validate_unprivileged_tool_requires_beta_tool_formats(self):
+        self.app.config.enable_beta_tool_formats = False
+        self.app.config.allow_user_defined_tools_for_all_users = True
+        with self.assertRaises(exceptions.ConfigDoesNotAllowException):
+            self.dynamic_tool_manager.validate_unprivileged_tool(self._user_without_execute_role(), {})
+
+    def test_validate_unprivileged_tool_requires_execute_role(self):
+        with self.assertRaises(exceptions.InsufficientPermissionsException):
+            self.dynamic_tool_manager.validate_unprivileged_tool(self._user_without_execute_role(), {})
+
+    def test_validate_unprivileged_tool_uses_the_allowlist_and_stores_nothing(self):
+        self.app.config.allow_user_defined_tools_for_all_users = True
+        user = self._user_without_execute_role()
+        session = self.app.model.session
+        stored_before = session.scalars(select(model.DynamicTool)).all()
+        clean = self.dynamic_tool_manager.validate_unprivileged_tool(user, dict(VALID_TOOL))
+        assert (clean.stage, clean.problems, clean.not_run) == ("rest", [], [])
+        off_list = self.dynamic_tool_manager.validate_unprivileged_tool(user, {**VALID_TOOL, "container": "busybox"})
+        assert [(p.check, p.path) for p in off_list.problems] == [("container_allowlist", ["container"])]
+        assert off_list.not_run == []
+        # A tool save would have accepted was checked, and still nothing was written.
+        assert session.scalars(select(model.DynamicTool)).all() == stored_before
 
     def test_create_unprivileged_tool_still_accepts_a_clean_tool(self):
         dynamic_tool = self._save(self._user_with_execute_role())

@@ -1,4 +1,7 @@
-from typing import Literal
+from typing import (
+    Any,
+    Literal,
+)
 
 from pydantic import BaseModel
 
@@ -22,6 +25,12 @@ class DynamicToolCreatePayload(BaseDynamicToolCreatePayload):
 
 class DynamicUnprivilegedToolCreatePayload(DynamicToolCreatePayload):
     representation: UserToolSource
+
+
+class DynamicUnprivilegedToolValidatePayload(BaseDynamicToolCreatePayload):
+    src: Literal["representation"] = "representation"
+    # Untyped so that a tool the schema refuses reaches the checker instead of failing the request.
+    representation: Any
 
 
 class PathBasedDynamicToolCreatePayload(BaseDynamicToolCreatePayload):
