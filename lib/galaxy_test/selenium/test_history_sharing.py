@@ -4,13 +4,12 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 # Remove hack when submit_login works more consistently.
 VALID_LOGIN_RETRIES = 3
 
 
-class TestHistorySharing(SeleniumTestCase, UsesUploadActivity):
+class TestHistorySharing(SeleniumTestCase):
     @selenium_test
     def test_sharing_valid(self):
         user1_email, user2_email, history_id = self.setup_two_users_with_one_shared_history()
@@ -32,7 +31,7 @@ class TestHistorySharing(SeleniumTestCase, UsesUploadActivity):
         self.home()
         self.click_history_option_sharing()
         sharing = self.components.histories.sharing
-        self.share_unshare_with_user(sharing, user2_email)
+        self.share_unshare_with_user(sharing, user2_email, "histories", history_id)
 
         self.home()
         self.click_history_option_sharing()
@@ -232,7 +231,7 @@ class TestHistoryRequiresLoginSelenium(SeleniumTestCase):
         self.wait_for_selector(".make-accessible")
 
 
-class TestPrivateHistorySharingRequiresPermissionChanges(SeleniumTestCase, UsesUploadActivity):
+class TestPrivateHistorySharingRequiresPermissionChanges(SeleniumTestCase):
     """Test that sharing private histories requires permission changes.
 
     Includes regression test for PR #20886: When sharing a history containing private datasets

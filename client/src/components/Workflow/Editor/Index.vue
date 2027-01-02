@@ -1654,6 +1654,7 @@ initializeWorkflowEditor();
                             size="large"
                             color="blue"
                             :disabled="!hasChanges || loadingWorkflow"
+                            :data-loading="loadingWorkflow || undefined"
                             :disabled-title="saveWorkflowTitle"
                             :title="saveWorkflowTitle"
                             tooltip

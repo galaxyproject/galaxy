@@ -111,7 +111,6 @@ export default {
             loading: false,
             loaded: false,
             brokenIcons: [],
-            doomedItem: null,
             errorMessage: null,
             linking: false,
             oidcConfig: galaxy.config.oidc || {},
@@ -154,14 +153,6 @@ export default {
         existingEmail() {
             var urlParams = new URLSearchParams(window.location.search);
             return urlParams.get("email_exists");
-        },
-        hasDoomed: {
-            get() {
-                return this.doomedItem !== null;
-            },
-            // This setter is here because vue-bootstrap modal
-            // tries to set this property for unfathomable reasons
-            set() {},
         },
     },
     watch: {
@@ -213,72 +204,45 @@ export default {
                 .finally(() => (this.loading = false));
         },
         async onDisconnect(doomed) {
-            this.doomedItem = doomed;
-            if (doomed.id) {
-                if (this.items.length > 1) {
-                    // User must confirm that they want to disconnect the identity
-                    const confirmed = await this.confirm(
-                        `Are you sure you want to disconnect the external identity '${doomed.email}'?`,
-                        {
-                            title: "Disconnect Identity?",
-                            okText: "Disconnect",
-                            okColor: "red",
-                        },
-                    );
-                    if (confirmed) {
-                        this.disconnectID();
-                    } else {
-                        this.doomedItem = null;
-                    }
-                } else {
-                    // User is notified to reset password to use regular Galaxy login and avoid lockout
-                    const confirmed = await this.confirm(
-                        "This is your only defined external identity. If you delete this identity, you will be logged out. To log back in you will need to use a password associated with your account, or reconnect to this third party identity. If you don't know your Galaxy user password, you can reset it or contact an administrator for help.",
-                        {
-                            title: "Deleting last external identity",
-                            okText: "Disconnect and Logout",
-                            okColor: "red",
-                        },
-                    );
-                    if (confirmed) {
-                        this.disconnectAndReset();
-                    } else {
-                        this.doomedItem = null;
-                    }
-                    this.setError(
-                        "Before disconnecting this identity, you need to set your account password, " +
-                            "in order to avoid being locked out of your account.",
-                    );
+            if (this.items.length > 1) {
+                // User must confirm that they want to disconnect the identity
+                const confirmed = await this.confirm(
+                    `Are you sure you want to disconnect the external identity '${doomed.email}'?`,
+                    {
+                        title: "Disconnect Identity?",
+                        okText: "Disconnect",
+                        okColor: "red",
+                    },
+                );
+                if (confirmed) {
+                    await this.disconnect(doomed);
                 }
             } else {
-                this.setError(
-                    "Before disconnecting this identity, you need to set your account password, " +
-                        "in order to avoid being locked out of your account.",
+                // User is notified to reset password to use regular Galaxy login and avoid lockout
+                const confirmed = await this.confirm(
+                    "This is your only defined external identity. If you delete this identity, you will be logged out. To log back in you will need to use a password associated with your account, or reconnect to this third party identity. If you don't know your Galaxy user password, you can reset it or contact an administrator for help.",
+                    {
+                        title: "Deleting last external identity",
+                        okText: "Disconnect and Logout",
+                        okColor: "red",
+                    },
                 );
+                if (confirmed && (await this.disconnect(doomed))) {
+                    userLogout();
+                }
             }
         },
-        disconnectID() {
-            // Called when the modal is closed with an "OK"
-            svc.disconnectIdentity(this.doomedItem)
-                .then(() => {
-                    this.removeItem(this.doomedItem);
-                })
-                .catch((error) => {
-                    if (error.data) {
-                        this.setError("Unable to disconnect external identity.");
-                    } else {
-                        this.removeItem(this.doomedItem);
-                    }
-                })
-                .finally(() => {
-                    this.removeItem(this.doomedItem);
-                    this.doomedItem = null;
-                });
-        },
-        disconnectAndReset() {
-            // Disconnects the user's final ext id and logouts of current session
-            this.disconnectID();
-            userLogout();
+        /** Disconnects a login and returns whether the server confirmed it. */
+        async disconnect(login) {
+            this.errorMessage = null;
+            try {
+                await svc.disconnectIdentity(login);
+            } catch (e) {
+                this.errorMessage = errorMessageAsString(e, "Unable to disconnect external identity.");
+                return false;
+            }
+            this.removeItem(login);
+            return true;
         },
         removeItem(item) {
             this.items = this.items.filter((o) => o != item);

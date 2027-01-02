@@ -3,7 +3,6 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 # Upload 11 datasets in order to exercise pagination in future
 UPLOAD_DATA = {
@@ -27,7 +26,7 @@ UPLOAD_DATA_3 = {
 }
 
 
-class TestHistoryStorage(SeleniumTestCase, UsesUploadActivity):
+class TestHistoryStorage(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test

@@ -1,4 +1,5 @@
 import base64
+import json
 import socket
 from os import environ
 from unittest import (
@@ -7,6 +8,7 @@ from unittest import (
 )
 
 import pytest
+import responses
 import yaml
 
 from galaxy.config import GalaxyAppConfiguration
@@ -14,6 +16,7 @@ from galaxy.exceptions import (
     ConfigDoesNotAllowException,
     GatewayTimeoutException,
     MessageException,
+    RequestParameterInvalidException,
     UpstreamProxyError,
 )
 from galaxy.util import requests
@@ -21,6 +24,7 @@ from galaxy.util.unittest_utils import (
     skip_if_dockstore_down,
     skip_if_workflowhub_down,
 )
+from galaxy.version import VERSION
 from galaxy.workflow import trs_proxy
 from galaxy.workflow.trs_proxy import (
     GA4GH_GALAXY_DESCRIPTOR,
@@ -140,6 +144,68 @@ def test_match_url():
     assert expected_exception, "matching url against localhost should fail"
 
 
+@pytest.mark.parametrize("url", ["file:///ga4gh/trs/v2/tools/x/versions/1", "FILE:///ga4gh/trs/v2/tools/x/versions/1"])
+def test_match_url_rejects_file_uri(url):
+    with pytest.raises(RequestParameterInvalidException):
+        get_trs_proxy().match_url(url, [])
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_server_from_url_refuses_redirect_to_private_address():
+    responses.get(
+        "https://trs.example/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "http://127.0.0.1/tools/x"}
+    )
+    redirect_target = responses.get("http://127.0.0.1/tools/x", json={"id": "x"})
+    with pytest.raises(ConfigDoesNotAllowException):
+        get_trs_proxy().server_from_url("https://trs.example").get_tool("x")
+    assert redirect_target.call_count == 0
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_server_from_url_follows_redirect_to_public_host():
+    responses.get(
+        "https://trs.example/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "https://other.example/tools/x"}
+    )
+    redirect_target = responses.get("https://other.example/tools/x", json={"id": "x"})
+    assert get_trs_proxy().server_from_url("https://trs.example").get_tool("x") == {"id": "x"}
+    assert redirect_target.call_count == 1
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_server_from_url_follows_allowlisted_redirect():
+    responses.get(
+        "https://trs.example/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "http://127.0.0.1/tools/x"}
+    )
+    redirect_target = responses.get("http://127.0.0.1/tools/x", json={"id": "x"})
+    proxy = TrsProxy(GalaxyAppConfiguration(fetch_url_allowlist="127.0.0.1", override_tempdir=False))
+    assert proxy.server_from_url("https://trs.example").get_tool("x") == {"id": "x"}
+    assert redirect_target.call_count == 1
+
+
+@responses.activate
+def test_configured_server_follows_redirect_unchecked():
+    responses.get(
+        "https://dockstore.org/api/ga4gh/trs/v2/tools/x", status=302, headers={"Location": "http://127.0.0.1/tools/x"}
+    )
+    redirect_target = responses.get("http://127.0.0.1/tools/x", json={"id": "x"})
+    assert get_trs_proxy().get_server("dockstore").get_tool("x") == {"id": "x"}
+    assert redirect_target.call_count == 1
+
+
+@responses.activate
+@pytest.mark.usefixtures("fake_public_dns")
+def test_trs_requests_send_galaxy_user_agent():
+    responses.get("https://trs.example/ga4gh/trs/v2/tools/x", json={"id": "x"})
+    responses.get("https://dockstore.org/api/ga4gh/trs/v2/tools/x", json={"id": "x"})
+    proxy = get_trs_proxy()
+    proxy.server_from_url("https://trs.example").get_tool("x")
+    proxy.get_server("dockstore").get_tool("x")
+    assert [call.request.headers["User-Agent"] for call in responses.calls] == [f"galaxy/{VERSION}"] * 2
+
+
 @skip_if_workflowhub_down
 def test_server_from_url():
     proxy = get_trs_proxy()
@@ -204,14 +270,15 @@ def _response(status_code, text, headers=None):
 
 
 def _mock_get(trs_response):
-    def get(url, **kwargs):
-        if url == "https://workflowhub.eu/":
-            return _response(200, "<html>WorkflowHub</html>")
+    def request(method, url, **kwargs):
+        if url in ("https://dockstore.org/", "https://workflowhub.eu/"):
+            return _response(200, "<html>Home page</html>")
         if isinstance(trs_response, Exception):
             raise trs_response
         return trs_response
 
-    return mock.patch.object(requests, "get", side_effect=get)
+    # Session.request is shared by requests.get and the session TrsServer opens.
+    return mock.patch("requests.Session.request", side_effect=request)
 
 
 def test_non_trs_error_page_reports_status_without_body():
@@ -233,9 +300,11 @@ def test_version_with_slash_stays_one_path_segment():
     server = get_trs_proxy().server_from_url("https://workflowhub.eu")
     parts = trs_proxy.parse_trs_url(server.get_trs_url("138", "feature/x"))
     assert parts and parts["version_id"] == "feature/x"
-    with _mock_get(_response(200, '{"content": "class: GalaxyWorkflow"}')) as get:
+    with _mock_get(_response(200, '{"content": "class: GalaxyWorkflow"}')) as request:
         server.get_version_descriptor("138", parts["version_id"])
-    assert get.call_args.args[0].endswith("/tools/138/versions/feature%2Fx/GALAXY/descriptor")
+    method, url = request.call_args.args
+    assert method == "GET"
+    assert url.endswith("/tools/138/versions/feature%2Fx/GALAXY/descriptor")
 
 
 def test_successful_response_without_json_is_upstream_error():
@@ -252,6 +321,16 @@ def test_timeout_is_gateway_timeout():
             server.get_tool("138")
 
 
+each_trs_server = pytest.mark.parametrize(
+    "skip_if_server_down,trs_url",
+    [
+        pytest.param(skip_if_dockstore_down, "https://dockstore.org/api", id="dockstore"),
+        pytest.param(skip_if_workflowhub_down, "https://workflowhub.eu", id="workflowhub"),
+    ],
+)
+
+
+@each_trs_server
 @pytest.mark.parametrize(
     "trs_response",
     [
@@ -261,24 +340,50 @@ def test_timeout_is_gateway_timeout():
         requests.exceptions.ConnectionError("connection refused"),
     ],
 )
-def test_skip_if_workflowhub_down_skips_unavailable_server(trs_response):
-    @skip_if_workflowhub_down
+def test_skip_if_trs_server_down_skips_unavailable_server(skip_if_server_down, trs_url, trs_response):
+    @skip_if_server_down
     def fetch_tool():
-        get_trs_proxy().server_from_url("https://workflowhub.eu").get_tool("138")
+        get_trs_proxy().server_from_url(trs_url).get_tool("138")
 
     with _mock_get(trs_response):
-        with pytest.raises(SkipTest):
+        with pytest.raises(SkipTest, match="it became unavailable"):
             fetch_tool()
 
 
-def test_skip_if_workflowhub_down_reports_other_failures():
-    @skip_if_workflowhub_down
+@pytest.mark.parametrize(
+    "message",
+    [
+        "There was an error processing your request. It has been logged (ID 00c3f1a29b7de845).",
+        "Your request failed for the following reason: the database could not be updated.  Please try again",
+    ],
+)
+def test_skip_if_dockstore_down_skips_internal_error_document(message):
+    @skip_if_dockstore_down
     def fetch_tool():
-        tool = get_trs_proxy().server_from_url("https://workflowhub.eu").get_tool("138")
+        get_trs_proxy().server_from_url("https://dockstore.org/api").get_tool("138")
+
+    with _mock_get(_response(500, json.dumps({"code": 500, "message": message}))):
+        with pytest.raises(SkipTest, match="it became unavailable"):
+            fetch_tool()
+
+
+@each_trs_server
+@pytest.mark.parametrize(
+    "trs_response,expected_exception",
+    [
+        (_response(200, '{"id": "138"}'), AssertionError),
+        (_response(400, '{"code": 400, "message": "bad version"}'), MessageException),
+        (_response(404, "<h2>HTTP ERROR 404 Not Found</h2>"), MessageException),
+    ],
+)
+def test_skip_if_trs_server_down_reports_other_failures(skip_if_server_down, trs_url, trs_response, expected_exception):
+    @skip_if_server_down
+    def fetch_tool():
+        tool = get_trs_proxy().server_from_url(trs_url).get_tool("138")
         assert "description" in tool
 
-    with _mock_get(_response(200, '{"id": "138"}')):
-        with pytest.raises(AssertionError):
+    with _mock_get(trs_response):
+        with pytest.raises(expected_exception):
             fetch_tool()
 
 
@@ -318,7 +423,8 @@ def test_slow_server_reported_as_timeout():
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         host, port = listener.getsockname()
-        server = get_trs_proxy().server_from_url(f"http://{host}:{port}")
+        proxy = TrsProxy(GalaxyAppConfiguration(fetch_url_allowlist="127.0.0.1", override_tempdir=False))
+        server = proxy.server_from_url(f"http://{host}:{port}")
         with mock.patch.object(trs_proxy, "TRS_REQUEST_TIMEOUT", (1, 0.1)):
             with pytest.raises(MessageException, match=r"did not respond in time"):
                 server.get_tool("138")
@@ -341,12 +447,15 @@ def _message_sent_to_client(exception):
     return "Uncaught exception in exposed API method:"
 
 
+@each_trs_server
 @pytest.mark.parametrize("trs_error,reason", UNRESPONSIVE_SERVER_ERRORS)
-def test_skip_if_workflowhub_down_skips_unresponsive_server_reported_to_client(trs_error, reason):
-    @skip_if_workflowhub_down
+def test_skip_if_trs_server_down_skips_unresponsive_server_reported_to_client(
+    skip_if_server_down, trs_url, trs_error, reason
+):
+    @skip_if_server_down
     def import_workflow():
         try:
-            get_trs_proxy().server_from_url("https://workflowhub.eu").get_tool("138")
+            get_trs_proxy().server_from_url(trs_url).get_tool("138")
         except Exception as e:
             raise AssertionError(f"Errors shown on page: ['Error: {_message_sent_to_client(e)}']")
 

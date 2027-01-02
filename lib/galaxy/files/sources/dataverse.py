@@ -14,6 +14,7 @@ from galaxy.exceptions import (
     MessageException,
     ObjectNotFound,
 )
+from galaxy.files.checked_http import checked_session
 from galaxy.files.models import (
     AnyRemoteEntry,
     Entry,
@@ -57,6 +58,8 @@ def build_title_search_query(query: str | None) -> str:
 
 # Characters Dataverse does not allow in file names (FileMetadata.label).
 _FORBIDDEN_FILENAME_CHARS = re.compile(r'[:<>;#/"*|?\\]')
+# Dataverse takes the API token of the user in this header.
+API_KEY_HEADER = "X-Dataverse-Key"
 
 
 class DataverseDataset(TypedDict):
@@ -291,6 +294,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
     _LEGACY_HASH_MAP: dict[str, HashFunctionNames] = {
         hash_name.lower().replace("-", ""): hash_name for hash_name in _SUPPORTED_HASHES
     }
+    credential_headers = (API_KEY_HEADER,)
 
     @property
     def api_base_url(self) -> str:
@@ -433,7 +437,9 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, collection_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_collection_url(parent_alias), data=collection_payload, headers=headers)
+        response = self._request(
+            "POST", self.create_collection_url(parent_alias), data=collection_payload, headers=headers
+        )
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -441,7 +447,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, dataset_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
+        response = self._request("POST", self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -471,7 +477,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         with open(file_path, "rb") as file:
             files = {"file": (filename, file)}
             add_files_url = self.add_files_to_dataset_url(dataset_id)
-            response = requests.post(add_files_url, files=files, headers=headers)
+            response = self._request("POST", add_files_url, files=files, headers=headers)
             # Dataverse's message is often just "Failed to add file to dataset.", so name the file.
             self._ensure_response_has_expected_status_code(
                 response, 200, action=f"add file '{filename}' to dataset {dataset_id}"
@@ -506,7 +512,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             # pass the token as a header only when using the API
             headers.update(self._get_request_headers(context))
         try:
-            with requests.Session() as session:
+            with checked_session(self.plugin.fetch_url_allowlist, self.credential_headers) as session:
                 with session.get(
                     download_file_content_url,
                     headers=headers,
@@ -618,7 +624,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         auth_required: bool = False,
     ) -> dict:
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(request_url, params=params, headers=headers)
+        response = self._request("GET", request_url, params=params, headers=headers)
         self._ensure_response_has_expected_status_code(response, 200)
         return response.json()
 
@@ -626,7 +632,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration], auth_required: bool = False
     ):
         token = self.plugin.get_authorization_token(context)
-        headers = {"X-Dataverse-Key": f"{token}"} if token else {}
+        headers = {API_KEY_HEADER: f"{token}"} if token else {}
         if auth_required and token is None:
             self._raise_auth_required()
         return headers

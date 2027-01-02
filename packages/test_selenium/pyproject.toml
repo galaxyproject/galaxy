@@ -17,6 +17,7 @@ authors = [
 ]
 dependencies = [
     "galaxy-data",
+    "galaxy-schema",
     "galaxy-tool-util",
     "galaxy-selenium",
     "galaxy-test-base",

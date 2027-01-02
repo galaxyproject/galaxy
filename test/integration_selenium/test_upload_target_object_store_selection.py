@@ -1,7 +1,6 @@
 from typing import TYPE_CHECKING
 
 from galaxy_test.driver.integration_util import ConfiguresObjectStores
-from galaxy_test.selenium.upload_activity_helpers import UsesUploadActivity
 from .framework import (
     managed_history,
     selenium_test,
@@ -16,7 +15,6 @@ if TYPE_CHECKING:
 class TestUploadTargetObjectStoreSelectionSeleniumIntegration(
     SeleniumIntegrationTestCase,
     ConfiguresObjectStores,
-    UsesUploadActivity,
 ):
     ensure_registered = True
     dataset_populator: "SeleniumSessionDatasetPopulator"

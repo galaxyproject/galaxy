@@ -457,7 +457,7 @@ def test_oidc_config_custom_auth_pipeline_and_extra(mock_oidc_config_file, mock_
     assert psa_authnz.config["SOCIAL_AUTH_PIPELINE"] == custom_auth_pipeline + tuple(custom_auth_pipeline_extra)
 
 
-def test_logout_uses_id_token_hint_and_post_logout_redirect_uri():
+def _logout_query_params(social_auth) -> dict[str, list[str]]:
     app_config = SimpleNamespace(
         oidc_auth_pipeline=None,
         oidc_auth_pipeline_extra=None,
@@ -479,9 +479,9 @@ def test_logout_uses_id_token_hint_and_post_logout_redirect_uri():
         request=SimpleNamespace(host="http://localhost"),
         session={},
         sa_session=MagicMock(),
-        user=SimpleNamespace(
-            social_auth=[SimpleNamespace(provider="keycloak", extra_data={"id_token": "header.payload.signature"})]
-        ),
+        galaxy_session=None,
+        get_cookie=lambda name: None,
+        user=SimpleNamespace(social_auth=social_auth),
     )
 
     with (
@@ -494,13 +494,25 @@ def test_logout_uses_id_token_hint_and_post_logout_redirect_uri():
         )
 
     parsed_url = parse.urlparse(logout_url)
-    query_params = parse.parse_qs(parsed_url.query)
     assert parsed_url.scheme == "https"
     assert parsed_url.netloc == "keycloak.example.com"
     assert parsed_url.path == "/logout"
-    assert query_params["id_token_hint"] == ["header.payload.signature"]
-    assert query_params["post_logout_redirect_uri"] == ["http://galaxy.example.com/root/login"]
-    assert "redirect_uri" not in query_params
+    return parse.parse_qs(parsed_url.query)
+
+
+def test_logout_uses_id_token_hint_and_post_logout_redirect_uri():
+    login = SimpleNamespace(provider="keycloak", extra_data={"id_token": "header.payload.signature"})
+    assert _logout_query_params([login]) == {
+        "id_token_hint": ["header.payload.signature"],
+        "post_logout_redirect_uri": ["http://galaxy.example.com/root/login"],
+    }
+
+
+def test_logout_identifies_client_when_user_has_no_id_token():
+    assert _logout_query_params([]) == {
+        "client_id": ["gxyclient"],
+        "post_logout_redirect_uri": ["http://galaxy.example.com/root/login"],
+    }
 
 
 def make_psa_authnz(mock_oidc_config_file, mock_oidc_backend_config_file):

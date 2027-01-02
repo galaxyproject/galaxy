@@ -340,6 +340,16 @@ describe("SampleSheetWizard pasted table with a header row", () => {
         });
     });
 
+    it("sends blank lines along, so reported row numbers match the pasted text", async () => {
+        const wrapper = mountWizard("sample_sheet:paired", { columnDefinitions: COLUMNS });
+        const [header, firstRow, ...otherRows] = PASTED_TSV.split("\n");
+        const pasted = [header, firstRow, "", "", ...otherRows].join("\n");
+        await pasteWithHeader(wrapper, pasted);
+
+        expect(parseRequests.map(({ content }) => atob(content))).toEqual([pasted]);
+        expect(wrapper.find(".go-next-btn").attributes("disabled")).toBeUndefined();
+    });
+
     it("explains a header whose columns are out of order and does not continue", async () => {
         const wrapper = mountWizard("sample_sheet:paired", { columnDefinitions: COLUMNS });
         await pasteWithHeader(wrapper, PASTED_TSV.replace("Condition\tReplicate", "Replicate\tCondition"));
@@ -349,5 +359,64 @@ describe("SampleSheetWizard pasted table with a header row", () => {
             'Column 4 of the header row is "Replicate", expected "Condition"',
         );
         expect(wrapper.find(".go-next-btn").attributes("disabled")).toBeDefined();
+    });
+});
+
+describe("SampleSheetWizard uploaded workbook", () => {
+    const WORKBOOK_CONTENT = btoa("URI\tElement identifier\nhttps://example.org/sample1.fastq\tsample1\n\tsample2\n");
+    const PARSE_ERROR =
+        'Row 3 has values but nothing in the "URI" column. Fill in that column or clear the other cells.';
+
+    function serveParseError() {
+        server.use(
+            http.post("/api/sample_sheet_workbook/parse", ({ response }) =>
+                response("4XX").json({ err_msg: PARSE_ERROR, err_code: 400008 }, { status: 400 }),
+            ),
+        );
+    }
+
+    async function uploadWorkbook(wrapper: VueWrapper) {
+        await wrapper.find("[data-import-source-from='workbook']").trigger("click");
+        await clickNext(wrapper);
+        wrapper.findComponent({ name: "UploadSampleSheet" }).vm.$emit("workbookContents", WORKBOOK_CONTENT);
+        await flushPromises();
+    }
+
+    it("shows why a workbook was rejected and stays on the upload step", async () => {
+        serveParseError();
+        const wrapper = mountWizard("sample_sheet");
+        await uploadWorkbook(wrapper);
+
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").text()).toContain(PARSE_ERROR);
+        expect(wrapper.findComponent({ name: "UploadSampleSheet" }).exists()).toBe(true);
+        expect(wrapper.findComponent({ name: "SampleSheetGrid" }).exists()).toBe(false);
+    });
+
+    it("drops the message of a rejected workbook when another source is picked", async () => {
+        serveParseError();
+        const wrapper = mountWizard("sample_sheet");
+        await uploadWorkbook(wrapper);
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").exists()).toBe(true);
+
+        await wrapper.find(".go-back-btn").trigger("click");
+        await wrapper.find("[data-import-source-from='pasted_table']").trigger("click");
+        await clickNext(wrapper);
+
+        expect(wrapper.find(".paste-data").exists()).toBe(true);
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").exists()).toBe(false);
+    });
+
+    it("fills the sheet from a workbook that parses", async () => {
+        const rows = [{ url: "https://example.org/sample1.fastq", list_identifiers: "sample1" }];
+        server.use(
+            http.post("/api/sample_sheet_workbook/parse", ({ response }) =>
+                response(200).json({ rows, extra_columns: [], parse_log: [] }),
+            ),
+        );
+        const wrapper = mountWizard("sample_sheet");
+        await uploadWorkbook(wrapper);
+
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").exists()).toBe(false);
+        expect((gridInitialElements(wrapper) as ParsedSampleSheetWorkbook).rows).toEqual(rows);
     });
 });

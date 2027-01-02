@@ -29,6 +29,7 @@ class JobPortsView:
             error_message = f"Job files action requires a valid '{key}'."
             raise ObjectAttributeMissingException(error_message)
 
+        self._app.config.check_job_keys_allowed()
         job_id = self._security.decode_id(encoded_job_id)
         job_key = self._security.encode_id(job_id, kind="jobs_files")
         if not util.safe_str_cmp(kwargs["job_key"], job_key):

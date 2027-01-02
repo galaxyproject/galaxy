@@ -7,10 +7,9 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestWorkflowLanding(SeleniumTestCase, RunsWorkflows, UsesUploadActivity):
+class TestWorkflowLanding(SeleniumTestCase, RunsWorkflows):
     ensure_registered = True
 
     @selenium_test

@@ -22,11 +22,11 @@ describe("TextSummary", () => {
         expect(sanitizeHtml).not.toHaveBeenCalled();
     });
 
-    it("renders the description through v-sanitize-html when isHtml is set", () => {
+    it("renders the description through the text profile of v-sanitize-html when isHtml is set", () => {
         vi.mocked(sanitizeHtml).mockClear();
         const paragraph = mountSummary({ description: DESCRIPTION, isHtml: true }).find(".html-paragraph");
 
-        expect(sanitizeHtml).toHaveBeenCalledWith(DESCRIPTION, "default");
+        expect(sanitizeHtml).toHaveBeenCalledWith(DESCRIPTION, "text");
         expect(paragraph.find("b").text()).toBe("paired");
     });
 });

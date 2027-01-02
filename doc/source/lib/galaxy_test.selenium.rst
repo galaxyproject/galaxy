@@ -608,11 +608,3 @@ galaxy\_test.selenium.test\_workflow\_sharing module
    :members:
    :show-inheritance:
    :undoc-members:
-
-galaxy\_test.selenium.upload\_activity\_helpers module
-------------------------------------------------------
-
-.. automodule:: galaxy_test.selenium.upload_activity_helpers
-   :members:
-   :show-inheritance:
-   :undoc-members:

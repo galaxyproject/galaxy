@@ -60,6 +60,7 @@ config-template = [
     "pydantic>=2.7.4",
 ]
 test = [
+    "cryptography",
     "pytest",
     "pytest-httpserver",
     "responses",

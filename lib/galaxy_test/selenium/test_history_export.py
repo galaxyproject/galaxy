@@ -3,10 +3,9 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestHistoryExport(SeleniumTestCase, UsesUploadActivity):
+class TestHistoryExport(SeleniumTestCase):
     """Test history export wizard (requires Celery + STS enabled, the default)."""
 
     ensure_registered = True

@@ -347,6 +347,8 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             # The user clicked the Save button on the 'Edit Attributes' form
             data.name = payload.get("name")
             data.info = payload.get("info")
+            if payload.get("visible") is not None:
+                self.hda_deserializer.deserialize(data, {"visible": payload["visible"]}, flush=False, trans=trans)
             if data.ok_to_edit_metadata():
                 # The following for loop will save all metadata_spec items
                 for name, spec in data.datatype.metadata_spec.items():
@@ -360,9 +362,9 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 # if setting metadata previously failed and all required elements have now been set, clear the failed state.
                 if data.state == Dataset.states.FAILED_METADATA and not data.missing_meta():
                     data.set_metadata_success_state()
-                message = f"Attributes updated. {message}" if message else "Attributes updated."
+                message = f"Dataset updated. {message}" if message else "Dataset updated."
             else:
-                message = "Attributes updated, but metadata could not be changed because this dataset is currently being used as input or output. You must cancel or wait for these jobs to complete before changing metadata."
+                message = "Dataset updated, but metadata could not be changed because this dataset is currently being used as input or output. You must cancel or wait for these jobs to complete before changing metadata."
                 status = "warning"
             trans.sa_session.commit()
         elif operation == "datatype":

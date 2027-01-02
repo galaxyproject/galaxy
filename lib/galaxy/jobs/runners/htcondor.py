@@ -75,8 +75,8 @@ _HOLD_CODE_PERIODIC = 16
 _SIGKILL = 9
 
 # The job handler's stop queue moves DELETING/STOPPING jobs to DELETED/STOPPED
-# and calls stop_job() before committing, so the monitor thread can observe the
-# condor_rm (or a completion or hold) while the job is still DELETING/STOPPING.
+# before it calls stop_job(). Until it gets to a job, the monitor thread can
+# observe a completion, hold or removal while the job is still DELETING/STOPPING.
 _USER_DELETED_STATES = (model.Job.states.DELETED, model.Job.states.DELETING)
 _USER_CANCELLED_STATES = (
     *_USER_DELETED_STATES,

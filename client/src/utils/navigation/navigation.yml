@@ -268,7 +268,7 @@ toast:
 dataset_view:
   selectors:
     _: .dataset-view
-    edit_tab: ".nav-item[title='Edit dataset attributes and metadata'] > a.nav-link"
+    edit_tab: ".dataset-edit-tab > a.nav-link"
     details_tab: ".nav-item[title='View detailed information about this dataset'] > a.nav-link"
     visualize_tab: ".nav-item[title='Explore available visualizations for this dataset'] > a.nav-link"
 
@@ -467,6 +467,9 @@ history_panel:
     other_sources_over_quota:
       selector: 'other sources over quota message'
       type: data-description
+    archived_message:
+      selector: 'history archived message'
+      type: data-description
 
     annotation_icon: '.actions .history-annotate-btn'
     annotation_area: '.details .history-annotation'
@@ -487,6 +490,7 @@ history_panel:
       selector: '.history-options-button-menu > a:contains("${option_label}")'
     options_show_export_history_to_file: 'a[data-description="export to file"]'
     options_extract_workflow: '[data-description="extract workflow"]'
+    options_archive_history: '[data-description="archive history"]'
     page_button: '[data-description="history page button"]'
 
     collection_menu_button: '.collection-menu'
@@ -540,11 +544,11 @@ storage_dashboard:
 
 edit_dataset_attributes:
   selectors:
-    _: '[aria-labelledby="dataset-attributes-heading"]'
-    name_input: '[aria-labelledby="dataset-attributes-heading"] input#name'
-    info_input: '[aria-labelledby="dataset-attributes-heading"] textarea#info'
-    annotation_input: '[aria-labelledby="dataset-attributes-heading"] textarea#annotation'
-    attribute_field: '[aria-labelledby="dataset-attributes-heading"] .ui-form-field[data-name]'
+    _: '.dataset-attributes'
+    name_input: '.dataset-attributes input#name'
+    info_input: '.dataset-attributes textarea#info'
+    annotation_input: '.dataset-attributes textarea#annotation'
+    attribute_field: '.dataset-attributes .ui-form-field[data-name]'
     datatypes_tab: '.dataset-edit-datatype-tab'
     permissions_tab: '.dataset-edit-permissions-tab'
     # permission: DATASET_MANAGE_PERMISSIONS or DATASET_ACCESS
@@ -559,6 +563,7 @@ edit_dataset_attributes:
     conversion_dropdown: '#target_type-container .multiselect'
     conversion_option: '#target_type-container .multiselect__option [data-option-value="${datatype}"]'
     convert_button: '#dataset-attributes-convert'
+    visible_switch: '.dataset-attributes #form-element-visible input'
     alert: '.dataset-attributes-alert'
 
   dbkey_dropdown_results:
@@ -572,6 +577,9 @@ edit_collection_attributes:
   selectors:
     alert_info: 'div.alert-info'
     attributes_tab: '.collection-edit-attributes-nav'
+    visible_switch: '#form-element-visible input'
+    save_button: '#dataset-attributes-default-save'
+    alert_success: 'div.alert-success'
     database_genome_tab: '.collection-edit-change-genome-nav'
     datatypes_tab: '.collection-edit-change-datatype-nav'
     convert_tab: '.collection-edit-convert-datatype-nav'
@@ -766,6 +774,8 @@ histories:
     bulk_open_multiview_button: 'button[id="history-list-footer-bulk-open-multiview-button"]'
     sort_button: '[data-title="Sort by ${field} ${direction}"]'
     list_loading: '#history-list-overlay .g-overlay'
+    archived_tab: '#histories-archived-tab'
+    archived_tab_active: '#histories-archived-tab .nav-link.active'
   history_card:
     selectors:
       _: '.history-card-list #g-card-history-${history_id}'
@@ -773,6 +783,13 @@ histories:
       select: '${_} input[id^="g-card-select-history-"]'
       tags_toggle: '${_} .stateless-tags .toggle-button'
       tag: '${_} .stateless-tags .tag[data-option="${tag}"]'
+      unarchive: '${_} [id^="g-card-action-restore-history-"]'
+      set_as_current: '${_} [id^="g-card-action-switch-history-"]'
+      current: '${_} [id^="g-card-action-current-history-"]'
+  archive:
+    selectors:
+      archive_button: '.history-archive-wizard .archive-history-btn'
+      archived_alert: '#history-archived-alert'
   multiview:
     selectors:
       activity: '#activity-multiview'
@@ -1086,6 +1103,9 @@ tool_form:
     parameter_data_input_single: 'div.ui-form-element[id="form-element-${parameter}"] button[title="Single dataset"]'
     parameter_data_input_collection: 'div.ui-form-element[id="form-element-${parameter}"] button[title="Dataset collection"]'
     parameter_data_input_collection_pressed: 'div.ui-form-element[id="form-element-${parameter}"] button.g-pressed[title="Dataset collection"]'
+    parameter_data_input_multiple: 'div.ui-form-element[id="form-element-${parameter}"] button[title="Multiple datasets"]'
+    parameter_data_drop_target: 'div.ui-form-element[id="form-element-${parameter}"] .form-data'
+    parameter_data_selected_tag: 'div.ui-form-element[id="form-element-${parameter}"] .multiselect__tag'
     parameter_data_label: 'div.ui-form-element[id="form-element-${parameter}"] [data-description="form data label"]'
     parameter_data_select: 'div.ui-form-element[id="form-element-${parameter}"] .multiselect'
     parameter_data_select_value: 'div.ui-form-element[id="form-element-${parameter}"] .multiselect__single'
@@ -1160,6 +1180,7 @@ workflows:
     curated_tab: '#curated a'
     shared_with_me_tab: '#shared-with-me'
     published_tab: '#published a'
+    published_tab_active: '#published a.active'
     new_button: '#workflow-create'
     import_button: '#workflow-import'
     save_button: '#workflow-save-button'
@@ -1188,6 +1209,7 @@ workflows:
     external_link: '[id^="g-card-indicator-workflow-source-url-"]'
     trs_icon: '[id^="g-card-indicator-workflow-source-trs-"]'
     dropdown: '[id="g-card-extra-actions-${id}"]'
+    published_owner_badge: '#g-card-badge-owner-published-${id}'
     share_button: '[id^="g-card-action-workflow-share-"]'
     download_button: '[id^="g-card-action-workflow-download-"]'
     run_button: '[id^="g-card-action-workflow-run-"]'
@@ -1384,6 +1406,8 @@ workflow_editor:
       connector_destroy_callout: "${_} [input-name='${name}'] + .delete-terminal-button"
       workflow_output_toggle: "${_} [data-output-name='${name}'] .callout-terminal "
       workflow_output_toggle_active: "${_} [data-output-name='${name}'] .mark-terminal-active"
+      output_visible_toggle: "${_} [data-output-name='${name}'] .mark-terminal-visible"
+      output_hidden_toggle: "${_} [data-output-name='${name}'] .mark-terminal-hidden"
   changes:
     selectors:
       action_insert_data_input: ".action[data-type='step-insert'][data-step-type='data_input']"
@@ -1474,6 +1498,7 @@ workflow_editor:
         //a/span[text()='${workflow_title}']/following-sibling::span[@title='Insert individual steps.']
     connect_icon: 'div.ui-form-element[id="form-element-${name}"] [data-connected]'
     collapse_icon: 'div.ui-form-element[id="form-element-${name}"] [data-collapsible]'
+    parameter_field: 'div.ui-form-element[id="form-element-${name}"] .ui-form-field'
     edit_subworkflow: 'button[title="Edit this Subworkflow. You will need to upgrade this Workflow Step afterwards."]'
     upgrade_subworkflow: 'button[title="Upgrade this Workflow Step to latest Subworkflow version."]'
     latest_change: '.undo-redo-stack .action.past'
@@ -1557,6 +1582,8 @@ workflow_editor:
     connector_for: "[id='connection-${sink_id}-${source_id}']"
     connector_invalid_for: "[id='connection-${sink_id}-${source_id}'] .connection.invalid"
     save_button: '#workflow-save-button'
+    save_button_idle: '#workflow-save-button:not([data-loading])'
+    error_modal_open: '[data-description="workflow editor error modal"][open]'
     state_upgrade_modal: '[data-description="workflow state upgrade modal"]'
     state_upgrade_modal_close: '[data-description="workflow state upgrade modal"] .g-modal-close-button'
     state_upgrade_modal_ok: '[data-description="workflow state upgrade modal ok"]'
@@ -1604,12 +1631,13 @@ workflow_extract:
     output_label_for_job: '[data-job-id="${job_id}"] [data-output-label]'
     all_active_output_stars: '[data-description="workflow-extraction-form"] [data-output-star].active'
     output_rename_input: '#output-name-input'
-    output_rename_confirm: '#rename-modal-output .g-modal-confirm-buttons button:last-of-type'
     output_rename_cancel: '#rename-modal-output .g-modal-confirm-buttons button:first-of-type'
     step_label_add_for_job: '[data-job-id="${job_id}"] .g-card-rename'
     step_label_clear_for_job: '[data-job-id="${job_id}"] .g-card-clear-title'
     step_rename_input: '#step-name-input'
     step_rename_confirm: '#rename-modal-step .g-modal-confirm-buttons button:last-of-type'
+    input_card_by_hid: '[data-input-hid="${hid}"]'
+    input_rename_for_hid: '[data-input-hid="${hid}"] .g-card-rename'
 
 invocations:
   selectors:
@@ -1713,6 +1741,18 @@ invocations:
     wizard_next_button: '.wizard-actions .go-next-btn'
     wizard_export_button: '.wizard-actions .go-next-btn.btn-primary'
     export_download_link: '.download-link'
+
+  report:
+    selectors:
+      _: '[data-description="invocation report"]'
+      component: '${_} .markdown-component'
+      table: '${_} table'
+      workflow: '${_} .workflow-display'
+    # A row of the report's input or output table (${table} is "input" or "output") and the dataset or collection in it.
+    row:
+      selectors:
+        _: '[data-description="invocation report"] [data-description="${table} table"] [data-label="${label}"]'
+        item: '${_} #${history_content_type}-${id}'
 
 tour:
   popover:
@@ -2072,6 +2112,7 @@ another_galaxy_picker:
 upload_activity:
   selectors:
     activity: '#activity-upload'
+    panel: '.activity-panel[data-description="upload panel"]'
     method_card: '[data-method-id="${method_id}"]'
     galaxy_picker_server: '[data-description="galaxy picker server"]'
     galaxy_picker_url: '[data-description="galaxy picker url"]'
@@ -2095,6 +2136,8 @@ upload_activity:
     composite_type_option_by_id_visible: '#composite-type-selector .single-item-selector.multiselect--active [data-test-id="single-item-selector-option"][data-id="${id}"]'
     composite_type_options_visible: '#composite-type-selector .single-item-selector.multiselect--active [data-test-id="single-item-selector-option"]'
     composite_first_slot: '.composite-file-upload .composite-slot-row:nth-of-type(1)'
+    # the current method's name in the upload view's heading: plain text, with no tooltip or hover style
+    method_heading: '.upload-method-view .breadcrumb-heading-header-inactive'
     start_button: '[data-test-id="start-upload"]'
     start_button_enabled: '[data-test-id="start-upload"]:not([aria-disabled])'
     cancel_button:
@@ -2102,13 +2145,18 @@ upload_activity:
       selector: '//button[normalize-space() = "Cancel"]'
     row_name_input: '[data-test-id="upload-row-${row}-name"]'
     table_sortable_header: 'th.g-table-sortable[id^="g-table-field-${field}-"]'
-    row_extension_select: '[data-test-id="upload-row-${row}-extension"] .single-item-selector'
-    row_dbkey_select: '[data-test-id="upload-row-${row}-dbkey"] .single-item-selector'
+    # only once enabled: a row's selects are disabled until the upload configuration (datatypes, genomes) has loaded
+    row_extension_select: '[data-test-id="upload-row-${row}-extension"] .single-item-selector:not(.multiselect--disabled)'
+    row_dbkey_select: '[data-test-id="upload-row-${row}-dbkey"] .single-item-selector:not(.multiselect--disabled)'
+    # ${option} is one of space-to-tab, to-posix-lines, deferred, auto-decompress
+    row_option_checkbox: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"]'
+    row_option_label: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"] + .g-checkbox-label'
+    # the staged table header's checkbox, which sets ${option} on every row
+    header_option_checkbox: '[data-test-id="${option}-toggle-all"]'
+    header_option_label: '[data-test-id="${option}-toggle-all"] + .g-checkbox-label'
     paste_content_row_toggle_button: '[data-test-id="paste-content-toggle-${row}"]'
     paste_content_row_textarea: '[data-test-id="paste-content-textarea-${row}"]'
     row_remove_button: '[data-test-id="upload-row-${row}-remove"]'
-    paste_links_row_deferred_checkbox: '.url-table tbody tr:nth-child(${row}) [data-test-id="deferred-toggle"]'
-    paste_links_row_deferred_label: '.url-table tbody tr:nth-child(${row}) [data-test-id="deferred-toggle"] + .g-checkbox-label'
     # Target-history selectors (TargetHistorySelector inside UploadMethodView)
     target_history_banner: '.target-history-banner'
     target_history_change_link: '.target-history-banner .change-history-link'
@@ -2154,6 +2202,7 @@ upload_activity:
       selector: '//span[contains(@data-test-id, "data-library-browser-item-label") and normalize-space()="${label}"]/ancestor::*[contains(@class, "media") or contains(@class, "row") or contains(@role, "row")]//input[@type="checkbox"]'
     data_library_add_selected: '[data-test-id="data-library-add-selected"]'
     data_library_add_selected_enabled: '[data-test-id="data-library-add-selected"]:not([aria-disabled])'
+    progress_error: '[data-test-id="upload-file-error"]'
 
 upload_method_inline:
   selectors:

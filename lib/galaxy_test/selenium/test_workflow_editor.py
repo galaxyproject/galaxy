@@ -43,6 +43,19 @@ from .framework import (
     UsesWorkflowAssertions,
 )
 
+WORKFLOW_CAT_AND_CONSTRUCTS = """
+class: GalaxyWorkflow
+inputs:
+  input1: data
+steps:
+  cat:
+    tool_id: cat1
+    in:
+      input1: input1
+  constructs:
+    tool_id: simple_constructs
+"""
+
 CHIPSEQ_COLUMNS = [
     ColumnDefinition(
         "Condition",
@@ -626,6 +639,33 @@ steps:
         assert json.loads(step["tool_state"])["parameter"] == "3"
 
     @selenium_test
+    def test_hide_output(self):
+        self.open_in_workflow_editor(WORKFLOW_CAT_AND_CONSTRUCTS)
+        self.workflow_editor_set_output_hidden("cat", "out_file1")
+        self.screenshot("workflow_editor_output_hidden")
+        self.assert_workflow_has_changes_and_save()
+        assert "HideDatasetActionout_file1" in self._saved_steps_by_label()["cat"]["post_job_actions"]
+
+        self.workflow_editor_set_output_hidden("cat", "out_file1", hidden=False)
+        self.assert_workflow_has_changes_and_save()
+        assert "HideDatasetActionout_file1" not in self._saved_steps_by_label()["cat"]["post_job_actions"]
+
+    @selenium_test
+    def test_set_parameter_at_runtime(self):
+        self.open_in_workflow_editor(WORKFLOW_CAT_AND_CONSTRUCTS)
+        # With the layout saved nothing is left to save, so Save is enabled again
+        # only once the editor has rebuilt the step with the runtime value.
+        self.assert_workflow_has_changes_and_save()
+        self.workflow_editor_set_runtime_value("inttest", node="constructs")
+        # Centre the collapsed parameter in the step form for the screenshot.
+        self.scroll_into_view(self.components.workflow_editor.collapse_icon(name="inttest").wait_for_visible())
+        self.clear_tooltips()
+        self.screenshot("workflow_editor_parameter_set_at_runtime")
+        self.assert_workflow_has_changes_and_save()
+        tool_state = json.loads(self._saved_steps_by_label()["constructs"]["tool_state"])
+        assert tool_state["inttest"] == {"__class__": "RuntimeValue"}, tool_state
+
+    @selenium_test
     def test_non_data_connections(self):
         self.open_in_workflow_editor("""
 class: GalaxyWorkflow
@@ -679,7 +719,7 @@ steps:
 
     @selenium_test
     def test_multiple_integer_parameter_connections(self):
-        name = self.open_in_workflow_editor("""
+        self.open_in_workflow_editor("""
 class: GalaxyWorkflow
 inputs:
   input: data
@@ -715,10 +755,7 @@ steps:
         self.screenshot("workflow_editor_multiple_integer_parameter_multiple_column_connection")
         self.assert_workflow_has_changes_and_save()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         assert json.loads(steps["columns"]["tool_state"])["multiple"] is True
         assert steps["multiple_columns"]["input_connections"]["col"]["id"] == steps["columns"]["id"]
         assert "inttest" not in steps["single_integer"]["input_connections"]
@@ -751,10 +788,7 @@ steps: {}
         self.screenshot("workflow_editor_multiple_integer_parameter_list_default")
         self.save_after_node_form_changes()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         tool_state = json.loads(steps["columns"]["tool_state"])
         assert tool_state["multiple"] is True
         assert tool_state["default"] == [1, 2]
@@ -806,10 +840,7 @@ steps: {{}}
         self.screenshot(f"workflow_editor_multiple_{parameter_type}_parameter_range_list_default")
         self.save_after_node_form_changes()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         tool_state = json.loads(steps[label]["tool_state"])
         assert tool_state["multiple"] is True
         assert tool_state["default"] == defaults
@@ -885,10 +916,7 @@ steps:
         self.screenshot("workflow_editor_multiple_text_parameter_multi_select_connection")
         self.assert_workflow_has_changes_and_save()
 
-        workflow_id = self.workflow_populator.index_ids(search=name)[0]
-        steps = {
-            step["label"]: step for step in self.workflow_populator.download_workflow(workflow_id)["steps"].values()
-        }
+        steps = self._saved_steps_by_label()
         tool_state = json.loads(steps["options"]["tool_state"])
         assert tool_state["multiple"] is True
         assert tool_state["default"] == ["--ex1,ex2", "--ex3"]
@@ -1108,6 +1136,10 @@ steps:
             "nested": {},
             "cat's downstream": {"input1": ("nested", "it's a \\ output")},
         }
+
+    def _saved_steps_by_label(self) -> dict[str, dict[str, Any]]:
+        """Map each saved step's label to the step."""
+        return {step["label"]: step for step in self._download_current_workflow()["steps"].values()}
 
     def _saved_step_connections_by_label(self) -> dict[str, dict[str, tuple[str, str]]]:
         """Map each saved step's label to its input connections."""
@@ -1556,16 +1588,16 @@ steps:
         self.workflow_editor_open_with_name(name)
         editor = self.components.workflow_editor
         editor.tool_bar.auto_layout.wait_for_and_click()
-        self._wait_for_unsaved_changes()
-        self.assert_workflow_has_changes_and_save()
+        self.workflow_editor_wait_for_changes(wait_type=self.wait_types.JOB_COMPLETION)
+        self.workflow_editor_click_save()
         editor.node._(label="nested_workflow").wait_for_and_click()
         editor.upgrade_subworkflow.wait_for_and_click()
         self._wait_on(lambda: saved_num_lines() == "2", "the upgraded sub-workflow to be saved")
 
         editor.tool_bar.changes.wait_for_and_click()
         editor.latest_change.wait_for_and_click()
-        self._wait_for_unsaved_changes()
-        self.assert_workflow_has_changes_and_save()
+        self.workflow_editor_wait_for_changes(wait_type=self.wait_types.JOB_COMPLETION)
+        self.workflow_editor_click_save()
         self._wait_on(lambda: saved_num_lines() == "1", "the undone sub-workflow upgrade to be saved")
 
     @selenium_test
@@ -1677,16 +1709,11 @@ steps:
         workflow = self._download_current_workflow()
         assert len(workflow["steps"]) == 3
 
-    def _wait_for_unsaved_changes(self):
-        save_button = self.components.workflow_editor.save_button
-        self._wait_on(lambda: not save_button.has_class("g-disabled"), "the editor to report unsaved changes")
-
     def _current_collection_type(self):
         workflow = self._download_current_workflow()
         return json.loads(workflow["steps"]["0"]["tool_state"])["collection_type"]
 
     def _download_current_workflow(self):
-        self.sleep_for(self.wait_types.DATABASE_OPERATION)
         workflow_id = self.current_url.split("id=")[1]
         workflow = self.workflow_populator.download_workflow(workflow_id)
         return workflow

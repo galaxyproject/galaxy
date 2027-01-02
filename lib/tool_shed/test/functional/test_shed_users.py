@@ -143,20 +143,18 @@ class TestShedUsersApi(ShedApiTestCase):
         api_asserts.assert_status_code_is(second_response, 400)
         self._verify_username_password(email, "mynewcoolpassword456")
 
-    def test_password_reset_rejects_superseded_token(self):
-        email = "testpasswordresetsuperseded@bx.psu.edu"
+    def test_password_reset_requested_again_sends_the_live_token(self):
+        email = "testpasswordresetrepeated@bx.psu.edu"
         password = "mycoolpassword123"
         ensure_user_with_email(self.admin_api_interactor, email, password)
         self._request_password_reset(email)
         first_token = reset_password_token(email)
         os.remove(mock_mailbox_path())
         self._request_password_reset(email)
-        second_token = reset_password_token(email)
-        assert first_token != second_token
+        # a request by someone else leaves the link that was already sent working
+        assert reset_password_token(email) == first_token
 
-        api_asserts.assert_status_code_is(self._redeem_reset_token(first_token, "mynewcoolpassword456"), 400)
-        self._verify_username_password(email, password)
-        api_asserts.assert_status_code_is(self._redeem_reset_token(second_token, "mynewcoolpassword456"), 204)
+        api_asserts.assert_status_code_is(self._redeem_reset_token(first_token, "mynewcoolpassword456"), 204)
         self._verify_username_password(email, "mynewcoolpassword456")
 
     def test_password_reset_does_not_disclose_unknown_email(self):

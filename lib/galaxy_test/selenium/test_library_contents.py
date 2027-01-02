@@ -12,10 +12,9 @@ from .framework import (
     SeleniumTestCase,
     UsesLibraryAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestLibraryContents(SeleniumTestCase, UsesLibraryAssertions, UsesUploadActivity):
+class TestLibraryContents(SeleniumTestCase, UsesLibraryAssertions):
     run_as_admin = True
 
     @selenium_test

@@ -1327,9 +1327,8 @@ from .framework import (
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from galaxy_test.selenium.upload_activity_helpers import UsesUploadActivity
 
-class TestMyFeature(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivity):
+class TestMyFeature(SeleniumTestCase, UsesHistoryItemAssertions):
     ensure_registered = True  # Auto-login before each test
 
     @selenium_test
@@ -1414,8 +1413,8 @@ The test framework provides specialized methods for common Galaxy operations:
 
 **File Uploads:**
 
-Uploads use the ``upload_context()`` fluent API from the ``UsesUploadActivity`` mixin.
-Add ``UsesUploadActivity`` to your test class inheritance to enable it.
+Uploads use the ``upload_context()`` fluent API from ``UsesUploadActivity``, which every
+``GalaxySeleniumContext`` (and so every ``SeleniumTestCase``) already includes.
 
 ```python
 # Single local file upload
@@ -1488,7 +1487,7 @@ self.wait_for_history()                            # Wait for all jobs
 **Workflow Execution (via ``RunsWorkflows`` mixin):**
 
 ```python
-class TestWorkflows(SeleniumTestCase, RunsWorkflows, UsesUploadActivity):
+class TestWorkflows(SeleniumTestCase, RunsWorkflows):
     @managed_history
     def test_workflow(self):
         self.upload_context("local-file").stage_local_file(self.get_filename("input.fasta")).start()
@@ -1778,9 +1777,12 @@ the test. Two tools cover that gap:
 
 - ``skip_if_site_down(url, unavailable_pattern=...)`` also skips the test if it
   raises an exception whose message or HTTP response body matches the regular
-  expression. ``skip_if_workflowhub_down`` uses this to recognize the errors
-  Galaxy's TRS proxy reports when WorkflowHub, or Cloudflare in front of it,
-  is down or blocking CI runners.
+  expression. ``skip_if_dockstore_down`` and ``skip_if_workflowhub_down`` use
+  this to recognize the errors Galaxy's TRS proxy reports when the server, or a
+  CDN in front of it, is down or blocking CI runners. In a browser test such an
+  error is only shown on the page, so the test has to put it into the exception,
+  as ``with_page_errors`` in ``test/integration_selenium/test_trs_import.py``
+  does.
 - ``skip_on_network_error`` skips the test if it raises a ``requests``
   ``ConnectionError`` or ``Timeout``, without probing anything up front.
 

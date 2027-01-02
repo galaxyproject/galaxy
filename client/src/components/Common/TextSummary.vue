@@ -17,7 +17,7 @@ interface Props {
     component?: string;
     /** If `true`, shows the full text */
     showExpandText?: boolean;
-    /** If `true`, renders the description as HTML (through v-sanitize-html) instead of plain text */
+    /** If `true`, renders the description as HTML (through the `text` profile of v-sanitize-html) instead of plain text */
     isHtml?: boolean;
 }
 
@@ -46,7 +46,7 @@ const textTooLong = computed(() => {
         <component :is="props.component" ref="refOneLineSummary">
             <div
                 v-if="props.isHtml"
-                v-sanitize-html="props.description"
+                v-sanitize-html:text="props.description"
                 class="html-paragraph d-inline-block overflow-hidden w-100" />
             <div v-else class="html-paragraph d-inline-block overflow-hidden w-100">{{ props.description }}</div>
         </component>

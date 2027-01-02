@@ -25,6 +25,10 @@ from galaxy.files.sources import BaseFilesSource
 from galaxy.tools import data_fetch
 from galaxy.tools.data_fetch import main
 from galaxy.util import galaxy_directory
+from galaxy.util.unittest_utils.local_hosts import (
+    FakeDns,
+    PUBLIC_ADDRESS,
+)
 from galaxy.util.unittest_utils.test_http_server import (
     QuietDirectoryRequestHandler,
     serve_directory,
@@ -164,6 +168,7 @@ def test_uri_get_records_applied_transform(test_http_server, body, expected_tran
         assert hda_result["sources"][0]["transform"] == expected_transform
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_named_from_drs_metadata(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="sample.bed")
@@ -172,6 +177,7 @@ def test_drs_uri_named_from_drs_metadata(test_http_server):
     assert hda_result["name"] == "sample.bed"
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_named_from_drs_metadata_via_access_id(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="sample.bed", access_id="https")
@@ -180,6 +186,7 @@ def test_drs_uri_named_from_drs_metadata_via_access_id(test_http_server):
     assert hda_result["name"] == "sample.bed"
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_explicit_name_wins(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="sample.bed")
@@ -188,6 +195,7 @@ def test_drs_uri_explicit_name_wins(test_http_server):
     assert hda_result["name"] == "user supplied name"
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_without_name_falls_back_to_uri_basename(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server))
@@ -212,6 +220,7 @@ def test_drs_uri_without_name_falls_back_to_uri_basename(test_http_server):
         ({"value": "sample.bed"}, DRS_OBJECT_ID),
     ],
 )
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_name_is_sanitized(test_http_server, drs_name, expected_name):
     _mock_drs_object(_bed_content_url(test_http_server), name=drs_name)
@@ -220,12 +229,19 @@ def test_drs_uri_name_is_sanitized(test_http_server, drs_name, expected_name):
     assert hda_result["name"] == expected_name
 
 
+@pytest.mark.usefixtures("drs_server_address")
 @responses.activate
 def test_drs_uri_overlong_name_is_truncated(test_http_server):
     _mock_drs_object(_bed_content_url(test_http_server), name="a" * 300)
     hda_result = _fetch_drs_element()
     assert hda_result["state"] == "ok"
     assert hda_result["name"] == "a" * 255
+
+
+@pytest.fixture
+def drs_server_address(fake_dns: FakeDns) -> None:
+    """Resolve the host of the DRS server: its address is checked before the mocked request is sent."""
+    fake_dns.set("drs.example.org", [PUBLIC_ADDRESS])
 
 
 def _bed_content_url(test_http_server) -> str:

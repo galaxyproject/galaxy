@@ -4,6 +4,7 @@ from typing import Any
 from fsspec import AbstractFileSystem
 
 from galaxy.exceptions import MessageException
+from galaxy.files.checked_http import check_server_address
 from galaxy.files.models import (
     AnyRemoteEntry,
     FilesSourceRuntimeContext,
@@ -21,8 +22,10 @@ from galaxy.util.config_templates import TemplateExpansion
 
 try:
     from iiif_fsspec import IIIFFileSystem
+    from iiif_fsspec.path import parse_path
 except ImportError:
     IIIFFileSystem = None
+    parse_path = None
 
 
 class IIIFFileSourceTemplateConfiguration(FsspecBaseFileSourceTemplateConfiguration):
@@ -53,8 +56,25 @@ class IIIFFilesSource(FsspecFilesSource[IIIFFileSourceTemplateConfiguration, III
 
     def _to_filesystem_path(self, path: str, config: IIIFFileSourceConfiguration) -> str:
         if path in ("", "/"):
-            return self._normalize_manifest_url(config.manifest_url)
-        return path.lstrip("/")
+            filesystem_path = self._normalize_manifest_url(config.manifest_url)
+        else:
+            filesystem_path = path.lstrip("/")
+        self._check_resource_address(filesystem_path)
+        return filesystem_path
+
+    def _check_resource_address(self, filesystem_path: str) -> None:
+        """Refuse a path whose manifest or collection is on a host the allowlist does not permit.
+
+        A path below the root carries the URL of its manifest or collection, so whoever names the path
+        chooses the server. The filesystem requests the URL that ``parse_path`` returns. Its own HTTP
+        client resolves the host again when it connects, and the image and member URLs that a manifest
+        names, and the redirects of all requests, are not checked.
+        """
+        if parse_path is None:
+            raise self.required_package_exception
+        resource_url = parse_path(filesystem_path)[0]
+        if resource_url:
+            check_server_address(resource_url, self._file_sources_config.fetch_url_allowlist)
 
     def _info_to_entry(self, info: dict, config: IIIFFileSourceConfiguration) -> AnyRemoteEntry:
         filesystem_path = info["name"]

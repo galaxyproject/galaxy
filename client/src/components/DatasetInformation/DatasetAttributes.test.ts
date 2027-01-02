@@ -3,9 +3,12 @@ import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { HDADetailed } from "@/api";
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
+import { refreshHistoryItem } from "@/components/History/model/refreshItem";
+import { useDatasetStore } from "@/stores/datasetStore";
 
 import DatasetAttributes from "./DatasetAttributes.vue";
 
@@ -14,9 +17,12 @@ const DATASET_ID = "dataset_id";
 const localVue = getLocalVue();
 const { server, http } = useServerMock();
 
+vi.mock("@/components/History/model/refreshItem", () => ({ refreshHistoryItem: vi.fn() }));
+
 async function mountDatasetAttributes(conversion_disable = false) {
     const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
     setActivePinia(pinia);
+    useDatasetStore().storedDatasets[DATASET_ID] = { id: DATASET_ID, visible: true, peek: "" } as HDADetailed;
 
     server.use(
         http.untyped.put("/dataset/set_edit", () => {
@@ -73,6 +79,10 @@ async function buildWrapperWithError(error: string) {
 }
 
 describe("DatasetAttributes", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
     it("check rendering", async () => {
         const wrapper = await mountDatasetAttributes();
 
@@ -120,6 +130,36 @@ describe("DatasetAttributes", () => {
         await flushPromises();
 
         expect(wrapper.find(".dataset-attributes-alert").text()).toBe("This dataset is encrypted.");
+    });
+
+    it("saves the visibility with the other fields, and not with other operations", async () => {
+        const wrapper = await mountDatasetAttributes();
+        const payloads: Record<string, unknown>[] = [];
+        server.use(
+            http.untyped.put("/dataset/set_edit", async ({ request }) => {
+                payloads.push((await request.json()) as Record<string, unknown>);
+                return HttpResponse.json({ message: "success", status: "success" });
+            }),
+        );
+
+        await wrapper.find("#form-element-visible input").setValue(false);
+        expect(payloads).toEqual([]);
+
+        await wrapper.find("#dataset-attributes-default-save").trigger("click");
+        await flushPromises();
+        await wrapper.find("#dataset-attributes-autodetect-metadata").trigger("click");
+        await flushPromises();
+
+        await wrapper.find("#dataset-attributes-default-save").trigger("click");
+        await flushPromises();
+
+        expect(payloads[0]).toMatchObject({ operation: "attributes", visible: false });
+        expect(refreshHistoryItem).toHaveBeenNthCalledWith(1, expect.anything(), { visible: false });
+        expect(payloads[1]).toMatchObject({ operation: "autodetect" });
+        expect(payloads[1]).not.toHaveProperty("visible");
+        // Once saved, the choice is not sent again: the item may have been unhidden elsewhere since
+        expect(payloads[2]).toMatchObject({ operation: "attributes" });
+        expect(payloads[2]).not.toHaveProperty("visible");
     });
 
     it("check rendering without conversion option", async () => {

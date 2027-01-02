@@ -63,7 +63,9 @@ const isLoading = computed(() => {
 
 const isPurged = computed(() => Boolean(dataset.value?.purged));
 const editTabTitle = computed(() =>
-    isPurged.value ? "This dataset has been purged and cannot be edited" : "Edit dataset attributes and metadata",
+    isPurged.value
+        ? "This dataset has been purged and cannot be edited"
+        : "Edit name, metadata, datatype and permissions",
 );
 
 // Match datatype variant

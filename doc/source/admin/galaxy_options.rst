@@ -1897,8 +1897,11 @@
     mailing list if they request it, password resets, reporting
     dataset errors, and sending activation emails. To do this, it
     needs to send mail through an SMTP server, which you may define
-    here (host:port). Galaxy will automatically try STARTTLS but will
-    continue upon failure.
+    here (host:port). Galaxy will automatically try STARTTLS. If the
+    server does not offer it, mail is sent unencrypted, unless
+    smtp_username and smtp_password are set: these are never sent over
+    an unencrypted connection to another machine, so sending mail
+    fails.
 :Default: ``None``
 :Type: str
 
@@ -1909,8 +1912,8 @@
 
 :Description:
     If your SMTP server requires a username and password, you can
-    provide them here (password in cleartext here, but if your server
-    supports STARTTLS it will be sent over the network encrypted).
+    provide them here (password in cleartext here, but it is only sent
+    over the network encrypted, using STARTTLS or smtp_ssl).
 :Default: ``None``
 :Type: str
 
@@ -1921,8 +1924,8 @@
 
 :Description:
     If your SMTP server requires a username and password, you can
-    provide them here (password in cleartext here, but if your server
-    supports STARTTLS it will be sent over the network encrypted).
+    provide them here (password in cleartext here, but it is only sent
+    over the network encrypted, using STARTTLS or smtp_ssl).
 :Default: ``None``
 :Type: str
 
@@ -1935,6 +1938,24 @@
     If your SMTP server requires SSL from the beginning of the
     connection
 :Default: ``false``
+:Type: bool
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``smtp_verify_certificate``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Verify the certificate of the SMTP server when smtp_ssl is set, or
+    when smtp_username and smtp_password are sent after STARTTLS. Set
+    this to false only if the certificate of your SMTP server cannot
+    be verified, for instance because it is self-signed. A certificate
+    signed by your own certificate authority is verified if the
+    SSL_CERT_FILE environment variable points to that authority's
+    certificate. The certificate is never verified for a server on
+    localhost, or for STARTTLS without smtp_username and
+    smtp_password.
+:Default: ``true``
 :Type: bool
 
 
@@ -3804,8 +3825,14 @@
 ~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    Add an option to the library upload form which allows
-    administrators to upload a directory of files.
+    Directory on the Galaxy server from which files can be imported.
+    Administrators can import its contents into data libraries through
+    the library upload form. Every user can also browse it as the
+    "Library Import Directory" file source (the ``gximport`` scheme)
+    and import its files into their own histories; on a server that
+    does not require login, anonymous sessions can do the same. Only
+    point this at a directory whose entire contents are safe to make
+    available to all users.
 :Default: ``None``
 :Type: str
 
@@ -4405,14 +4432,29 @@
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    List of allowed local network addresses for "Upload from URL"
-    dialog. By default, Galaxy will deny access to the local network
-    address space, to prevent users making requests to services which
-    the administrator did not intend to expose. Previously, you could
-    request any network service that Galaxy might have had access to,
-    even if the user could not normally access it. It should be a
-    comma-separated list of IP addresses or IP address/mask, e.g.
-    10.10.10.10,10.0.1.0/24,fd00::/8
+    List of allowed local network addresses for server-side URL
+    fetches: the "Upload from URL" dialog, http(s) and ftp URLs
+    fetched through file sources, DRS servers and their access URLs,
+    remote ZIP archives, TRS servers given by URL, and the servers of
+    Invenio, Zenodo, Dataverse, eLabFTW, RSpace, Onedata, Hugging Face
+    (custom endpoint), BaseSpace and AnVIL file sources, whether a
+    user or an administrator configured them. It also covers file
+    sources of the other types that users create from templates, such
+    as an FTP, S3 or WebDAV server on the local network. That includes
+    templates in which the administrator set the address; file sources
+    of these other types in the file sources configuration are not
+    checked. An address on this list is open to all of these uses, on
+    every port. By default, Galaxy will deny access to the local
+    network address space, to prevent users making requests to
+    services which the administrator did not intend to expose.
+    Previously, you could request any network service that Galaxy
+    might have had access to, even if the user could not normally
+    access it. It should be a comma-separated list of IP addresses or
+    IP address/mask, e.g. 10.10.10.10,10.0.1.0/24,fd00::/8
+    Data source tools are covered as well: the URL a data source sends
+    back is fetched by the job, so it is checked on the node that runs
+    the job, with the name lookup of that node. A data source on a
+    private address needs that address in this list.
 :Default: ``None``
 :Type: str
 

@@ -3,12 +3,11 @@ from .framework import (
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 REMOTE_ZIP_URL = "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/rocrate-test.zip"
 
 
-class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivity):
+class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions):
     @property
     def remote_zip_url(self) -> str:
         return self.test_http_server.get_url(

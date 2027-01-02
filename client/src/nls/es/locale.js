@@ -420,9 +420,6 @@ export default {
     database: "base de datos",
 
     // ---- hda-edit
-
-    "Edit attributes": "Editar atributos",
-
     "Cannot edit attributes of datasets removed from disk":
         "No se pueden editar los atributos de conjuntos de datos que han sido eliminados del disco",
 
@@ -543,7 +540,6 @@ export default {
     "Convert the datatype to a new format.": "Convertir el tipo de datos a un formato nuevo",
     "Save attributes of the dataset.": "Guardar los atributos del conjunto de datos",
     "Change data type": "Cambiar el tipo de datos",
-    "Edit Dataset Attributes": "Editar atributos del conjunto de datos",
     "Save permissions": "Guardar permisos",
     "Manage dataset permissions": "Administrar permisos del conjunto de datos",
     "Change datatype": "Cambiar tipo de datos",
@@ -552,7 +548,7 @@ export default {
 
     "This will change the datatype of the existing dataset but not modify its contents. Use this if Galaxy has incorrectly guessed the type of your dataset.":
         "Esto cambiará el tipo de datos del conjunto de datos existente pero no modificará su contenido. Utilícelo si Galaxy identificó incorrectamente el tipo de su conjunto de datos",
-    Attributes: "Atributos",
+    General: "General",
     Convert: "Convertir",
     Datatypes: "Tipos de datos",
     Permissions: "Permisos",

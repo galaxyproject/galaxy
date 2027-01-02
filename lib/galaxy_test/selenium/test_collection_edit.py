@@ -3,10 +3,9 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestCollectionEdit(SeleniumTestCase, UsesUploadActivity):
+class TestCollectionEdit(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test
@@ -75,6 +74,30 @@ class TestCollectionEdit(SeleniumTestCase, UsesUploadActivity):
             history_id, dataset_id=details["elements"][0]["object"]["id"]
         )
         assert content.startswith("hg17\tgtttgccatc")
+
+    @selenium_test
+    @managed_history
+    def test_hide_and_unhide_simple_list(self):
+        self._create_simple_list_collection("1.txt", "txt")
+        history_id = self.current_history_id()
+        self.open_collection_edit_view()
+        edit_form = self._edit_attributes
+        assert edit_form.visible_switch.wait_for_visible().is_selected()
+        self.screenshot("collection_edit_visible")
+
+        edit_form.visible_switch.wait_for_and_click()
+        edit_form.save_button.wait_for_and_click()
+        self.history_panel_wait_for_hid_hidden(3)
+        edit_form.alert_success.wait_for_visible()
+        assert not edit_form.visible_switch.wait_for_visible().is_selected()
+        assert not self.dataset_populator.get_history_collection_details(history_id, hid=3)["visible"]
+        self.screenshot("collection_edit_hidden")
+
+        edit_form.visible_switch.wait_for_and_click()
+        edit_form.save_button.wait_for_and_click()
+        self.history_panel_wait_for_hid_visible(3)
+        assert edit_form.visible_switch.wait_for_visible().is_selected()
+        assert self.dataset_populator.get_history_collection_details(history_id, hid=3)["visible"]
 
     def _create_simple_list_collection(self, filename, ext):
         self.upload_context("local-file").stage_local_file(self.get_filename(filename), {"extension": ext}).start()

@@ -188,6 +188,53 @@ Run tests from the package directory::
     monorepo root. Running from root can cause fixture scope issues.
 
 
+Using it outside the test suite
+-------------------------------
+
+``NavigatesGalaxy`` and the helpers built on it do not need Galaxy's test framework. A
+``GalaxySeleniumContextImpl`` (``context.py``) is a ``NavigatesGalaxy`` with its own browser, so a
+plain script can drive any Galaxy it can reach:
+
+.. code-block:: python
+
+    from galaxy.selenium.context import GalaxySeleniumContextImpl
+
+    gx = GalaxySeleniumContextImpl(
+        {
+            "local_galaxy_url": "http://localhost:8080",
+            "driver": {"backend_type": "playwright", "headless": True},
+        }
+    )
+    try:
+        gx.register()  # a throwaway account; gx.submit_login(email, password) for a real one
+        uploader = gx.upload_context("paste-content")
+        uploader.stage_paste_content("chr1\t10\t20\n")
+        hids = uploader.start_and_wait_for_uploaded_hids()
+        gx.history_panel_click_item_title(hids[0], wait=True)
+        gx.save_screenshot("uploaded.png")
+    finally:
+        gx.quit()
+
+The ``driver`` dictionary holds ``ConfiguredDriver``'s arguments (``driver_factory.py``):
+``backend_type``, ``browser``, ``headless`` and, for Selenium, the ``remote`` options. Set
+``selenium_galaxy_url`` as well when the browser reaches Galaxy at a different address than the
+script does, and ``timeout_multiplier`` for a slow server.
+
+Beyond the ``NavigatesGalaxy`` methods:
+
+- ``gx.components`` is the tree of selectors from ``navigation.yml``. Each leaf waits and acts on
+  its own, as in ``gx.components.history_panel.new_history_button.wait_for_and_click()``.
+- ``gx.upload_context(method)`` stages and starts uploads through the Upload Activity.
+  ``start_and_wait_for_uploaded_hids()`` returns the hids of the new history items once they are ok,
+  or deferred for links staged that way.
+- ``gx.configured_driver.driver_impl.playwright_locator(target)``, on the Playwright backend, gives
+  a Playwright ``Locator`` for a component or a ``(by, value)`` tuple when you need something the
+  shared API lacks.
+
+Unlike the test framework's context, this one has no API populators: it only does what a user could
+do in the browser.
+
+
 Building CLI Tools
 ------------------
 
@@ -273,6 +320,9 @@ Usage::
     driver_wrapper.navigate_to(url)
     driver_wrapper.click_selector("#my-button")
     driver_wrapper.wait_for_selector_visible(".result")
+
+    # and the Upload Activity helpers
+    driver_wrapper.upload_context("paste-content").stage_paste_content("chr1\t10\t20\n").start()
 
 5. **Clean up**::
 

@@ -40,13 +40,22 @@ def job(tmp_path):
     return job
 
 
+def _job_keys_allowed() -> None:
+    """Stands in for ``check_job_keys_allowed`` of a configuration with an ``id_secret`` of its own."""
+
+
 @pytest.fixture
-def manager(tmp_path, security, job):
-    config = SimpleNamespace(
+def config(tmp_path):
+    return SimpleNamespace(
         new_file_path=str(tmp_path / "new_files"),
         nginx_upload_job_files_store=str(tmp_path / "nginx"),
         job_files_tus_upload_dir=str(tmp_path / "tus"),
+        check_job_keys_allowed=_job_keys_allowed,
     )
+
+
+@pytest.fixture
+def manager(config, security, job):
     return JobFilesManager(
         cast(GalaxyAppConfiguration, config),
         security,
@@ -67,6 +76,16 @@ def test_authorize_write_in_working_directory(manager, security, job):
     job_id, job_key = _keys(security)
     working_directory = _working_directory(job)
     assert manager.authorize_write(job_id, os.path.join(working_directory, "out"), job_key) == working_directory
+
+
+def test_job_key_refused_when_the_configuration_does_not_allow_job_keys(manager, config, security, job):
+    def refuse():
+        raise exceptions.ConfigDoesNotAllowException("Job keys are not accepted.")
+
+    config.check_job_keys_allowed = refuse
+    job_id, job_key = _keys(security)
+    with pytest.raises(exceptions.ConfigDoesNotAllowException):
+        manager.authorize_write(job_id, os.path.join(_working_directory(job), "out"), job_key)
 
 
 def test_authorize_write_outside_job_files(manager, security, tmp_path):

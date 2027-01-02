@@ -6,10 +6,9 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestWindowManagerPersistence(SeleniumTestCase, UsesUploadActivity):
+class TestWindowManagerPersistence(SeleniumTestCase):
     ensure_registered = True
 
     def setUp(self):

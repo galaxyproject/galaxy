@@ -63,6 +63,24 @@ class TestWorkflowManagement(SeleniumTestCase, TestsGalaxyPagers, UsesWorkflowAs
         assert "TestWorkflow1" in workflow_preview.text
 
     @selenium_test
+    def test_open_by_part_of_name_with_colon(self):
+        # Typed as is, the list's search would read "Colon:" as an unknown filter and list nothing.
+        name = f"Colon: titled {self._get_random_name()}"
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=f"{name} (longer)")
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=self._get_random_name())
+        workflow_preview = self.workflow_preview_open(name)
+        assert name in workflow_preview.text
+
+    @selenium_test
+    def test_open_by_name_of_short_words(self):
+        # The server ignores search words under four characters, so both workflows stay listed.
+        name = " ".join(self._get_random_name(len=3) for _ in range(3))
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=name)
+        self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE, name=self._get_random_name())
+        workflow_preview = self.workflow_preview_open(name)
+        assert name in workflow_preview.text
+
+    @selenium_test
     def test_rename(self):
         self.workflow_index_open()
         self._workflow_import_from_url()
@@ -87,9 +105,16 @@ class TestWorkflowManagement(SeleniumTestCase, TestsGalaxyPagers, UsesWorkflowAs
     def test_download(self):
         self.workflow_index_open()
         self._workflow_import_from_url()
-        # TODO: fill this test out - getting downloaded files in general through Selenium is a bit tough,
-        # going through the motions though should catch a couple potential problems.
-        self.components.workflows.download_button.wait_for_and_click()
+        name = "TestWorkflow1 (imported from URL)"
+        workflow_id = self.workflow_populator.index_ids(search=name)[0]
+        route = f"workflows/{workflow_id}/download?format=json-download"
+        href = self.workflow_card_download_href(name)
+        assert href == self.build_url(f"api/{route}"), href
+        response = self.api_get(route, raw=True)
+        # What makes the browser save the file in place of showing it.
+        disposition = response.headers.get("Content-Disposition", "")
+        assert disposition.startswith('attachment; filename="Galaxy-Workflow-TestWorkflow1'), disposition
+        assert response.json()["name"] == name
 
     @selenium_test
     def test_tagging(self):

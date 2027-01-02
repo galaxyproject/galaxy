@@ -1,3 +1,4 @@
+from galaxy_test.base.decorators import requires_new_published_objects
 from galaxy_test.base.populators import WorkflowPopulator
 from galaxy_test.base.workflow_fixtures import WORKFLOW_SIMPLE_CAT_TWICE
 from .framework import (
@@ -59,13 +60,14 @@ class TestWorkflowSharing(SeleniumTestCase, UsesWorkflowAssertions):
     def test_unsharing_workflow(self):
         user1_email, user2_email = self.setup_two_users_with_one_shared_workflow(share_by_id=True)
         self.submit_login(user1_email)
+        workflow_id = self.api_get("workflows")[0]["id"]
         self.workflow_index_open()
         # refine this to restrict checking for that workflow so published workflow don't break this test
         self._assert_showing_n_workflows(1)
         self.workflow_share_click()
 
         sharing = self.components.histories.sharing
-        self.share_unshare_with_user(sharing, user2_email)
+        self.share_unshare_with_user(sharing, user2_email, "workflows", workflow_id)
 
         self.home()
         self.workflow_index_open()
@@ -101,6 +103,21 @@ class TestWorkflowSharing(SeleniumTestCase, UsesWorkflowAssertions):
         workflows.workflows_list_empty.wait_for_visible()
         self.screenshot("workflow_sharing_unshare_with_me_removed")
         assert workflow_id not in self.workflow_populator.index_ids(show_shared=True)
+
+    @selenium_test
+    @requires_new_published_objects
+    def test_publish_workflow(self):
+        self.register(self._get_random_email())
+        self._import_workflow_open_sharing()
+        self.make_accessible_and_publishable()
+        workflow_id = self.api_get("workflows")[0]["id"]
+        self.dataset_populator.wait_for_published("workflows", workflow_id)
+        self.wait_for_overlays_cleared()
+        self.screenshot("workflow_sharing_published")
+        self.navigate_to_published_workflows()
+        # This badge shows only under Public workflows, so this is not the card from My workflows.
+        self.components.workflows.published_owner_badge(id=workflow_id).wait_for_visible()
+        self.screenshot("workflow_list_published_tab")
 
     @selenium_test
     def test_sharing_with_invalid_user(self):
