@@ -2,6 +2,7 @@
 Object Store plugin for Cloud storage.
 """
 
+import importlib.metadata
 import logging
 import os
 import os.path
@@ -11,7 +12,15 @@ from typing import (
     Optional,
 )
 
+from packaging.version import Version
+
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.util import asbool
+from . import (
+    CompletedPart,
+    MultipartUploadTarget,
+    UploadPart,
+)
 from ._caching_base import (
     CachingConcreteObjectStore,
     RemoteDataStream,
@@ -32,16 +41,22 @@ from .cloud_auth import (
 from .s3 import parse_config_xml
 
 try:
+    from cloudbridge.base.resources import BaseBucketObject
     from cloudbridge.factory import (
         CloudProviderFactory,
         ProviderList,
     )
-    from cloudbridge.interfaces.exceptions import InvalidNameException
+    from cloudbridge.interfaces.exceptions import (
+        InvalidNameException,
+        InvalidPartException,
+    )
     from cloudbridge.interfaces.resources import TransferConfig
 except ImportError:
+    BaseBucketObject = None  # type: ignore[assignment,misc,unused-ignore]
     CloudProviderFactory = None  # type: ignore[assignment,misc,unused-ignore]
     ProviderList = None  # type: ignore[assignment,misc,unused-ignore]
     TransferConfig = None  # type: ignore[assignment,misc,unused-ignore]
+    InvalidPartException = None  # type: ignore[assignment,misc,unused-ignore]
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +64,8 @@ NO_CLOUDBRIDGE_ERROR_MESSAGE = (
     "Cloud ObjectStore is configured, but no CloudBridge dependency available."
     "Please install CloudBridge or modify ObjectStore configuration."
 )
+# Checks each part's size when completing a multipart upload, and shares no Swift connection between threads.
+MINIMUM_CLOUDBRIDGE_VERSION = Version("4.6.1")
 
 TRANSFER_OPTION_KEYS = ("multipart_threshold", "multipart_chunksize", "max_concurrency")
 # Each option may be given bare (applies to both directions) or prefixed with
@@ -59,6 +76,10 @@ ALL_TRANSFER_OPTION_KEYS = tuple(
 # Providers reject multipart upload parts smaller than 5 MiB (except the final
 # part); ranged downloads have no minimum.
 MIN_MULTIPART_CHUNKSIZE = 5 * 1024 * 1024
+# Unless the store configures them, a direct upload's part size and concurrency are cloudbridge's own. Every
+# provider's limits: Swift holds 1,000 segments in a large object by default, and Azure 4,000 MiB in a block.
+MAX_DIRECT_UPLOAD_PARTS = 1000
+MAX_DIRECT_UPLOAD_PART_SIZE = 4000 * 1024 * 1024
 
 
 class Cloud(CachingConcreteObjectStore):
@@ -120,8 +141,7 @@ class Cloud(CachingConcreteObjectStore):
         self._initialize()
 
     def _initialize(self):
-        if CloudProviderFactory is None:
-            raise Exception(NO_CLOUDBRIDGE_ERROR_MESSAGE)
+        _require_cloudbridge()
 
         self.conn = self._get_connection(self.provider, self.credentials, self.connection_dict)
         self.bucket = self._get_bucket(self.bucket_name)
@@ -161,6 +181,7 @@ class Cloud(CachingConcreteObjectStore):
         # such provider-specific configuration is overwritten in the
         # following.
         config = parse_config_xml(config_xml)
+        config.update(CachingConcreteObjectStore.parse_direct_upload_from_config_xml(config_xml))
 
         if (transfer_element := config_xml.find("transfer")) is not None:
             config["transfer"] = {
@@ -395,8 +416,72 @@ class Cloud(CachingConcreteObjectStore):
                 log.exception("Trouble generating URL for dataset '%s'", rel_path)
         return None
 
+    def _part_sizes(self, size: int) -> list[int] | None:
+        """The sizes of the parts of a direct upload of ``size`` bytes, or None if it can't be one.
+
+        A part can't be empty, and a file too large for the providers' limits goes through Galaxy.
+        """
+        transfer_config = self._transfer_config("upload")
+        configured_part_size = transfer_config.part_size if transfer_config else None
+        part_size = max(
+            configured_part_size or BaseBucketObject.CB_MULTIPART_PART_SIZE, -(-size // MAX_DIRECT_UPLOAD_PARTS)
+        )
+        if size <= 0 or part_size > MAX_DIRECT_UPLOAD_PART_SIZE:
+            return None
+        return [min(part_size, size - offset) for offset in range(0, size, part_size)]
+
+    def _upload_target(self, obj, size: int, **kwargs) -> MultipartUploadTarget | None:
+        # Always a multipart upload, even of one part: completing it retires its part URLs, where a
+        # presigned PUT could replace the object until it expired.
+        part_sizes = self._part_sizes(size)
+        if part_sizes is None:
+            return None
+        upload = self.bucket.objects.create_multipart_upload(self._construct_path(obj, **kwargs))
+        parts = []
+        offset = 0
+        for part_number, part_bytes in enumerate(part_sizes, start=1):
+            request = upload.generate_part_url(part_number, self.direct_upload_expires_in, size=part_bytes)
+            part = UploadPart(part_number=part_number, url=request.url, offset=offset, size=part_bytes)
+            if request.headers:
+                part["headers"] = dict(request.headers)
+            parts.append(part)
+            offset += part_bytes
+        transfer_config = self._transfer_config("upload")
+        configured_max_concurrency = transfer_config.max_concurrency if transfer_config else None
+        return MultipartUploadTarget(
+            upload_id=upload.id,
+            parts=parts,
+            max_concurrency=configured_max_concurrency or BaseBucketObject.CB_MULTIPART_MAX_CONCURRENCY,
+        )
+
+    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], **kwargs) -> None:
+        # Azure and Swift part URLs can't bind a size, so the provider checks each part's when completing.
+        # (Swift's listing of the parts can lag behind their upload, so it can't be checked against that.)
+        upload = self.bucket.objects.get_multipart_upload(self._construct_path(obj, **kwargs), upload_id)
+        ordered = sorted(parts, key=lambda part: part["part_number"])
+        try:
+            upload.complete(
+                [upload.reported_part(part["part_number"], part["etag"], size=part["size"]) for part in ordered]
+            )
+        except InvalidPartException as e:
+            raise RequestParameterInvalidException(f"The store refused the parts of the upload: {e}")
+
     def _get_store_usage_percent(self, obj):
         return 0.0
 
     def shutdown(self):
         self._shutdown_cache_monitor()
+
+
+def _require_cloudbridge() -> None:
+    try:
+        installed = Version(importlib.metadata.version("cloudbridge"))
+    except importlib.metadata.PackageNotFoundError:
+        raise Exception(NO_CLOUDBRIDGE_ERROR_MESSAGE)
+    if installed < MINIMUM_CLOUDBRIDGE_VERSION:
+        # Older versions can lack what the store imports, so this comes before the import's failure.
+        raise Exception(
+            f"Cloud ObjectStore needs CloudBridge {MINIMUM_CLOUDBRIDGE_VERSION} or newer, {installed} is installed."
+        )
+    if CloudProviderFactory is None:
+        raise Exception(NO_CLOUDBRIDGE_ERROR_MESSAGE)

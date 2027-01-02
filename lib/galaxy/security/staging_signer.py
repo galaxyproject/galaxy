@@ -26,18 +26,6 @@ class StagingUrlSigner:
         message = f"v1|{job_id}|{kind}|{object_id}|{path}|{expires}"
         return hmac.new(self._key, message.encode("utf-8"), hashlib.sha256).hexdigest()
 
-    def verify(
-        self,
-        job_id: int,
-        kind: str,
-        object_id: int,
-        path: str,
-        expires: int,
-        signature: str,
-        now: float | None = None,
-    ) -> bool:
-        return self.refusal(job_id, kind, object_id, path, expires, signature, now=now) is None
-
     def refusal(
         self,
         job_id: int,
