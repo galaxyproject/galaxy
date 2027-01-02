@@ -238,7 +238,7 @@ class AWSBatchJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
 
     def _get_job_definition(self, job_wrapper, destination_params):
         tool_id = job_wrapper.tool.id
-        container_image = self._find_container(job_wrapper).container_id
+        container_image = job_wrapper.container.container_id
         h = hashlib.new("sha256")
         h.update(smart_str(container_image))
         s = json.dumps(destination_params, sort_keys=True)

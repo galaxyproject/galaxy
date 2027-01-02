@@ -305,7 +305,7 @@ class ChronosJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         destination_params = self.parse_destination_params(job_destination.params)
         template.update(destination_params)
         template["container"]["type"] = "DOCKER"
-        template["container"]["image"] = self._find_container(job_wrapper).container_id
+        template["container"]["image"] = job_wrapper.container.container_id
         # Fix the working directory inside the container
         template["container"]["parameters"] = [{"key": "workdir", "value": job_wrapper.working_directory}]
         return template
