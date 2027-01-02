@@ -13,6 +13,9 @@
         <output type="boolean" name="boolean_param" from="output">
             <filter>param_type == 'boolean'</filter>
         </output>
+        <output type="text" name="list_param" from="output">
+            <filter>param_type == 'list'</filter>
+        </output>
     </outputs>
   </xml>
 </macros>

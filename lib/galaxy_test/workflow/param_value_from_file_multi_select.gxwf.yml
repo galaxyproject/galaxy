@@ -1,0 +1,25 @@
+class: GalaxyWorkflow
+doc: |
+  Test that the Text list output of param_value_from_file passes the lines of a
+  dataset to a select multiple="true" parameter of another tool.
+inputs:
+  values_file:
+    type: data
+    format: txt
+outputs:
+  output:
+    outputSource: multi_select/output
+steps:
+  parse_values:
+    tool_id: param_value_from_file
+    state:
+      param_type: list
+    in:
+      input1: values_file
+  multi_select:
+    tool_id: multi_select
+    tool_version: "1.0.0"
+    in:
+      select_ex: parse_values/list_param
+    tool_state:
+      select_optional: null

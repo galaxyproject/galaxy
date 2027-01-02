@@ -1,0 +1,19 @@
+- doc: |
+    Test that lines of a dataset parsed with param_value_from_file can be fed
+    into a multiple-select parameter of a downstream tool.
+  job:
+    values_file:
+      class: File
+      contents: |
+        --ex1
+
+          ex2  
+        --ex3
+  outputs:
+    output:
+      class: File
+      asserts:
+        - that: has_line
+          line: "--ex1,ex2,--ex3"
+        - that: has_n_lines
+          n: 1

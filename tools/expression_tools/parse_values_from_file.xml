@@ -1,9 +1,9 @@
-<tool name="Parse parameter value" id="param_value_from_file" version="0.1.0" tool_type="expression" profile="19.05">
+<tool name="Parse parameter value" id="param_value_from_file" version="0.1.1" tool_type="expression" profile="19.05">
     <description>from dataset</description>
     <macros>
         <import>expression_macros.xml</import>
     </macros>
-    <expression type="ecma5.1">{
+    <expression type="ecma5.1"><![CDATA[{
 var output;
 if ($job.remove_newlines || $job.param_type != 'text') {
    $job.input1.contents = $job.input1.contents.trim();
@@ -24,11 +24,20 @@ if ($job.param_type == 'integer') {
     else {
         return 'NOT A BOOLEAN VALUE';
     }
+} else if ($job.param_type == 'list') {
+    output = [];
+    const lines = $job.input1.contents.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (line.length > 0) {
+            output.push(line);
+        }
+    }
 } else {
     output = $job.input1.contents;
 }
 return {'output': output};
-    }</expression>
+    }]]></expression>
     <inputs>
         <param type="data" label="Input file containing parameter to parse out of" load_contents="64000" name="input1" />
         <param name="param_type" type="select" label="Select type of parameter to parse">
@@ -36,8 +45,9 @@ return {'output': output};
             <option value="integer">Integer</option>
             <option value="float">Float</option>
             <option value="boolean">Boolean</option>
+            <option value="list">Text list (one value per line)</option>
         </param>
-        <param name="remove_newlines" checked="true" type="boolean" label="Remove newlines ?" help="Uncheck this only if newlines should be preserved in parameter"/>
+        <param name="remove_newlines" checked="true" type="boolean" label="Remove newlines ?" help="Uncheck this only if newlines should be preserved in parameter (Text type only)"/>
     </inputs>
     <expand macro="typed_outputs" />
     <tests>
@@ -91,6 +101,40 @@ return {'output': output};
                 </assert_contents>
             </output>
         </test>
+        <test expect_num_outputs="1">
+            <param name="input1" value="param_values_from_file.txt"/>
+            <param name="param_type" value="list"/>
+            <output name="list_param">
+                <assert_contents>
+                    <has_text text="&quot;alpha&quot;"/>
+                    <has_text text="&quot;gamma&quot;"/>
+                    <has_text text="&quot;delta&quot;"/>
+                </assert_contents>
+            </output>
+        </test>
+        <test expect_num_outputs="1">
+            <param name="input1" value="param_values_from_file_blanks.txt"/>
+            <param name="param_type" value="list"/>
+            <output name="list_param">
+                <assert_contents>
+                    <has_text text="&quot;alpha&quot;"/>
+                    <has_text text="&quot;gamma&quot;"/>
+                    <has_text text="&quot;delta&quot;"/>
+                </assert_contents>
+            </output>
+        </test>
     </tests>
-    <help></help>
+    <help><![CDATA[
+Parse a scalar parameter value (text, integer, float, boolean) or a list of text
+values from a dataset.
+
+For the ``Text`` type the whole dataset is used as a single value, optionally
+trimming newlines. For the ``Text list`` type the dataset is split into lines,
+each line is trimmed and empty lines are dropped; the resulting list is returned
+as output and can be connected in a workflow to a parameter of type ``select``
+with ``multiple="true"``.
+
+Note that values provided by the ``Text list`` output must exactly match the
+legal option values of the target multiple-select parameter.
+    ]]></help>
 </tool>
