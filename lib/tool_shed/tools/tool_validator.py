@@ -70,7 +70,7 @@ class ToolValidator(GalaxyToolValidator):
         """
         sample_files = []
         for root, _dirs, files in os.walk(repo_files_dir):
-            if root.find(".hg") < 0:
+            if ".hg" not in os.path.relpath(root, repo_files_dir):
                 for name in files:
                     if name.endswith(".sample"):
                         relative_path = os.path.join(root, name)

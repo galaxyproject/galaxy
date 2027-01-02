@@ -318,7 +318,8 @@ class BaseMetadataGenerator:
                 if error_message:
                     self.invalid_file_tups.append((filename, error_message))
             for root, dirs, files in os.walk(files_dir):
-                if root.find(".hg") < 0 and root.find("hgrc") < 0:
+                relative_root = os.path.relpath(root, files_dir)
+                if ".hg" not in relative_root and "hgrc" not in relative_root:
                     if ".hg" in dirs:
                         dirs.remove(".hg")
                     for name in files:
@@ -781,7 +782,7 @@ class BaseMetadataGenerator:
         sample_file_metadata_paths = []
         sample_file_copy_paths = []
         for root, _dirs, files in os.walk(repository_files_dir):
-            if root.find(".hg") < 0:
+            if ".hg" not in os.path.relpath(root, repository_files_dir):
                 for name in files:
                     if name.endswith(".sample"):
                         if self.resetting_all_metadata_on_repository:

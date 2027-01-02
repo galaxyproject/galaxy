@@ -193,7 +193,8 @@ def handle_directory_changes(
         # We have a repository that is not new (it contains files), so discover those files that are in the
         # repository, but not in the uploaded archive.
         for root, dirs, files in os.walk(full_path):
-            if root.find(".hg") < 0 and root.find("hgrc") < 0:
+            relative_root = os.path.relpath(root, full_path)
+            if ".hg" not in relative_root and "hgrc" not in relative_root:
                 for undesirable_dir in UNDESIRABLE_DIRS:
                     if undesirable_dir in dirs:
                         dirs.remove(undesirable_dir)

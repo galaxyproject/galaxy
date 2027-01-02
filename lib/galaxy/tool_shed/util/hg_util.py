@@ -73,7 +73,7 @@ def get_changectx_for_changeset(repo, changeset_revision, **kwd):
 
 def get_config_from_disk(config_file: str, relative_install_dir: str) -> Optional[str]:
     for root, _dirs, files in os.walk(relative_install_dir):
-        if root.find(".hg") < 0:
+        if ".hg" not in os.path.relpath(root, relative_install_dir):
             for name in files:
                 if name == config_file:
                     return os.path.abspath(os.path.join(root, name))

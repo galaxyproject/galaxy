@@ -235,7 +235,7 @@ def get_absolute_path_to_file_in_repository(repo_files_dir, file_name):
     stripped_file_name = basic_util.strip_path(file_name)
     file_path = None
     for root, _, files in os.walk(repo_files_dir):
-        if root.find(".hg") < 0:
+        if ".hg" not in os.path.relpath(root, repo_files_dir):
             for name in files:
                 if name == stripped_file_name:
                     return os.path.abspath(os.path.join(root, name))
