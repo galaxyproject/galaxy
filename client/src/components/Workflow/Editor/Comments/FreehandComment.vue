@@ -30,7 +30,7 @@ const curve = computed(() => {
 
 const style = computed(() => {
     const style = {
-        "pointer-events": toolbarStore.currentTool === "freehandEraser" ? "stroke" : "none",
+        "pointer-events": toolbarStore.currentTool === "freehand_eraser" ? "stroke" : "none",
         "--thickness": `${props.comment.data.thickness}px`,
     } as Record<string, string>;
 

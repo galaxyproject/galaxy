@@ -1435,7 +1435,7 @@ workflow_editor:
       clear_selection: "[title='clear selection']"
       duplicate_selection: "[title='duplicate selected']"
       delete_selection: "[title='delete selected']"
-      auto_layout: "#auto-layout-button"
+      auto_layout: "[data-tool='auto_layout']"
       attributes: "#activity-workflow-editor-attributes"
       run: "#activity-workflow-run"
       changes: "#activity-workflow-undo-redo"

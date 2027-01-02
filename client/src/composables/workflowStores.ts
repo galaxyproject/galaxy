@@ -63,6 +63,8 @@ export function provideScopedWorkflowStores(workflowId: Ref<string> | string) {
     };
 }
 
+export type WorkflowStores = ReturnType<typeof useWorkflowStores>;
+
 /**
  * Uses all workflow related stores scoped to the workflow defined by a parent component.
  * Does not manage lifetime.
