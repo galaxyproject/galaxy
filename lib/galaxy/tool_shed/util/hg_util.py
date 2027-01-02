@@ -1,6 +1,7 @@
 import logging
 import os
 import subprocess
+from collections.abc import Iterator
 from typing import (
     Optional,
 )
@@ -72,11 +73,10 @@ def get_changectx_for_changeset(repo, changeset_revision, **kwd):
 
 
 def get_config_from_disk(config_file: str, relative_install_dir: str) -> Optional[str]:
-    for root, _dirs, files in os.walk(relative_install_dir):
-        if ".hg" not in os.path.relpath(root, relative_install_dir):
-            for name in files:
-                if name == config_file:
-                    return os.path.abspath(os.path.join(root, name))
+    for root, _dirs, files in walk_repository(relative_install_dir):
+        for name in files:
+            if name == config_file:
+                return os.path.abspath(os.path.join(root, name))
     return None
 
 
@@ -198,6 +198,14 @@ def update_repository(repo_path, ctx_rev=None):
         raise Exception(error_message)
 
 
+def walk_repository(repository_dir: str) -> Iterator[tuple[str, list[str], list[str]]]:
+    """Walk the directories of a repository like os.walk, without Mercurial's .hg directory."""
+    for root, dirs, files in os.walk(repository_dir):
+        if ".hg" in dirs:
+            dirs.remove(".hg")
+        yield root, dirs, files
+
+
 __all__ = (
     "clone_repository",
     "copy_file_from_manifest",
@@ -210,4 +218,5 @@ __all__ = (
     "reversed_lower_upper_bounded_changelog",
     "reversed_upper_bounded_changelog",
     "update_repository",
+    "walk_repository",
 )

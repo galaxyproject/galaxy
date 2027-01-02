@@ -20,6 +20,7 @@ from galaxy.tool_shed.util.hg_util import (
     reversed_lower_upper_bounded_changelog,
     reversed_upper_bounded_changelog,
     update_repository,
+    walk_repository,
 )
 from galaxy.util import unicodify
 
@@ -296,6 +297,7 @@ __all__ = (
     "reversed_lower_upper_bounded_changelog",
     "reversed_upper_bounded_changelog",
     "update_repository",
+    "walk_repository",
     "init_repository",
     "changeset2rev",
 )

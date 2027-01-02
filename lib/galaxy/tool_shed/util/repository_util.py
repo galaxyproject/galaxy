@@ -22,6 +22,7 @@ from galaxy.model.base import check_database_connection
 from galaxy.model.scoped_session import install_model_scoped_session
 from galaxy.model.tool_shed_install import ToolShedRepository
 from galaxy.tool_shed.util import basic_util
+from galaxy.tool_shed.util.hg_util import walk_repository
 from galaxy.util.tool_shed import (
     common_util,
     encoding_util,
@@ -234,11 +235,10 @@ def get_absolute_path_to_file_in_repository(repo_files_dir, file_name):
     """Return the absolute path to a specified disk file contained in a repository."""
     stripped_file_name = basic_util.strip_path(file_name)
     file_path = None
-    for root, _, files in os.walk(repo_files_dir):
-        if ".hg" not in os.path.relpath(root, repo_files_dir):
-            for name in files:
-                if name == stripped_file_name:
-                    return os.path.abspath(os.path.join(root, name))
+    for root, _, files in walk_repository(repo_files_dir):
+        for name in files:
+            if name == stripped_file_name:
+                return os.path.abspath(os.path.join(root, name))
     return file_path
 
 

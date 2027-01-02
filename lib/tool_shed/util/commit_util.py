@@ -193,20 +193,18 @@ def handle_directory_changes(
         # We have a repository that is not new (it contains files), so discover those files that are in the
         # repository, but not in the uploaded archive.
         for root, dirs, files in os.walk(full_path):
-            relative_root = os.path.relpath(root, full_path)
-            if ".hg" not in relative_root and "hgrc" not in relative_root:
-                for undesirable_dir in UNDESIRABLE_DIRS:
-                    if undesirable_dir in dirs:
-                        dirs.remove(undesirable_dir)
-                        undesirable_dirs_removed += 1
-                for undesirable_file in UNDESIRABLE_FILES:
-                    if undesirable_file in files:
-                        files.remove(undesirable_file)
-                        undesirable_files_removed += 1
-                for name in files:
-                    full_name = os.path.join(root, name)
-                    if full_name not in filenames_in_archive:
-                        files_to_remove.append(full_name)
+            for undesirable_dir in UNDESIRABLE_DIRS:
+                if undesirable_dir in dirs:
+                    dirs.remove(undesirable_dir)
+                    undesirable_dirs_removed += 1
+            for undesirable_file in UNDESIRABLE_FILES:
+                if undesirable_file in files:
+                    files.remove(undesirable_file)
+                    undesirable_files_removed += 1
+            for name in files:
+                full_name = os.path.join(root, name)
+                if full_name not in filenames_in_archive:
+                    files_to_remove.append(full_name)
         for repo_file in files_to_remove:
             # Remove files in the repository (relative to the upload point) that are not in
             # the uploaded archive.
