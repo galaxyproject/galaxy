@@ -21,6 +21,10 @@ export default class CustomJSDOMEnvironment extends JSDOMEnvironment {
         // FIXME https://github.com/jsdom/jsdom/issues/3363
         this.global.structuredClone = structuredClone;
 
+        // The native Request used by openapi-fetch rejects the AbortSignal of jsdom
+        this.global.AbortController = AbortController;
+        this.global.AbortSignal = AbortSignal;
+
         if (!this.global.HTMLDialogElement.prototype.showModal) {
             this.global.HTMLDialogElement.prototype.showModal = function () {
                 this.open = true;
