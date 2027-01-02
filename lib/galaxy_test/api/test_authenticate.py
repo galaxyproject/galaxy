@@ -1,6 +1,10 @@
 from urllib.parse import urljoin
 
-from requests import get
+from requests import (
+    get,
+    Request,
+    Session,
+)
 
 from galaxy_test.base.api_util import baseauth_headers
 from galaxy_test.base.decorators import requires_new_user
@@ -93,3 +97,23 @@ class TestAuthenticateApi(ApiTestCase):
             cookies=cookie,
         )
         assert second_histories_response.json()
+
+    @requires_new_user
+    def test_history_poll_in_flight_does_not_undo_login(self):
+        self._setup_user(TEST_USER_EMAIL, TEST_USER_PASSWORD)
+        with Session() as browser:
+            browser.get(self.url)
+            anonymous_cookie = {"galaxysession": browser.cookies["galaxysession"]}
+            # The browser sends the poll before the login, with the cookie of the anonymous session ...
+            poll = browser.prepare_request(Request("GET", urljoin(self.url, "history/current_history_json")))
+            self._login_browser_session(browser, TEST_USER_EMAIL, TEST_USER_PASSWORD)
+            # ... but Galaxy handles it after the login has invalidated that session.
+            poll_response = browser.send(poll)
+            self._assert_status_code_is(poll_response, 200)
+            current_user = browser.get(self._api_url("users/current")).json()
+            assert current_user.get("email") == TEST_USER_EMAIL
+            assert poll_response.json() is None
+        # A page load with the invalidated cookie still gets a new anonymous session.
+        new_cookie = {"galaxysession": get(self.url, cookies=anonymous_cookie).cookies["galaxysession"]}
+        assert new_cookie != anonymous_cookie
+        assert "email" not in get(self._api_url("users/current"), cookies=new_cookie).json()

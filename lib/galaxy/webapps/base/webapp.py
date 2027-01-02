@@ -92,6 +92,8 @@ UCSC_SERVERS = (
 )
 
 TOOL_RUNNER_SESSION_COOKIE = "galaxytoolrunnersession"
+# Requested by the client in the background, see client/src/watch/watchHistory.js
+HISTORY_POLL_PATH = "/history/current_history_json"
 
 
 class WebApplication(base.WebApplication):
@@ -614,6 +616,15 @@ class GalaxyWebTransaction(base.DefaultWebTransaction, context.ProvidesHistoryCo
                 # We do NOT catch exceptions here, if the database is down the request should fail,
                 # and we should not generate a new session.
                 galaxy_session = self.session_manager.get_session_from_session_key(session_key=session_key)
+                if (
+                    galaxy_session is None
+                    and self.request.path_info == HISTORY_POLL_PATH
+                    and not self.app.config.use_remote_user
+                    and self.session_manager.is_invalidated(session_key)
+                ):
+                    # The client polls in the background, so this poll may have been sent just before a login that
+                    # has since replaced its session. A new session cookie would overwrite the one from the login.
+                    return
             if not galaxy_session:
                 session_key = None
         # If remote user is in use it can invalidate the session and in some
