@@ -100,6 +100,18 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
         assert request.headers["Authorization"] == "Bearer ai_api_key"
         assert self.fake_ai_provider.last_body()["stream"] is False
 
+    def test_encoded_user_id_forwarded(self):
+        user_id = self._get("users/current").json()["id"]
+        for stream in (False, True):
+            self.fake_ai_provider.clear()
+            if stream:
+                self.fake_ai_provider.respond_stream(completion_chunk("hello"))
+            else:
+                self.fake_ai_provider.respond_completion()
+            response = self._post_payload(_create_chat_payload({"stream": stream, "user": "client_value"}))
+            self._assert_status_code_is(response, 200)
+            assert self.fake_ai_provider.last_body()["user"] == user_id
+
     def test_streaming_success(self):
         self.fake_ai_provider.respond_stream(completion_chunk("hello"), completion_chunk("world"))
         closed = []

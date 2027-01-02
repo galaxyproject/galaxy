@@ -175,6 +175,7 @@ def galaxy_api(app, routers: list[APIRouter], services: dict[type, object] | Non
             anonymous=False,
             user=USER,
             user_is_admin=False,
+            security=IdEncodingHelper(id_secret="testing"),
             sa_session=app.model.session,
             app=SimpleNamespace(config=SimpleNamespace(fetch_url_allowlist_ips=parse_allowlist_ips(["127.0.0.1"]))),
         )

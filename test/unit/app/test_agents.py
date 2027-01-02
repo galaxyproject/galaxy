@@ -3027,6 +3027,7 @@ class TestAgentUnitLiveLLM:
         self.mock_trans = mock.Mock()
         self.mock_trans.app.config = self.mock_config
         self.mock_trans.user = self.mock_user
+        self.mock_trans.security.encode_id.return_value = "f2db41e1fa331b3e"
 
         self.deps = GalaxyAgentDependencies(
             trans=self.mock_trans,
@@ -3838,6 +3839,7 @@ class TestAgentConsistencyLiveLLM:
         mock_trans = mock.Mock()
         mock_trans.app.config = mock_config
         mock_trans.user = mock_user
+        mock_trans.security.encode_id.return_value = "f2db41e1fa331b3e"
 
         return GalaxyAgentDependencies(
             trans=mock_trans,
