@@ -315,6 +315,9 @@ class MockAppConfig(GalaxyDataTestConfig, CommonConfigurationMixin):
         self.manage_dependency_relationships = False
         self.enable_tool_shed_check = False
         self.monitor_thread_join_timeout = 1
+        self.job_runner_watchdog_threshold = 0
+        self.job_runner_watchdog_interval = 60
+        self.job_runner_watchdog_log_level = "ERROR"
         self.integrated_tool_panel_config = None
         self.vault_config_file = kwargs.get("vault_config_file")
         self.url_headers_config_file = None
