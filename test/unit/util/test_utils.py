@@ -309,6 +309,10 @@ def test_to_content_disposition(target, expected_substring, disposition):
     assert result == result.strip()
 
 
+def test_build_url_preserves_scheme():
+    assert util.build_url("https://example.org/base") == "https://example.org/base"
+
+
 @pytest.mark.parametrize(
     "target,expected",
     [
