@@ -98,6 +98,14 @@ watch(
     },
 );
 
+// if the store drops its tools under this panel (e.g. a Tool Shed installation finished), load them again
+const hasTools = computed(() => Object.keys(toolsById.value).length > 0);
+watch(hasTools, (has) => {
+    if (!has) {
+        initializePanel();
+    }
+});
+
 initializePanel();
 </script>
 

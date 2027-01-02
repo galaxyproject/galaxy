@@ -2,6 +2,7 @@
 import { faCheck, faTimes } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { BCard, BLink } from "bootstrap-vue";
+import { storeToRefs } from "pinia";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import { useResourceWatcher } from "@/composables/resourceWatcher";
@@ -30,9 +31,12 @@ const props = defineProps({
 
 const services = new Services();
 
-const { toolSections, fetchToolSections } = useToolStore();
+const toolStore = useToolStore();
+const { fetchToolSections, invalidate: invalidateTools } = toolStore;
+// A ref, so the install dialog follows the sections invalidate() replaces.
+const { toolSections } = storeToRefs(toolStore);
 
-const repositoryWatcher = useResourceWatcher(loadInstalledRepositories, {
+const repositoryWatcher = useResourceWatcher(() => loadInstalledRepositories(), {
     shortPollingInterval: 2000,
     enableBackgroundPolling: false,
 });
@@ -52,6 +56,7 @@ const statusUninstalled = "Uninstalled";
 
 const revisionStateMap = new Map();
 const revisionWaitStateMap = new Map();
+let isMounted = true;
 
 const selectedChangeset = ref();
 const selectedRequiresPanel = ref(false);
@@ -85,11 +90,12 @@ async function load() {
     }
 }
 
-async function loadInstalledRepositories() {
+/** @param toolsAreCurrent Whether the tools were refreshed just before, so no status found here is news to them. */
+async function loadInstalledRepositories(toolsAreCurrent = false) {
     try {
         const revisions = await services.getInstalledRepositoriesByName(props.repo.name, props.repo.owner);
 
-        refreshRepositoryStatus(revisions);
+        refreshRepositoryStatus(revisions, toolsAreCurrent);
     } catch (e) {
         error.value = errorMessageAsString(e);
     } finally {
@@ -97,7 +103,8 @@ async function loadInstalledRepositories() {
     }
 }
 
-function refreshRepositoryStatus(updatedRevisions) {
+function refreshRepositoryStatus(updatedRevisions, toolsAreCurrent) {
+    let toolboxChanged = false;
     repoTable.value.forEach((x) => {
         const repoRevision = updatedRevisions[x.changeset_revision];
         if (!repoRevision) {
@@ -105,6 +112,7 @@ function refreshRepositoryStatus(updatedRevisions) {
         }
         revisionStateMap.set(x.changeset_revision, repoRevision);
         if (repoRevision.status !== x.status) {
+            toolboxChanged = toolboxChanged || changesToolbox(x, repoRevision.status);
             x.status = repoRevision.status;
             x.installed = repoRevision.installed;
         }
@@ -115,7 +123,46 @@ function refreshRepositoryStatus(updatedRevisions) {
         }
     });
 
+    if (toolboxChanged && !toolsAreCurrent) {
+        refreshTools();
+    }
+
     repoTable.value = [...repoTable.value];
+}
+
+function refreshTools() {
+    invalidateTools();
+    if (isMounted) {
+        // the install dialog lists the panel sections
+        fetchToolSections("default");
+    }
+}
+
+/**
+ * Sends a request that installs or uninstalls a revision, and refreshes the tools when it
+ * succeeds. Galaxy answers once the work is done, also for dependency repositories and after
+ * these details were closed. If the request fails, the status is what is left to go by.
+ */
+async function requestToolboxChange(expected, request) {
+    waitForRevisionStatus(expected);
+    try {
+        await request();
+        refreshTools();
+        if (isMounted) {
+            // Read the status the work ended in now, or the next poll would take it for
+            // another change and refresh the tools a second time.
+            await loadInstalledRepositories(true);
+        }
+    } catch (e) {
+        error.value = errorMessageAsString(e);
+    }
+}
+
+/** Whether a revision's tools joined or left the toolbox, going by the new status reported for it. */
+function changesToolbox(revision, newStatus) {
+    // The first status seen for a revision is how it already was, unless a change was asked for here.
+    const changed = revision.status !== undefined || revisionWaitStateMap.has(revision.changeset_revision);
+    return changed && [statusInstalled, statusUninstalled].includes(newStatus);
 }
 
 function isFinalState(status) {
@@ -153,51 +200,28 @@ function setupRepository(details) {
     showSettings.value = true;
 }
 
-async function onInstallRepository(details) {
-    try {
-        waitForRevisionStatus({
-            changesetRevision: details.changeset_revision,
-            waitForStates: [statusInstalled, statusError],
-        });
+function onInstallRepository(details) {
+    const expected = { changesetRevision: details.changeset_revision, waitForStates: [statusInstalled, statusError] };
+    return requestToolboxChange(expected, async () => {
         await services.installRepository(details);
         showSettings.value = false;
-    } catch (e) {
-        error.value = errorMessageAsString(e);
-    }
+    });
 }
 
-async function uninstallRepository(details) {
-    try {
-        waitForRevisionStatus({
-            changesetRevision: details.changeset_revision,
-            waitForStates: [statusUninstalled, statusError],
-        });
-        await services.uninstallRepository({
+function uninstallRepository(details, waitForStates = [statusUninstalled, statusError]) {
+    const expected = { changesetRevision: details.changeset_revision, waitForStates };
+    return requestToolboxChange(expected, () =>
+        services.uninstallRepository({
             tool_shed_url: props.toolshedUrl,
             name: props.repo.name,
             owner: props.repo.owner,
             changeset_revision: details.changeset_revision,
-        });
-    } catch (e) {
-        error.value = errorMessageAsString(e);
-    }
+        }),
+    );
 }
 
-async function resetRepository(details) {
-    try {
-        waitForRevisionStatus({
-            changesetRevision: details.changeset_revision,
-            waitForStates: [statusUninstalled],
-        });
-        await services.uninstallRepository({
-            tool_shed_url: props.toolshedUrl,
-            name: props.repo.name,
-            owner: props.repo.owner,
-            changeset_revision: details.changeset_revision,
-        });
-    } catch (e) {
-        error.value = errorMessageAsString(e);
-    }
+function resetRepository(details) {
+    return uninstallRepository(details, [statusUninstalled]);
 }
 
 function waitForRevisionStatus({ changesetRevision, waitForStates }) {
@@ -210,7 +234,9 @@ function startWatchingRepository() {
 }
 
 function stopWatchingRepository() {
-    repositoryWatcher.stopWatchingResource();
+    // Not stopWatchingResource(): a stopped watcher starts polling again when the tab is next shown.
+    repositoryWatcher.dispose();
+    isMounted = false;
     revisionStateMap.clear();
     revisionWaitStateMap.clear();
 }

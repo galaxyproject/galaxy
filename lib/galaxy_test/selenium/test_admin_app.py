@@ -42,7 +42,8 @@ class TestAdminApp(SeleniumTestCase):
     @requires_admin
     def test_admin_toolshed(self):
         """
-        This tests installing a repository, checking for upgrades, and uninstalling.
+        This tests installing a repository, checking for upgrades, and uninstalling,
+        and that the tool panel follows the install and the uninstall without a page reload.
 
         A repository named a_selenium_test_repo has been created for this test,
         owned by devteam@galaxyproject.org. The repository contains a tool with two versions,
@@ -52,51 +53,42 @@ class TestAdminApp(SeleniumTestCase):
         necessitating the use of the @flakey decorator.
         """
         repository_name = "a_selenium_test_repo"
-        admin_component = self.components.admin
+        owner = "devteam"
+        tool_id = "toolshed.g2.bx.psu.edu/repos/devteam/a_selenium_test_repo/a_test_tool/1.0.0"
+        # The older of the repository's two revisions, which are listed newest first.
+        revision = 2
+        toolshed = self.components.admin.toolshed
         self.admin_login()
-        self.admin_open()
-        self.sleep_for(self.wait_types.UX_RENDER)
-        self.screenshot("admin_landing")
-        admin_component.index.toolshed.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_RENDER)
-        self.screenshot("admin_toolshed_landing")
-        repo_search_input = self.find_element_by_id("toolshed-repo-search")
-        repo_search_input.clear()
-        repo_search_input.send_keys(repository_name)
-        # If this hasn't succeeded after 30 seconds, the @flakey context should
-        # allow the test to still pass, since there should definitely be results
-        # after 30 seconds.
-        self.sleep_for(self.wait_types.SHED_SEARCH)
-        self.screenshot("admin_toolshed_search")
-        admin_component.toolshed.search_results.wait_for_visible()
-        repository_row = self.find_element_by_link_text(repository_name)
-        repository_row.click()
-        self.sleep_for(self.wait_types.UX_RENDER)
-        self.screenshot("admin_toolshed_repo_details")
-        install_button = self.find_element_by_xpath("(//button[contains(., 'Install')])[2]")
-        install_button.click()
-        self.sleep_for(self.wait_types.UX_RENDER)
-        self.screenshot("admin_toolshed_repo_install_settings")
-        self.sleep_for(self.wait_types.UX_TRANSITION)
-        ok_button = self.find_element_by_selector("#repo-install-settings .g-modal-confirm-buttons button:last-child")
-        ok_button.click()
-        self.sleep_for(self.wait_types.REPO_INSTALL)
-        installed_only = self.find_element_by_xpath("//span[contains(. ,'Installed Only')]/../../input")
-        self.move_to_and_click(installed_only)
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        self.admin_toolshed_install(
+            repository_name,
+            repository_name,
+            owner,
+            section="Selenium Test",
+            index=revision,
+            screenshot_prefix="admin_toolshed",
+        )
+        self.screenshot("admin_toolshed_repo_installed_revision")
+        # The tool panel picks up the new tool without a page reload.
+        self.tool_open(tool_id)
+        self.components.tool_form.execute.wait_for_visible()
+        self.screenshot("admin_toolshed_tool_in_panel")
+        self.admin_toolshed_open()
+        self.move_to_and_click(toolshed.installed_only.wait_for_present())
         # This serves as a check for the presence of the upgrade notification.
-        admin_component.toolshed.upgrade_notification.wait_for_visible()
+        toolshed.upgrade_notification.wait_for_visible()
         self.screenshot("admin_toolshed_repo_installed")
-        repository_row = self.find_element_by_xpath(f"//div[text()[contains(., '{repository_name}')]]/..")
-        repository_row.click()
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        toolshed.installed_repository_link(name=repository_name, owner=owner).wait_for_and_click()
+        # The repository's revisions are requested from the Tool Shed.
+        uninstall_button = toolshed.uninstall_button(index=revision)
+        uninstall_button.wait_for_visible(wait_type=self.wait_types.SHED_SEARCH)
         self.screenshot("admin_toolshed_installed_only")
-        # Unfortunately reusing the element isn't feasible, since the div
-        # containing the button gets replaced with a new div and button.
-        uninstall_button = self.find_element_by_xpath("(//button[contains(., 'Uninstall')])[1]")
-        uninstall_button.click()
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        uninstall_button.wait_for_and_click()
+        # The revision offers Install again once the uninstall has finished.
+        toolshed.install_button(index=revision).wait_for_visible(wait_type=self.wait_types.REPO_INSTALL)
         self.screenshot("admin_toolshed_repo_uninstalled")
+        # The tool panel drops the tool without a page reload.
+        self.tool_panel_assert_tool_absent(tool_id)
+        self.screenshot("admin_toolshed_tool_gone_from_panel")
 
     @selenium_test
     @requires_admin

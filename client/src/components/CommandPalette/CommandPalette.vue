@@ -469,14 +469,23 @@ watch(
 
 /** Bumped by every open, so a hydration landing after a close is dropped */
 let openEpoch = 0;
-/** Whether the one-off tool store hydration already succeeded this session */
+/** Whether the tool store was hydrated from here and has kept its tools since */
 let toolsHydrated = false;
+// the store drops its tools when the toolbox changes (e.g. a Tool Shed installation finished)
+watch(
+    () => Object.keys(toolStore.toolsById).length === 0,
+    (dropped) => {
+        if (dropped) {
+            toolsHydrated = false;
+        }
+    },
+);
 
 /**
- * Fills the tool store on the first open so recent tools resolve to names, then
+ * Fills the tool store on an open that finds it unhydrated so recent tools resolve to names, then
  * reruns the search that was already answered from the empty cache. Guarded by
  * both the epoch and the flag, so it can never rerun more than once per open
- * and never at all once the store is filled.
+ * and never at all while the store stays filled.
  */
 async function hydrateTools() {
     if (toolsHydrated) {

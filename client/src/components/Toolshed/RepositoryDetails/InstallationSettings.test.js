@@ -23,6 +23,24 @@ const localVue = getLocalVue();
 
 const { server, http } = useServerMock();
 
+function mountSettings(propsData = {}) {
+    return mount(InstallationSettings, {
+        propsData: {
+            repo: {
+                long_description: "long_description",
+                description: "description",
+                owner: "owner",
+                name: "name",
+            },
+            changesetRevision: "changesetRevision",
+            requiresPanel: true,
+            toolshedUrl: "toolshedUrl",
+            ...propsData,
+        },
+        localVue,
+    });
+}
+
 describe("InstallationSettings", () => {
     beforeEach(() => {
         server.use(
@@ -33,21 +51,7 @@ describe("InstallationSettings", () => {
     });
 
     it("test tool repository installer interface", () => {
-        const wrapper = mount(InstallationSettings, {
-            propsData: {
-                repo: {
-                    long_description: "long_description",
-                    description: "description",
-                    owner: "owner",
-                    name: "name",
-                },
-                changesetRevision: "changesetRevision",
-                requiresPanel: true,
-                toolshedUrl: "toolshedUrl",
-                currentPanel: {},
-            },
-            localVue,
-        });
+        const wrapper = mountSettings({ currentPanel: {} });
         expect(wrapper.find(".g-modal-title").text()).toBe("Installing 'name'");
         expect(wrapper.find(".description").text()).toBe("long_description");
         expect(wrapper.find(".revision").text()).toBe("owner rev. changesetRevision");
@@ -59,5 +63,11 @@ describe("InstallationSettings", () => {
         expect(wrapper.vm.installToolDependencies).toBe(true);
         expect(wrapper.vm.installRepositoryDependencies).toBe(true);
         expect(wrapper.vm.installResolverDependencies).toBe(true);
+    });
+
+    it("offers no sections while the tool panel is loading", () => {
+        const wrapper = mountSettings();
+        expect(wrapper.find("#repository-target-section").exists()).toBe(true);
+        expect(wrapper.findAll("#sectionSelect option").length).toBe(0);
     });
 });

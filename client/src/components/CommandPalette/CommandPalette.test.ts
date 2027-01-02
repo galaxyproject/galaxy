@@ -1262,6 +1262,23 @@ describe("CommandPalette", () => {
         }
     });
 
+    it("hydrates the tool store again once it has dropped its tools", async () => {
+        const toolStore = useToolStore();
+        expect(vi.mocked(toolStore.fetchTools)).toHaveBeenCalledTimes(1);
+
+        // tools were loaded, then the toolbox changed and the store forgot them
+        toolStore.rawToolsById = { fastqc: { id: "fastqc" } } as never;
+        await settle();
+        toolStore.rawToolsById = {};
+        await settle();
+
+        useCommandPalette().closePalette();
+        await settle();
+        useCommandPalette().openPalette();
+        await settle();
+        expect(vi.mocked(toolStore.fetchTools)).toHaveBeenCalledTimes(2);
+    });
+
     it("animates in and closes through the transition fallback", async () => {
         const dialog = wrapper.find("dialog");
         expect(dialog.classes()).toContain("palette-open");

@@ -1886,6 +1886,43 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def admin_open(self):
         self.components.admin.activity.wait_for_and_click()
 
+    def admin_toolshed_open(self) -> None:
+        """Open Admin > Install and Uninstall."""
+        self.admin_open()
+        self.components.admin.index.toolshed.wait_for_and_click()
+
+    def admin_toolshed_install(
+        self,
+        query: str,
+        name: str,
+        owner: str,
+        section: str | None = None,
+        index: int = 1,
+        screenshot_prefix: str | None = None,
+    ) -> None:
+        """Admin > Install and Uninstall: search ``query``, open ``name`` by ``owner``, install a revision, wait for it.
+
+        ``index`` is the revision's row, newest first, starting at 1. ``screenshot_prefix`` adds screenshots
+        of the search results, the repository's revisions and the install dialog.
+        """
+        toolshed = self.components.admin.toolshed
+        self.admin_toolshed_open()
+        toolshed.repo_search.wait_for_and_clear_and_send_keys(query)
+        repository_link = toolshed.repository_link(name=name, owner=owner)
+        repository_link.wait_for_visible(wait_type=WAIT_TYPES.SHED_SEARCH)
+        self.screenshot_if(screenshot_prefix and f"{screenshot_prefix}_search")
+        repository_link.wait_for_and_click()
+        install_button = toolshed.install_button(index=index)
+        install_button.wait_for_visible(wait_type=WAIT_TYPES.SHED_SEARCH)
+        self.screenshot_if(screenshot_prefix and f"{screenshot_prefix}_repo_details")
+        install_button.wait_for_and_click()
+        if section is not None:
+            toolshed.install_target_section.wait_for_and_clear_and_send_keys(section)
+        toolshed.install_ok.wait_for_visible()
+        self.screenshot_if(screenshot_prefix and f"{screenshot_prefix}_repo_install_settings")
+        toolshed.install_ok.wait_for_and_click()
+        toolshed.uninstall_button(index=index).wait_for_visible(wait_type=WAIT_TYPES.REPO_INSTALL)
+
     def create_quota(
         self,
         name: str | None = None,
@@ -2463,13 +2500,24 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def swap_to_tool_panel_edam_operations(self) -> None:
         self.swap_to_tool_panel("ontology:edam_operations")
 
-    def tool_open(self, tool_id, outer=False):
+    def tool_panel_search_by_id(self, tool_id: str) -> None:
+        """Open the tool panel and search it for ``tool_id``."""
         self.open_toolbox()
 
         self.components.tools.clear_search.wait_for_and_click()
         self.sleep_for(self.wait_types.UX_RENDER)
 
         self.components.tools.search.wait_for_and_send_keys(f"id:{tool_id}")
+
+    def tool_panel_assert_tool_absent(self, tool_id: str) -> None:
+        """Search the tool panel for ``tool_id`` and assert that no tool is found."""
+        self.tool_panel_search_by_id(tool_id)
+        # Let the search finish first: no link has rendered yet while it is still running.
+        self.components.tool_panel.no_results.wait_for_visible()
+        self.components.tool_panel.tool_link(tool_id=tool_id).assert_absent()
+
+    def tool_open(self, tool_id, outer=False):
+        self.tool_panel_search_by_id(tool_id)
 
         if outer:
             tool_link = self.components.tool_panel.outer_tool_link(tool_id=tool_id)
