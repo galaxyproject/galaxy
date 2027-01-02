@@ -18,13 +18,15 @@ const emit = defineEmits<{
 }>();
 
 const currentDatatype = ref(props.datatypeFromElements);
-const selectedDatatype = ref(props.datatypes.find((element) => element.id == props.datatypeFromElements));
+const selectedDatatype = ref(
+    props.datatypes.find((element) => element.id == props.datatypeFromElements) ?? {
+        id: props.datatypeFromElements,
+        text: props.datatypeFromElements,
+    },
+);
 
-const hasSelectedDatatype = computed(() => {
-    return Boolean(selectedDatatype.value);
-});
 const enableSave = computed(() => {
-    return hasSelectedDatatype.value && selectedDatatype.value.id != currentDatatype.value;
+    return Boolean(selectedDatatype.value) && selectedDatatype.value.id != currentDatatype.value;
 });
 
 function clickedSave() {
@@ -49,7 +51,6 @@ function clickedSave() {
         <b>{{ localize("New Type") }}: </b>
 
         <Multiselect
-            v-if="hasSelectedDatatype"
             v-model="selectedDatatype"
             class="datatype-dropdown"
             deselect-label="Can't remove this value"
