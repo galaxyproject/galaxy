@@ -2,7 +2,6 @@
 
 import pytest
 from playwright.sync_api import sync_playwright
-from selenium import webdriver
 from selenium.webdriver.chrome.options import Options as ChromeOptions
 
 from galaxy.selenium.availability import (
@@ -14,6 +13,7 @@ from .test_server import TestHTTPServer
 from .util import (
     check_playwright_cached,
     check_selenium_cached,
+    start_chrome_driver,
 )
 
 
@@ -64,7 +64,7 @@ def driver(chrome_options):
     if not check_selenium_cached():
         pytest.skip(SELENIUM_BROWSER_NOT_AVAILABLE_MESSAGE)
 
-    _driver = webdriver.Chrome(options=chrome_options)
+    _driver = start_chrome_driver(chrome_options)
     _driver.implicitly_wait(0)  # Disable implicit waits, use explicit waits in tests
     yield _driver
     _driver.quit()

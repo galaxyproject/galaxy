@@ -142,7 +142,7 @@ class TestHasPlaywrightDriverImpl(HasPlaywrightDriver):
         ),
     ]
 )
-def has_driver_instance(request, driver, playwright_resources) -> HasDriverProtocol:
+def has_driver_instance(request) -> HasDriverProtocol:
     """
     Create a HasDriver, HasPlaywrightDriver, or proxied instance for testing.
 
@@ -151,17 +151,17 @@ def has_driver_instance(request, driver, playwright_resources) -> HasDriverProto
     - Direct Playwright (HasPlaywrightDriver) - skipped if Chromium not available
     - Proxied Selenium (HasDriverProxy wrapping HasDriver) - skipped if Chrome not available
 
+    Only the browser the parameter needs is started (``driver`` or ``playwright_resources``).
+
     Args:
         request: Pytest request object
-        driver: Selenium WebDriver fixture
-        playwright_resources: PlaywrightResources fixture
     """
     if request.param == "selenium":
-        return cast(HasDriverProtocol, TestHasDriverImpl(driver))
+        return cast(HasDriverProtocol, TestHasDriverImpl(request.getfixturevalue("driver")))
     elif request.param == "playwright":
-        return cast(HasDriverProtocol, TestHasPlaywrightDriverImpl(playwright_resources))
+        return cast(HasDriverProtocol, TestHasPlaywrightDriverImpl(request.getfixturevalue("playwright_resources")))
     else:  # proxy-selenium
-        selenium_impl = cast(HasDriverProtocol, TestHasDriverImpl(driver))
+        selenium_impl = cast(HasDriverProtocol, TestHasDriverImpl(request.getfixturevalue("driver")))
         return HasDriverProxyImpl(selenium_impl)
 
 
