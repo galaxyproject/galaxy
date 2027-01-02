@@ -245,13 +245,28 @@ const position = computed(() => ({ x: props.comment.position[0], y: props.commen
                 @click="() => (showColorSelector = !showColorSelector)">
                 <FontAwesomeIcon :icon="faPalette" class="prevent-zoom" />
             </GButton>
-            <GButton class="button prevent-zoom" color="blue" :title="decreaseFontSizeTitle" @click="decreaseFontSize">
+            <GButton
+                class="button prevent-zoom"
+                color="blue"
+                outline
+                :title="decreaseFontSizeTitle"
+                @click="decreaseFontSize">
                 <FontAwesomeIcon :icon="textSmaller" class="prevent-zoom" />
             </GButton>
-            <GButton class="button prevent-zoom" color="blue" :title="increaseFontSizeTitle" @click="increaseFontSize">
+            <GButton
+                class="button prevent-zoom"
+                color="blue"
+                outline
+                :title="increaseFontSizeTitle"
+                @click="increaseFontSize">
                 <FontAwesomeIcon :icon="textLarger" class="prevent-zoom" />
             </GButton>
-            <GButton class="button prevent-zoom" transparent title="Delete comment" @click="() => emit('remove')">
+            <GButton
+                class="button prevent-zoom"
+                color="blue"
+                outline
+                title="Delete comment"
+                @click="() => emit('remove')">
                 <FontAwesomeIcon :icon="faTrashAlt" class="prevent-zoom" />
             </GButton>
         </GButtonGroup>
