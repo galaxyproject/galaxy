@@ -34,7 +34,10 @@ from galaxy.tool_shed.util.basic_util import (
     remove_dir,
     strip_path,
 )
-from galaxy.tool_shed.util.hg_util import get_config_from_disk
+from galaxy.tool_shed.util.hg_util import (
+    get_config_from_disk,
+    walk_repository,
+)
 from galaxy.tool_shed.util.metadata_util import get_updated_changeset_revisions_from_tool_shed
 from galaxy.tool_shed.util.repository_util import get_repository_for_dependency_relationship
 from galaxy.tool_util.loader_directory import looks_like_a_tool
@@ -317,62 +320,59 @@ class BaseMetadataGenerator:
                 )
                 if error_message:
                     self.invalid_file_tups.append((filename, error_message))
-            for root, dirs, files in os.walk(files_dir):
-                if root.find(".hg") < 0 and root.find("hgrc") < 0:
-                    if ".hg" in dirs:
-                        dirs.remove(".hg")
-                    for name in files:
-                        # See if we have a repository dependencies defined.
-                        if name == REPOSITORY_DEPENDENCY_DEFINITION_FILENAME:
-                            path_to_repository_dependencies_config = os.path.join(root, name)
-                            metadata_dict, error_message = self.generate_repository_dependency_metadata(
-                                path_to_repository_dependencies_config, metadata_dict
+            for root, _dirs, files in walk_repository(files_dir):
+                for name in files:
+                    # See if we have a repository dependencies defined.
+                    if name == REPOSITORY_DEPENDENCY_DEFINITION_FILENAME:
+                        path_to_repository_dependencies_config = os.path.join(root, name)
+                        metadata_dict, error_message = self.generate_repository_dependency_metadata(
+                            path_to_repository_dependencies_config, metadata_dict
+                        )
+                        if error_message:
+                            self.invalid_file_tups.append((name, error_message))
+                    # See if we have one or more READ_ME files.
+                    elif name.lower() in readme_file_names:
+                        relative_path_to_readme = self.get_relative_path_to_repository_file(
+                            root, name, self.relative_install_dir, work_dir, self.shed_config_dict
+                        )
+                        readme_files.append(relative_path_to_readme)
+                    # See if we have a tool config.
+                    elif looks_like_a_tool(os.path.join(root, name), invalid_names=NOT_TOOL_CONFIGS):
+                        full_path = str(os.path.abspath(os.path.join(root, name)))  # why the str, seems very odd
+                        element_tree, error_message = parse_xml(full_path)
+                        if element_tree is None:
+                            is_tool = False
+                        else:
+                            element_tree_root = element_tree.getroot()
+                            is_tool = element_tree_root.tag == "tool"
+                        if is_tool:
+                            tool, valid, error_message = tv.load_tool_from_config(
+                                self.app.security.encode_id(self.repository.id), full_path
                             )
-                            if error_message:
-                                self.invalid_file_tups.append((name, error_message))
-                        # See if we have one or more READ_ME files.
-                        elif name.lower() in readme_file_names:
-                            relative_path_to_readme = self.get_relative_path_to_repository_file(
-                                root, name, self.relative_install_dir, work_dir, self.shed_config_dict
-                            )
-                            readme_files.append(relative_path_to_readme)
-                        # See if we have a tool config.
-                        elif looks_like_a_tool(os.path.join(root, name), invalid_names=NOT_TOOL_CONFIGS):
-                            full_path = str(os.path.abspath(os.path.join(root, name)))  # why the str, seems very odd
-                            element_tree, error_message = parse_xml(full_path)
-                            if element_tree is None:
-                                is_tool = False
+                            if tool is None:
+                                if not valid:
+                                    invalid_tool_configs.append(name)
+                                    self.invalid_file_tups.append((name, error_message))
                             else:
-                                element_tree_root = element_tree.getroot()
-                                is_tool = element_tree_root.tag == "tool"
-                            if is_tool:
-                                tool, valid, error_message = tv.load_tool_from_config(
-                                    self.app.security.encode_id(self.repository.id), full_path
+                                invalid_files_and_errors_tups = tv.check_tool_input_params(
+                                    files_dir, name, tool, sample_file_copy_paths
                                 )
-                                if tool is None:
-                                    if not valid:
+                                can_set_metadata = True
+                                for tup in invalid_files_and_errors_tups:
+                                    if name in tup:
+                                        can_set_metadata = False
                                         invalid_tool_configs.append(name)
-                                        self.invalid_file_tups.append((name, error_message))
-                                else:
-                                    invalid_files_and_errors_tups = tv.check_tool_input_params(
-                                        files_dir, name, tool, sample_file_copy_paths
+                                        break
+                                if can_set_metadata:
+                                    relative_path_to_tool_config = self.get_relative_path_to_repository_file(
+                                        root, name, self.relative_install_dir, work_dir, self.shed_config_dict
                                     )
-                                    can_set_metadata = True
+                                    metadata_dict = self.generate_tool_metadata(
+                                        relative_path_to_tool_config, tool, metadata_dict
+                                    )
+                                else:
                                     for tup in invalid_files_and_errors_tups:
-                                        if name in tup:
-                                            can_set_metadata = False
-                                            invalid_tool_configs.append(name)
-                                            break
-                                    if can_set_metadata:
-                                        relative_path_to_tool_config = self.get_relative_path_to_repository_file(
-                                            root, name, self.relative_install_dir, work_dir, self.shed_config_dict
-                                        )
-                                        metadata_dict = self.generate_tool_metadata(
-                                            relative_path_to_tool_config, tool, metadata_dict
-                                        )
-                                    else:
-                                        for tup in invalid_files_and_errors_tups:
-                                            self.invalid_file_tups.append(tup)
+                                        self.invalid_file_tups.append(tup)
         # Handle any data manager entries
         data_manager_config = get_config_from_disk(suc.REPOSITORY_DATA_MANAGER_CONFIG_FILENAME, files_dir)
         metadata_dict = self._generate_data_manager_metadata(
@@ -780,31 +780,26 @@ class BaseMetadataGenerator:
             work_dir = repository_files_dir
         sample_file_metadata_paths = []
         sample_file_copy_paths = []
-        for root, _dirs, files in os.walk(repository_files_dir):
-            if root.find(".hg") < 0:
-                for name in files:
-                    if name.endswith(".sample"):
-                        if self.resetting_all_metadata_on_repository:
-                            full_path_to_sample_file = os.path.join(root, name)
-                            stripped_path_to_sample_file = full_path_to_sample_file.replace(work_dir, "")
-                            if stripped_path_to_sample_file.startswith("/"):
-                                stripped_path_to_sample_file = stripped_path_to_sample_file[1:]
-                            relative_path_to_sample_file = os.path.join(
-                                relative_install_dir, stripped_path_to_sample_file
-                            )
-                            if os.path.exists(relative_path_to_sample_file):
-                                sample_file_copy_paths.append(relative_path_to_sample_file)
-                            else:
-                                sample_file_copy_paths.append(full_path_to_sample_file)
-                        else:
-                            relative_path_to_sample_file = os.path.join(root, name)
+        for root, _dirs, files in walk_repository(repository_files_dir):
+            for name in files:
+                if name.endswith(".sample"):
+                    if self.resetting_all_metadata_on_repository:
+                        full_path_to_sample_file = os.path.join(root, name)
+                        stripped_path_to_sample_file = full_path_to_sample_file.replace(work_dir, "")
+                        if stripped_path_to_sample_file.startswith("/"):
+                            stripped_path_to_sample_file = stripped_path_to_sample_file[1:]
+                        relative_path_to_sample_file = os.path.join(relative_install_dir, stripped_path_to_sample_file)
+                        if os.path.exists(relative_path_to_sample_file):
                             sample_file_copy_paths.append(relative_path_to_sample_file)
-                            if tool_path and relative_install_dir:
-                                if relative_path_to_sample_file.startswith(
-                                    os.path.join(tool_path, relative_install_dir)
-                                ):
-                                    relative_path_to_sample_file = relative_path_to_sample_file[len(tool_path) + 1 :]
-                        sample_file_metadata_paths.append(relative_path_to_sample_file)
+                        else:
+                            sample_file_copy_paths.append(full_path_to_sample_file)
+                    else:
+                        relative_path_to_sample_file = os.path.join(root, name)
+                        sample_file_copy_paths.append(relative_path_to_sample_file)
+                        if tool_path and relative_install_dir:
+                            if relative_path_to_sample_file.startswith(os.path.join(tool_path, relative_install_dir)):
+                                relative_path_to_sample_file = relative_path_to_sample_file[len(tool_path) + 1 :]
+                    sample_file_metadata_paths.append(relative_path_to_sample_file)
         return sample_file_metadata_paths, sample_file_copy_paths
 
     def _set_add_to_tool_panel_attribute_for_tool(self, tool):

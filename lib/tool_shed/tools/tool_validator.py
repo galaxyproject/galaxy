@@ -69,13 +69,12 @@ class ToolValidator(GalaxyToolValidator):
         directory to which dest_path refers.
         """
         sample_files = []
-        for root, _dirs, files in os.walk(repo_files_dir):
-            if root.find(".hg") < 0:
-                for name in files:
-                    if name.endswith(".sample"):
-                        relative_path = os.path.join(root, name)
-                        tool_util.copy_sample_file(self.app.config.tool_data_path, relative_path, dest_path=dest_path)
-                        sample_files.append(name)
+        for root, _dirs, files in hg_util.walk_repository(repo_files_dir):
+            for name in files:
+                if name.endswith(".sample"):
+                    relative_path = os.path.join(root, name)
+                    tool_util.copy_sample_file(self.app.config.tool_data_path, relative_path, dest_path=dest_path)
+                    sample_files.append(name)
         return sample_files
 
     def get_latest_tool_config_revision_from_repository_manifest(self, repo, filename, changeset_revision):
