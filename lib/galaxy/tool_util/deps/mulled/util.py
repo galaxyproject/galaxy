@@ -46,6 +46,7 @@ log = logging.getLogger(__name__)
 QUAY_REPOSITORY_API_ENDPOINT = "https://quay.io/api/v1/repository"
 BUILD_NUMBER_REGEX = re.compile(r"\d+$")
 MULLED_SOCKET_TIMEOUT = 12
+QUAY_REPOSITORY_RETRIES = 2
 QUAY_VERSIONS_CACHE_EXPIRY = 300
 NAMESPACE_HAS_REPO_NAME_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.util:namespace_repo_names"
 TAG_CACHE_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.util:tag_cache"
@@ -127,9 +128,15 @@ def quay_repository(namespace: str, pkg_name: str, session: Session | None = Non
     assert pkg_name is not None
     url = f"{QUAY_REPOSITORY_API_ENDPOINT}/{namespace}/{pkg_name}"
     if not session:
-        session = requests.Session()
+        # Quay regularly fails to respond in time. Without a retry a single slow
+        # response makes the resolution fail and the job run without its container.
+        session = requests.RetrySession(total=QUAY_REPOSITORY_RETRIES)
     response = session.get(url, timeout=MULLED_SOCKET_TIMEOUT)
-    response.raise_for_status()
+    # Quay answers 401 with an "invalid_token" error body when a repository
+    # does not exist, callers check for "error_type" in the returned data.
+    repository_missing = response.status_code == requests.codes.unauthorized and "invalid_token" in response.text
+    if not repository_missing:
+        response.raise_for_status()
     data = response.json()
     return data
 
@@ -158,26 +165,38 @@ def quay_repositories(namespace: str) -> list[str]:
             return repo_names
 
 
-def _namespace_has_repo_name(namespace: str, repo_name: str, resolution_cache: "ResolutionCache") -> bool:
-    """
-    Get all quay containers in the biocontainers repo
+def _namespace_may_have_repo_name(namespace: str, repo_name: str, resolution_cache: "ResolutionCache") -> bool:
+    """Return False if ``repo_name`` is known not to exist in the Quay namespace.
+
+    Returns True if the repository exists or if the namespace could not be listed.
     """
     # resolution_cache.mulled_resolution_cache is the persistent variant of the resolution cache
-    preferred_resolution_cache = resolution_cache.mulled_resolution_cache or resolution_cache
-    cache_key = NAMESPACE_HAS_REPO_NAME_KEY
-    if preferred_resolution_cache is not None:
-        try:
-            cached_namespace = preferred_resolution_cache.get(cache_key)
-            if cached_namespace:
-                return repo_name in cached_namespace
-        except KeyError:
-            # preferred_resolution_cache may be a beaker Cache instance, which
-            # raises KeyError if key is not present on `.get`
-            pass
-    repo_names = quay_repositories(namespace)
-    if preferred_resolution_cache is not None:
-        preferred_resolution_cache[cache_key] = repo_names
-    return repo_name in repo_names
+    persistent_cache = resolution_cache.mulled_resolution_cache
+    if persistent_cache is not None:
+        # Listing a namespace takes hundreds of requests. Passing createfunc makes beaker hold a lock, so
+        # only one thread (for file caches, across all processes sharing the lock_dir) fetches the listing.
+        # The others wait for it, or use the expired listing if there is one.
+        repo_names = persistent_cache.get(
+            NAMESPACE_HAS_REPO_NAME_KEY, createfunc=lambda: _quay_repositories_or_empty(namespace)
+        )
+    else:
+        if NAMESPACE_HAS_REPO_NAME_KEY not in resolution_cache:
+            resolution_cache[NAMESPACE_HAS_REPO_NAME_KEY] = _quay_repositories_or_empty(namespace)
+        repo_names = resolution_cache.get(NAMESPACE_HAS_REPO_NAME_KEY)
+    return not repo_names or repo_name in repo_names
+
+
+def _quay_repositories_or_empty(namespace: str) -> list[str]:
+    """Return all public repository names in a Quay namespace, or an empty list if they cannot be fetched."""
+    try:
+        return quay_repositories(namespace)
+    except requests.exceptions.RequestException as e:
+        # The empty list is cached like a listing, otherwise every thread waiting for
+        # the listing would in turn repeat the failing requests.
+        log.warning(
+            "Could not list repositories in quay.io namespace %s, will query them individually: %s", namespace, e
+        )
+        return []
 
 
 def mulled_tags_for(
@@ -195,7 +214,7 @@ def mulled_tags_for(
     if resolution_cache is not None:
         # Following check is pretty expensive against biocontainers... don't even bother doing it
         # if can't cache the response.
-        if not _namespace_has_repo_name(namespace, image, resolution_cache):
+        if not _namespace_may_have_repo_name(namespace, image, resolution_cache):
             log.info(f"skipping mulled_tags_for [{image}] no repository")
             return []
 
