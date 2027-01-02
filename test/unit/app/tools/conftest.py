@@ -11,6 +11,7 @@ from galaxy.util.unittest_utils.local_hosts import (  # noqa: F401
     fake_dns,
     local_http_server,
 )
+from galaxy.util.unittest_utils.mock_http_server import mock_http_server  # noqa: F401
 
 
 @pytest.fixture

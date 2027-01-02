@@ -7,6 +7,8 @@ from galaxy.model.unittest_utils.store_fixtures import (
     deferred_hda_model_store_dict_bam,
     one_ld_library_deferred_model_store_dict,
     TEST_LIBRARY_NAME,
+    TEST_SOURCE_URI,
+    TEST_SOURCE_URI_BAM,
 )
 from galaxy.util import galaxy_directory
 from galaxy_test.base.api import UsesCeleryTasks
@@ -37,11 +39,14 @@ class TestMaterializeDatasetInstanceTasaksIntegration(IntegrationTestCase, UsesC
         self.library_populator = LibraryPopulator(self.galaxy_interactor)
         self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
 
+    def _bed_uri(self, mock_http_server) -> str:
+        return mock_http_server.get_url(remote_url=TEST_SOURCE_URI, file_path="test-data/2.bed")
+
     @pytest.mark.require_new_history
-    def test_materialize_history_dataset(self, history_id: str):
+    def test_materialize_history_dataset(self, history_id: str, mock_http_server):
         as_list = self.dataset_populator.create_contents_from_store(
             history_id,
-            store_dict=deferred_hda_model_store_dict(),
+            store_dict=deferred_hda_model_store_dict(source_uri=self._bed_uri(mock_http_server)),
         )
         assert len(as_list) == 1
         deferred_hda = as_list[0]
@@ -99,10 +104,11 @@ class TestMaterializeDatasetInstanceTasaksIntegration(IntegrationTestCase, UsesC
         assert not new_hda_details["deleted"]
 
     @pytest.mark.require_new_history
-    def test_materialize_history_dataset_bam(self, history_id: str):
+    def test_materialize_history_dataset_bam(self, history_id: str, mock_http_server):
+        source_uri = mock_http_server.get_url(remote_url=TEST_SOURCE_URI_BAM, file_path="test-data/1.bam")
         as_list = self.dataset_populator.create_contents_from_store(
             history_id,
-            store_dict=deferred_hda_model_store_dict_bam(),
+            store_dict=deferred_hda_model_store_dict_bam(source_uri=source_uri),
         )
 
         assert len(as_list) == 1
@@ -131,8 +137,9 @@ class TestMaterializeDatasetInstanceTasaksIntegration(IntegrationTestCase, UsesC
         assert "metadata_bam_index" in new_hda_details
 
     @pytest.mark.require_new_history
-    def test_materialize_library_dataset(self, history_id: str):
-        response = self.library_populator.create_from_store(store_dict=one_ld_library_deferred_model_store_dict())
+    def test_materialize_library_dataset(self, history_id: str, mock_http_server):
+        store_dict = one_ld_library_deferred_model_store_dict(source_uri=self._bed_uri(mock_http_server))
+        response = self.library_populator.create_from_store(store_dict=store_dict)
         assert isinstance(response, list)
         assert len(response) == 1
         library_summary = response[0]
