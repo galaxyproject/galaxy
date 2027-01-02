@@ -152,13 +152,17 @@ def search(trans: ProvidesUserContext, q: str, page: int = 1, page_size: int = 1
     )
 
     results = repo_search.search(trans, search_term, page, page_size, boosts)
-    results["hostname"] = deprecated_hostname(app)
+    results["hostname"] = deprecated_hostname(app, trans)
     return results
 
 
-def deprecated_hostname(app: ToolShedApp) -> str:
+def deprecated_hostname(app: ToolShedApp, trans: ProvidesRepositoriesContext | None = None) -> str:
+    # web.url_for() returns a placeholder string when the Tool Shed runs as an ASGI app,
+    # so prefer the request-based URL exposed by the transaction (issue #22714).
     if tool_shed_url := cast(str | None, app.config.tool_shed_url):
         return tool_shed_url.rstrip("/") + "/"
+    if trans is not None:
+        return trans.repositories_hostname.rstrip("/") + "/"
     return web.url_for("/", qualified=True)
 
 
@@ -302,7 +306,7 @@ def index_repositories(app: ToolShedApp, index_request: IndexRequest) -> list[Re
 
 
 def index_repositories_paginated(
-    app: ToolShedApp, index_request: PaginatedIndexRequest
+    app: ToolShedApp, index_request: PaginatedIndexRequest, trans: ProvidesRepositoriesContext | None = None
 ) -> PaginatedRepositoryIndexResults:
     session = app.model.context
     stmt = _get_repositories_by_name_and_owner_and_deleted(app.security, index_request)
@@ -314,7 +318,7 @@ def index_repositories_paginated(
         page=index_request.page,
         page_size=index_request.page_size,
         hits=list(results),
-        hostname=deprecated_hostname(app),
+        hostname=deprecated_hostname(app, trans),
     )
 
 

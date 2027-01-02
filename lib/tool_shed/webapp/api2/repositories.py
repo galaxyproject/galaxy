@@ -212,7 +212,7 @@ class FastAPIRepositories:
                 sort_by=sort_by,
                 sort_desc=sort_desc,
             )
-            paginated_repositories = index_repositories_paginated(self.app, paginated_index_request)
+            paginated_repositories = index_repositories_paginated(self.app, paginated_index_request, trans)
             return paginated_repositories
         else:
             index_request = IndexRequest(
