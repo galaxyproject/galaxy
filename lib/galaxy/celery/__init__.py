@@ -24,6 +24,7 @@ from celery import (
     Task,
 )
 from celery.exceptions import Retry
+from celery.schedules import crontab
 from celery.signals import (
     worker_init,
     worker_shutting_down,
@@ -314,14 +315,19 @@ def config_celery_app(config, celery_app):
 
 
 def setup_periodic_tasks(config, celery_app):
-    def schedule_task(task, interval):
-        if interval > 0:
+    def schedule_task(task: str, schedule: int | float | crontab) -> None:
+        """Run ``task`` every ``schedule`` seconds, or at the times a ``crontab`` gives.
+
+        An interval of zero or less disables the task. A crontab is read in
+        Celery's ``timezone``, which is UTC unless ``celery_conf`` changes it.
+        """
+        if isinstance(schedule, crontab) or schedule > 0:
             task_key = task.replace("_", "-")
             module_name = celery_app.trim_module_name(MAIN_TASK_MODULE)
             task_name = f"{module_name}.{task}"
             beat_schedule[task_key] = {
                 "task": task_name,
-                "schedule": interval,
+                "schedule": schedule,
             }
 
     beat_schedule: dict[str, dict[str, Any]] = {}

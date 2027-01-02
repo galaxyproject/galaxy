@@ -3,6 +3,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from celery.schedules import crontab
 from kombu.serialization import (
     dumps,
     loads,
@@ -50,6 +51,25 @@ def test_default_configuration():
         "task": "galaxy.refresh_iwc_manifest",
         "schedule": galaxy_conf.iwc_manifest_refresh_interval,
     }
+
+
+def test_periodic_tasks_accept_crontabs_and_intervals():
+    schedule = crontab(minute="30", hour="3", day_of_week="2")
+    config = GalaxyAppConfiguration(override_tempdir=False)
+    config.history_audit_table_prune_interval = schedule
+    config.short_term_storage_cleanup_interval = 60
+    config.kombu_sqla_transport_cleanup_interval = 0
+    app = GalaxyCelery("test-crontab-schedule")
+    setup_periodic_tasks(config, app)
+    assert app.conf.beat_schedule["prune-history-audit-table"] == {
+        "task": "galaxy.prune_history_audit_table",
+        "schedule": schedule,
+    }
+    assert app.conf.beat_schedule["cleanup-short-term-storage"] == {
+        "task": "galaxy.cleanup_short_term_storage",
+        "schedule": 60,
+    }
+    assert "prune-kombu-sqla-transport" not in app.conf.beat_schedule
 
 
 def test_gtn_refresh_schedules_when_inference_configured():
