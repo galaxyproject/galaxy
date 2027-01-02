@@ -250,6 +250,13 @@ _acceptable_attributes = [
 ]
 
 
+# html5lib imports its etree tree builder and walker when the first Cleaner is
+# built. Build one at import time, so the first sanitize_html() call does not
+# import modules. Pydantic runs SanitizedString validation on the FastAPI event
+# loop, where an import blocks every other request.
+bleach.Cleaner()
+
+
 def sanitize_html(htmlSource, allow_data_urls=False):
     kwd = dict(tags=_acceptable_elements, attributes=_acceptable_attributes, strip=True)
     if allow_data_urls:
