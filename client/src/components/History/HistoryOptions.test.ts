@@ -1,6 +1,6 @@
 import { getFakeRegisteredUser } from "@tests/test-data";
 import { getLocalVue } from "@tests/vitest/helpers";
-import { shallowMount } from "@vue/test-utils";
+import { mount, shallowMount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { createPinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -198,6 +198,27 @@ describe("History Navigation", () => {
         wrapper.findComponent(GModal).vm.$emit("ok");
         await flushPromises();
         expect(historyStore.deleteHistory).toHaveBeenCalledWith("history_a", true);
+    });
+
+    it("shows the current history name in the delete modal after switching histories", async () => {
+        // A full mount is needed: the shallow modal stub rebuilds its content and hides a stale name
+        const wrapper = mount(HistoryOptions as object, {
+            propsData: { history: { id: "history_a", name: "First History" } },
+            // instrumented localize, so v-localize rewrites any text it covers
+            localVue: getLocalVue(true),
+            pinia: createPinia(),
+        });
+        // CopyModal has its own GModal, so pick the delete one by title
+        const modal = wrapper
+            .findAllComponents(GModal as object)
+            .filter((m) => m.props("title") === "Delete History?")
+            .at(0);
+        expect(modal.text()).toContain("First History");
+
+        await wrapper.setProps({ history: { id: "history_b", name: "Second History" } });
+
+        expect(modal.text()).toContain("Second History");
+        expect(modal.text()).not.toContain("First History");
     });
 
     it("auto-sets purge=true when history changes to a deleted one while modal is open", async () => {
