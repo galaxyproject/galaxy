@@ -43,6 +43,14 @@ class NotificationVariant(StrEnum):
     urgent = "urgent"
 
 
+class NotificationChannelOutcome(StrEnum):
+    """What a notification channel did with one notification for one recipient."""
+
+    sent = "sent"  # Handed to the transport. For email: accepted by the SMTP server, which is not proof of delivery.
+    failed = "failed"  # The channel tried to send it and raised.
+    skipped = "skipped"  # Not attempted, e.g. the user opted out of the channel or has no address.
+
+
 # Register a new category by adding it to the corresponding Enum:
 # - NotificationCategory: these notification categories will be always received by the user.
 # - OptionalNotificationCategory: these notifications can be opt-out by the user.
