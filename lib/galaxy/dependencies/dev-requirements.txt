@@ -108,7 +108,7 @@ owlrl==7.6.2
 packaging==26.4
 pathspec==1.1.1
 pfzy==0.3.4
-pillow==13.0.0
+pillow==13.1.0
 pkce==1.0.3
 platformdirs==4.16.0
 playwright==1.66.1
