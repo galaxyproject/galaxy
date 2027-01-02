@@ -82,9 +82,9 @@ export function useHistoryGraph(
 
     const isTruncated = computed(() => graphData.value?.truncated?.item_count_capped ?? false);
 
-    // Backend node src is still `tool_request`; this feeds the Tool Executions tab.
+    // Feeds the Tool Executions tab.
     const toolExecutionNodes = computed<HistoryGraphNode[]>(() =>
-        graphNodes.value.filter((node) => node.data?.src === "tool_request"),
+        graphNodes.value.filter((node) => node.data?.src === "tool_execution"),
     );
 
     return {

@@ -12,7 +12,7 @@ type ApiGraphEdge = components["schemas"]["GraphEdge"];
 describe("nodeKey", () => {
     it("joins src and id with a colon", () => {
         expect(nodeKey({ src: "hda", id: "abc" })).toBe("hda:abc");
-        expect(nodeKey({ src: "tool_request", id: "tr-1" })).toBe("tool_request:tr-1");
+        expect(nodeKey({ src: "tool_execution", id: "tr-1" })).toBe("tool_execution:tr-1");
     });
 });
 
@@ -46,9 +46,9 @@ describe("mapNodes labels", () => {
     it("uses tool_name when present, falling back to a shortened tool_id", () => {
         const nodes = mapNodes(
             [
-                toolRequest({ id: "t1", tool_name: "BWA-MEM" }),
-                toolRequest({ id: "t2", tool_id: "toolshed.g2.bx.psu.edu/repos/iuc/bwa_mem/bwa_mem/1.0" }),
-                toolRequest({ id: "t3" }),
+                toolExecution({ id: "t1", tool_name: "BWA-MEM" }),
+                toolExecution({ id: "t2", tool_id: "toolshed.g2.bx.psu.edu/repos/iuc/bwa_mem/bwa_mem/1.0" }),
+                toolExecution({ id: "t3" }),
             ],
             [],
         );
@@ -57,13 +57,13 @@ describe("mapNodes labels", () => {
         expect(nodes[2]!.label).toBe("3: Tool");
     });
 
-    it("assigns execution indices to tool_requests in input order, ignoring other nodes", () => {
+    it("assigns execution indices to tool executions in input order, ignoring other nodes", () => {
         const nodes = mapNodes(
             [
                 hda({ id: "a", hid: 1 }),
-                toolRequest({ id: "t1", tool_name: "First" }),
+                toolExecution({ id: "t1", tool_name: "First" }),
                 hdca({ id: "c", hid: 2 }),
-                toolRequest({ id: "t2", tool_name: "Second" }),
+                toolExecution({ id: "t2", tool_name: "Second" }),
             ],
             [],
         );
@@ -85,29 +85,29 @@ describe("mapNodes attributes", () => {
         expect(node!.badge).toBe("list:paired");
     });
 
-    it("emits no badge for tool_request", () => {
-        const [node] = mapNodes([toolRequest({ id: "t" })], []);
+    it("emits no badge for tool executions", () => {
+        const [node] = mapNodes([toolExecution({ id: "t" })], []);
         expect(node!.badge).toBeNull();
     });
 
     it("applies the per-src cssClass", () => {
-        const [a, b, c] = mapNodes([hda({ id: "a" }), hdca({ id: "c" }), toolRequest({ id: "t" })], []);
+        const [a, b, c] = mapNodes([hda({ id: "a" }), hdca({ id: "c" }), toolExecution({ id: "t" })], []);
         expect(a!.cssClass).toBe("node-dataset");
         expect(b!.cssClass).toBe("node-collection");
-        expect(c!.cssClass).toBe("node-tool-request");
+        expect(c!.cssClass).toBe("node-tool-execution");
     });
 
     it("marks node as 'multiple' on the side that has any collection edge", () => {
-        // Tool request t1 has one dataset_input edge from h1 and one collection_input from c1.
+        // Tool execution t1 has one dataset_input edge from h1 and one collection_input from c1.
         // Merged input variant should be 'multiple'.
         const nodes = mapNodes(
-            [hda({ id: "h1" }), hdca({ id: "c1" }), toolRequest({ id: "t1" })],
+            [hda({ id: "h1" }), hdca({ id: "c1" }), toolExecution({ id: "t1" })],
             [
-                edge({ src: "hda", id: "h1" }, { src: "tool_request", id: "t1" }, "dataset_input"),
-                edge({ src: "hdca", id: "c1" }, { src: "tool_request", id: "t1" }, "collection_input"),
+                edge({ src: "hda", id: "h1" }, { src: "tool_execution", id: "t1" }, "dataset_input"),
+                edge({ src: "hdca", id: "c1" }, { src: "tool_execution", id: "t1" }, "collection_input"),
             ],
         );
-        const tr = nodes.find((n) => n.id === "tool_request:t1")!;
+        const tr = nodes.find((n) => n.id === "tool_execution:t1")!;
         expect(tr.inputConnector).toBe("multiple");
         expect(tr.outputConnector).toBeNull();
     });
@@ -118,16 +118,16 @@ describe("mapNodes attributes", () => {
         expect(node!.outputConnector).toBeNull();
     });
 
-    it("summarises connection counts in body text for tool_request nodes", () => {
+    it("summarises connection counts in body text for tool execution nodes", () => {
         const nodes = mapNodes(
-            [hda({ id: "h1" }), hda({ id: "h2" }), toolRequest({ id: "t1" }), hda({ id: "out" })],
+            [hda({ id: "h1" }), hda({ id: "h2" }), toolExecution({ id: "t1" }), hda({ id: "out" })],
             [
-                edge({ src: "hda", id: "h1" }, { src: "tool_request", id: "t1" }, "dataset_input"),
-                edge({ src: "hda", id: "h2" }, { src: "tool_request", id: "t1" }, "dataset_input"),
-                edge({ src: "tool_request", id: "t1" }, { src: "hda", id: "out" }, "dataset_output"),
+                edge({ src: "hda", id: "h1" }, { src: "tool_execution", id: "t1" }, "dataset_input"),
+                edge({ src: "hda", id: "h2" }, { src: "tool_execution", id: "t1" }, "dataset_input"),
+                edge({ src: "tool_execution", id: "t1" }, { src: "hda", id: "out" }, "dataset_output"),
             ],
         );
-        const tr = nodes.find((n) => n.id === "tool_request:t1")!;
+        const tr = nodes.find((n) => n.id === "tool_execution:t1")!;
         expect(tr.data!.stateText).toBe("2 inputs, 1 output");
     });
 
@@ -144,19 +144,19 @@ describe("mapNodes attributes", () => {
 describe("mapEdges", () => {
     it("encodes source/target with nodeKey and tags collection vs dataset edges", () => {
         const out = mapEdges([
-            edge({ src: "hda", id: "h1" }, { src: "tool_request", id: "t1" }, "dataset_input"),
-            edge({ src: "hdca", id: "c1" }, { src: "tool_request", id: "t1" }, "collection_input"),
+            edge({ src: "hda", id: "h1" }, { src: "tool_execution", id: "t1" }, "dataset_input"),
+            edge({ src: "hdca", id: "c1" }, { src: "tool_execution", id: "t1" }, "collection_input"),
         ]);
         expect(out[0]).toMatchObject({
             source: "hda:h1",
-            target: "tool_request:t1",
+            target: "tool_execution:t1",
             cssClass: "edge-dataset",
             sourceVariant: "single",
             targetVariant: "single",
         });
         expect(out[1]).toMatchObject({
             source: "hdca:c1",
-            target: "tool_request:t1",
+            target: "tool_execution:t1",
             cssClass: "edge-collection",
             sourceVariant: "multiple",
             targetVariant: "multiple",
@@ -165,8 +165,8 @@ describe("mapEdges", () => {
 
     it("assigns stable, unique edge ids", () => {
         const out = mapEdges([
-            edge({ src: "hda", id: "h1" }, { src: "tool_request", id: "t1" }, "dataset_input"),
-            edge({ src: "tool_request", id: "t1" }, { src: "hda", id: "h2" }, "dataset_output"),
+            edge({ src: "hda", id: "h1" }, { src: "tool_execution", id: "t1" }, "dataset_input"),
+            edge({ src: "tool_execution", id: "t1" }, { src: "hda", id: "h2" }, "dataset_output"),
         ]);
         expect(out.map((e) => e.id)).toEqual(["e0", "e1"]);
     });
@@ -182,8 +182,8 @@ function hdca(overrides: Partial<ApiGraphNode>): ApiGraphNode {
     return { id: "x", src: "hdca", ...overrides };
 }
 
-function toolRequest(overrides: Partial<ApiGraphNode>): ApiGraphNode {
-    return { id: "x", src: "tool_request", ...overrides };
+function toolExecution(overrides: Partial<ApiGraphNode>): ApiGraphNode {
+    return { id: "x", src: "tool_execution", ...overrides };
 }
 
 function edge(

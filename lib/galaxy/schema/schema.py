@@ -4632,9 +4632,8 @@ class ToolRequestStateMessage(Model):
 class ToolRequestModel(Model):
     id: EncodedDatabaseIdField = ToolRequestIdField
     request: dict[str, Any]
-    # Async-submission lifecycle. NULL on rows captured outside the async
-    # API path (e.g. workflow tool steps), where no submission lifecycle
-    # applies.
+    # Async-submission lifecycle. NULL on rows recorded for workflow tool
+    # steps before tool executions replaced them.
     state: ToolRequestState | None = None
     state_message: ToolRequestStateMessage | None = None
 
@@ -4653,6 +4652,18 @@ class ToolRequestImplicitCollectionReference(Model):
 class ToolRequestDetailedModel(ToolRequestModel):
     jobs: list[ToolRequestJobReference] = Field(default=[])
     implicit_collections: list[ToolRequestImplicitCollectionReference] = Field(default=[])
+
+
+class ToolExecutionModel(Model):
+    id: EncodedDatabaseIdField = Field(title="ID", description="Encoded ID of the tool execution.")
+    tool_state: dict[str, Any] | None = Field(
+        description="The tool state the execution ran with, null if none was recorded."
+    )
+    tool_state_validated: bool = Field(description="Whether the tool state validated against the tool's model.")
+    tool_request_id: EncodedDatabaseIdField | None = Field(
+        default=None, description="Encoded ID of the tool request the execution belongs to."
+    )
+    jobs: list[ToolRequestJobReference] = Field(default=[])
 
 
 class AsyncFile(Model):

@@ -6,7 +6,7 @@ import type { components } from "@/api/schema";
 type ExecutionJob = components["schemas"]["ToolRequestJobReference"];
 
 /**
- * Loads the jobs produced by a single tool execution (tool_request).
+ * Loads the jobs produced by a single tool execution.
  * Refetches when the input id changes. Race-safe via the watcher's
  * cancel-on-rerun semantics.
  */
@@ -25,7 +25,7 @@ export function useToolExecutionJobs(toolExecutionId: Ref<string>) {
             }
             loading.value = true;
             try {
-                const { data, error: apiError } = await GalaxyApi().GET("/api/tool_requests/{id}", {
+                const { data, error: apiError } = await GalaxyApi().GET("/api/tool_executions/{id}", {
                     params: { path: { id } },
                 });
                 if (apiError) {

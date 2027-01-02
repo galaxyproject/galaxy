@@ -49,9 +49,9 @@ describe("historyNodeColor", () => {
         );
     });
 
-    it("returns null for tool_request nodes regardless of state", () => {
-        expect(historyNodeColor(node({ src: "tool_request", state: "ok" }))).toBeNull();
-        expect(historyNodeColor(node({ src: "tool_request", state: undefined }))).toBeNull();
+    it("returns null for tool execution nodes regardless of state", () => {
+        expect(historyNodeColor(node({ src: "tool_execution", state: "ok" }))).toBeNull();
+        expect(historyNodeColor(node({ src: "tool_execution", state: undefined }))).toBeNull();
     });
 
     it("returns the trimmed state color for dataset/collection nodes with a known state", () => {

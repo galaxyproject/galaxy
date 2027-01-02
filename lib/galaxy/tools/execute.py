@@ -31,6 +31,7 @@ from galaxy.exceptions import (
 from galaxy.job_execution.actions.post import ActionBox
 from galaxy.model import (
     RunNotificationRequest,
+    ToolExecution,
     ToolRequest,
 )
 from galaxy.model.dataset_collections.matching import MatchingCollections
@@ -40,6 +41,7 @@ from galaxy.model.dataset_collections.structure import (
     tool_output_to_structure,
 )
 from galaxy.schema.credentials import CredentialsContext
+from galaxy.tool_util.parameters.convert import replace_batches_with_job_values
 from galaxy.tool_util.parameters.state import (
     JobInternalToolState,
     RequestInternalDereferencedToolState,
@@ -240,6 +242,7 @@ def execute(
     mapping_params: MappingParameters,
     history: model.History,
     tool_request: ToolRequest | None = None,
+    tool_execution: ToolExecution | None = None,
     rerun_remap_job_id: int | None = DEFAULT_RERUN_REMAP_JOB_ID,
     preferred_object_store_id: str | None = DEFAULT_PREFERRED_OBJECT_STORE_ID,
     credentials_context: CredentialsContext | None = None,
@@ -280,6 +283,7 @@ def execute(
         validate_outputs,
         recorded_job_indexes,
         post_job_actions=post_job_actions,
+        tool_execution=tool_execution,
     )
 
 
@@ -302,6 +306,7 @@ def _execute(
     validate_outputs: bool,
     recorded_job_indexes: set[int] | None = None,
     post_job_actions: list[model.PostJobAction] | None = None,
+    tool_execution: ToolExecution | None = None,
 ) -> "ExecutionTracker":
     if max_num_jobs is not None:
         assert invocation_step is not None
@@ -332,6 +337,27 @@ def _execute(
             recorded_job_indexes=recorded_job_indexes,
         )
     execution_cache = ToolExecutionCache(trans)
+
+    validated_template = mapping_params.validated_param_template
+
+    def tool_execution_for(job_state: dict[str, Any], tool_request: ToolRequest) -> ToolExecution:
+        nonlocal tool_execution
+        assert validated_template
+        request_state = validated_template.input_state
+        new_execution = ToolExecution(
+            tool_source=tool_request.tool_source,
+            history=history,
+            tool_request=tool_request,
+            tool_state=swap_inf_nan(
+                request_state if collection_info else replace_batches_with_job_values(request_state, job_state)
+            ),
+            tool_state_validated=True,
+        )
+        trans.sa_session.add(new_execution)
+        if collection_info:
+            # The jobs of a map-over share its output collections and so their execution.
+            tool_execution = new_execution
+        return new_execution
 
     def on_job_created(job: model.Job) -> None:
         if job_callback:
@@ -387,6 +413,12 @@ def _execute(
             if execution_slice.validated_param_combination:
                 tool_state = swap_inf_nan(execution_slice.validated_param_combination.input_state)
                 job.tool_state = tool_state
+            if tool_execution:
+                job.tool_execution = tool_execution
+            elif tool_request and validated_template and execution_slice.validated_param_combination:
+                job.tool_execution = tool_execution_for(
+                    execution_slice.validated_param_combination.input_state, tool_request
+                )
             log.debug(job_timer.to_str(tool_id=tool.id, job_id=job.id))
             execution_tracker.record_success(execution_slice, job, result)
             # associate dataset instances with the job that creates them
