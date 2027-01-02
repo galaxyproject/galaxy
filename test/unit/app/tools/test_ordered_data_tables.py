@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 from unittest.mock import Mock
@@ -412,14 +413,23 @@ def make_app(tmp_path, sources, managed=None, app_type=UniverseApplication):
 
 
 @pytest.mark.parametrize("missing", ["managed", "local"])
-def test_explicit_missing_configs_are_errors(tmp_path, missing):
+def test_explicit_missing_configs_are_skipped_with_error(tmp_path, missing, caplog):
     managed = tmp_path / "custom.xml"
-    local = write_config(tmp_path, "local")
-    if missing == "local":
+    local = write_config(tmp_path, "local", "hg38\tHuman\t/local\n")
+    if missing == "managed":
+        missing_path = managed
+    else:
         managed.write_text("<tables />")
         local.unlink()
-    with pytest.raises(FileNotFoundError):
-        make_app(tmp_path, [local, managed], managed)
+        missing_path = local
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.data"):
+        app = make_app(tmp_path, [local, managed], managed)
+    error_records = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert any(str(missing_path) in record.getMessage() for record in error_records)
+    if missing == "managed":
+        assert paths(app.tool_data_tables) == ["/local"]
+    else:
+        assert app.tool_data_tables.data_tables == {}
 
 
 @pytest.mark.parametrize("listed", [False, True])
